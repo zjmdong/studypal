@@ -498,30 +498,54 @@ mod tests {
     #[ignore = "Uses the real DeepSeek TTS and ASR with the project credential"]
     async fn live_derivative_roundtrip() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let client = Cloud::new(root, Options::default())?;
-        let line = crate::math_speech::render(
-            "这里的 dv/dt 表示速度对时间的变化率。",
-            "这里的 dvdt 表示速度对时间的变化率。",
-        );
-        let mut pcm = Vec::new();
-        client
-            .speak(&line, |chunk| pcm.extend_from_slice(chunk))
-            .await?;
-        let size = pcm.len() as u32;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + size).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend(24000u32.to_le_bytes());
-        wav.extend(48000u32.to_le_bytes());
-        wav.extend(b"\x02\0\x10\0data");
-        wav.extend(size.to_le_bytes());
-        wav.extend(pcm);
-        let heard = client.transcribe(wav).await?;
-        println!("导数回听转写：{heard}");
-        ensure!(
-            regex::Regex::new(r"(?i)d\s*v\s*over\s*d\s*t")?.is_match(&heard),
-            "未听出 dv over dt"
-        );
+        let client = Cloud::new(
+            root,
+            Options {
+                voice: "tide".into(),
+                ..Default::default()
+            },
+        )?;
+        for (display, speech) in [
+            (
+                "这里的 dv/dt 表示速度对时间的变化率。",
+                "这里的 dvdt 表示速度对时间的变化率。",
+            ),
+            (
+                r"链式法则是 $\frac{dy}{dx}=\frac{dy}{d\theta}\times\frac{d\theta}{dx}$。",
+                "这是链式法则。",
+            ),
+        ] {
+            let line = crate::math_speech::render(display, speech);
+            let mut pcm = Vec::new();
+            client
+                .speak(&line, |chunk| pcm.extend_from_slice(chunk))
+                .await?;
+            let size = pcm.len() as u32;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + size).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+            wav.extend(24000u32.to_le_bytes());
+            wav.extend(48000u32.to_le_bytes());
+            wav.extend(b"\x02\0\x10\0data");
+            wav.extend(size.to_le_bytes());
+            wav.extend(pcm);
+            let heard = client.transcribe(wav).await?;
+            println!("导数回听转写：{heard}");
+            if display.contains("dv/dt") {
+                ensure!(
+                    regex::Regex::new(r"(?i)d\s*v\s*over\s*d\s*t")?.is_match(&heard),
+                    "未听出 dv over dt"
+                );
+            } else {
+                let lower = heard.to_lowercase();
+                ensure!(
+                    lower.matches("over").count() + lower.matches('/').count() >= 3
+                        && ["等于", "=", "equals"].iter().any(|s| lower.contains(s))
+                        && ["乘", "×", "times"].iter().any(|s| lower.contains(s)),
+                    "未听出完整的链式等式"
+                );
+            }
+        }
         Ok(())
     }
     #[test]
