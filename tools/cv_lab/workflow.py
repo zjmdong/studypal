@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from document import Page, PageFinder, flatten
-from pointing import Dwell, Hand, draw_hands
+from pointing import Dwell, Hand, LandmarkFilter, draw_hands, partial_finger
 
 
 @dataclass
@@ -21,17 +21,39 @@ class Target:
 
 def make_target(page, point, size):
     """The tip stays at the ROI centre even at a page corner. Pad unavailable pixels."""
-    width, height = size
+    h, w = page.shape[:2]
+    side = max(1, round(.44*min(w, h)))
+    width, height = size or (side, side)
     px, py = map(int, point)
     x, y = px-width//2, py-height//2
-    h, w = page.shape[:2]
     x0, y0, x1, y1 = max(0, x), max(0, y), min(w, x+width), min(h, y+height)
     crop = np.full((height, width, 3), 255, dtype=page.dtype)
     crop[y0-y:y1-y, x0-x:x1-x] = page[y0:y1, x0:x1]
     marked = page.copy()
-    red = (0, 0, 255)
-    cv2.rectangle(marked, (x0, y0), (x1-1, y1-1), red, 3)
-    cv2.drawMarker(marked, (px, py), red, cv2.MARKER_CROSS, 31, 3, cv2.LINE_AA)
+    # Integrate fractional stroke widths over native pixels. Only touch the thin strips.
+    def stroke(xa, ya, xb, yb):
+        left, right = max(0, int(np.floor(xa+.5))), min(w, int(np.ceil(xb+.5)))
+        top, bottom = max(0, int(np.floor(ya+.5))), min(h, int(np.ceil(yb+.5)))
+        if left >= right or top >= bottom:
+            return
+        xs, ys = np.arange(left, right), np.arange(top, bottom)
+        dx = np.minimum(xb, xs+.5)-np.maximum(xa, xs-.5)
+        dy = np.minimum(yb, ys+.5)-np.maximum(ya, ys-.5)
+        alpha = (dy[:, None]*dx)[..., None]
+        # Sample the original to keep stroke intersections at the requested opacity.
+        original = page[top:bottom, left:right]
+        red = np.array([0, 0, 255])
+        blended = np.rint(original + alpha*(red-original)).astype(np.uint8)
+        target = marked[top:bottom, left:right]
+        np.minimum(target[:, :, :2], blended[:, :, :2], out=target[:, :, :2])
+        np.maximum(target[:, :, 2], blended[:, :, 2], out=target[:, :, 2])
+
+    for edge in (y0, y1-1):
+        stroke(x0-.5, edge-.75, x1-.5, edge+.75)
+    for edge in (x0, x1-1):
+        stroke(edge-.75, y0-.5, edge+.75, y1-.5)
+    stroke(px-15.5, py-.375, px+15.5, py+.375)
+    stroke(px-.375, py-15.5, px+.375, py+15.5)
     return Target(crop, marked, (x, y))
 
 
@@ -50,19 +72,26 @@ class Observation:
 
 
 class Workflow:
-    def __init__(self, hand_detector, proposals=None, roi=(320, 192), rotation=90, radius=12):
+    def __init__(self, hand_detector, proposals=None, roi=None, rotation=90, radius=12):
         self.hands = hand_detector
         self.finder = PageFinder(proposals)
         self.roi = roi
         self.rotation = rotation
         self.dwell = Dwell(radius=radius)
         self.last_quad = None
+        self.filter = LandmarkFilter()
 
-    def process(self, frame, now):
-        hands = self.hands.detect(frame)
+    def process(self, frame, now, *, auto_capture=False):
+        measured = self.hands.detect(frame)
+        hints = [h.tip for h in measured if h.pointing]
+        quad, edges = self.finder.find(frame, now, hints[0] if len(hints) == 1 else None)
+        if not measured:
+            finger = partial_finger(frame, quad)
+            if finger is not None:
+                measured = [finger]
+        hands = self.filter.update(measured, now, frame.shape[1])
         pointing = [hand for hand in hands if hand.pointing]
         tip = pointing[0].tip if len(pointing) == 1 else None
-        quad, edges = self.finder.find(frame, now, tip)
         page = flatten(frame, quad, self.rotation) if quad is not None else None
         point = page.map_tip(tip) if page else None
         target = make_target(page.image, point, self.roi) if point is not None else None
@@ -70,9 +99,16 @@ class Workflow:
             if np.linalg.norm(quad-self.last_quad, axis=1).max() > .035*frame.shape[1]:
                 self.dwell.reset()
         self.last_quad = quad
-        capture = self.dwell.update(point, now)
+        capture = False
+        if not auto_capture:
+            self.dwell.reset()
+        elif not pointing and len(hands) <= 1 and page is not None:
+            self.dwell.miss(now)
+        else:
+            capture = self.dwell.update(point, now)
         live = frame.copy()
-        for box, _ in self.finder.boxes:
+        recent_boxes = self.finder.boxes if now < self.finder.next_inference else []
+        for box, _ in recent_boxes:
             x, y, w, h = np.rint(box).astype(int)
             cv2.rectangle(live, (x, y), (x+w, y+h), (202, 152, 87), 1)
         if quad is not None:

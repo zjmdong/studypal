@@ -93,6 +93,49 @@ class PageFinder:
         self.previous = None
         self.boxes = []
         self.next_inference = -1
+        self.reference = None
+        self.reference_quad = None
+        self.features = None
+        self.reference_time = -1
+
+    def remember(self, gray, quad, timestamp):
+        self.reference, self.reference_quad, self.reference_time = gray, quad.copy(), timestamp
+        mask = cv2.fillConvexPoly(np.zeros_like(gray), quad.round().astype(int), 255)
+        features = cv2.goodFeaturesToTrack(gray, 65, .012, 12, mask=mask, blockSize=5)
+        corners = quad.reshape(4, 1, 2)
+        self.features = corners if features is None else np.concatenate((corners, features))
+
+    def track(self, gray, distances, old):
+        """Fit small page motion from visible features, including the three remaining corners."""
+        if self.features is None or len(self.features) < 3:
+            return None
+        options = dict(winSize=(17, 17), maxLevel=2,
+                       criteria=(cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 15, .03))
+        pts = self.features
+        new, ok, error = cv2.calcOpticalFlowPyrLK(self.reference, gray, pts, None, **options)
+        back, back_ok, _ = cv2.calcOpticalFlowPyrLK(gray, self.reference, new, None, **options)
+        good = (ok.ravel() & back_ok.ravel()).astype(bool)
+        good &= (error.ravel() < 16) & (np.linalg.norm(back-pts, axis=2).ravel() < 1.2)
+        src, dst = pts[good], new[good]
+        if len(src) < 3:
+            return None
+        motion, inliers = cv2.estimateAffine2D(src, dst, ransacReprojThreshold=1.8, maxIters=120)
+        if motion is None:
+            return None
+        visible = src[inliers.ravel().astype(bool)]
+        if cv2.contourArea(cv2.convexHull(visible)) < .13*cv2.contourArea(self.reference_quad):
+            return None
+        quad = cv2.transform(self.reference_quad[None], motion)[0]
+        if (np.max(np.linalg.norm(quad-old, axis=1)) > .065*gray.shape[1]
+                or np.any(quad < -2) or np.any(quad > np.array(gray.shape[::-1])+1)):
+            return None
+        support = side_support(quad, distances, gray)
+        if (support > .44).sum() < 3:
+            return None
+        movement = np.max(np.linalg.norm(quad-old, axis=1))
+        if movement < .85:
+            return old
+        return old + (.85 if movement > 3 else .55)*(quad-old)
 
     def find(self, frame, timestamp, tip=None):
         height, width = frame.shape[:2]
@@ -102,6 +145,16 @@ class PageFinder:
         gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
         edges = cv2.Canny(gray, 30, 90)
         distances = cv2.distanceTransform(cv2.bitwise_not(edges), cv2.DIST_L2, 3)
+        if self.previous is not None and self.reference is not None and self.reference.shape == gray.shape:
+            old = self.previous*scale
+            tracked = self.track(gray, distances, old)
+            pointing_elsewhere = tip is not None and cv2.pointPolygonTest(
+                old, tuple(float(v*scale) for v in tip), False) < 0
+            if tracked is not None and not pointing_elsewhere:
+                self.previous = tracked/scale
+                if np.max(np.abs(tracked-self.reference_quad)) > 18 or timestamp-self.reference_time > 3:
+                    self.remember(gray, tracked, timestamp)
+                return self.previous, edges
         _, paper = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
         neutral = cv2.inRange(cv2.cvtColor(small, cv2.COLOR_BGR2HSV), (0, 0, 58), (179, 76, 255))
         kernel = np.ones((5, 5), np.uint8)
@@ -160,6 +213,10 @@ class PageFinder:
                     selected = quad
                     break
         self.previous = None if selected is None else selected / scale
+        if selected is not None:
+            self.remember(gray, selected, timestamp)
+        else:
+            self.reference = None
         return self.previous, edges
 
 

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from document import PageFinder, flatten, recover_from_sides
-from pointing import Dwell, Hand, distinct_hands
+from pointing import Dwell, Hand, LandmarkFilter, distinct_hands, partial_finger
 from workflow import Workflow, make_target, save_capture
 
 
@@ -72,13 +72,92 @@ class VisionTests(unittest.TestCase):
             result = make_target(page, tip, (32, 19))
             self.assertEqual(result.crop.shape, (19, 32, 3))
             np.testing.assert_array_equal(result.crop[9, 16], page[tip[1], tip[0]])
-            np.testing.assert_array_equal(result.marked[tip[1], tip[0]], [0, 0, 255])
+            expected = [0, 0, 255] if tip in ((0, 0), (109, 89)) else [30, 30, 221]
+            np.testing.assert_array_equal(result.marked[tip[1], tip[0]], expected)
             self.assertEqual(result.origin, (tip[0]-16, tip[1]-9))
         near = make_target(page, (0, 0), (32, 19))
         np.testing.assert_array_equal(near.crop[0, 0], [255]*3)
         self.assertTrue((page == 120).all())
         large = make_target(page, (55, 45), (320, 192))
         self.assertEqual(large.crop.shape, (192, 320, 3))
+
+    def test_default_roi_size_and_fractional_strokes(self):
+        page = np.full((970, 600, 3), 100, np.uint8)
+        target = make_target(page, (300, 600), None)
+        self.assertEqual(target.crop.shape, (264, 264, 3))
+        x, y = target.origin
+        np.testing.assert_array_equal(target.marked[y, x+30], [0, 0, 255])
+        np.testing.assert_array_equal(target.marked[y+1, x+30], [75, 75, 139])
+        np.testing.assert_array_equal(target.marked[600, 305], [25, 25, 216])
+        np.testing.assert_array_equal(target.marked[601, 305], page[601, 305])
+
+    def test_hidden_corner_follows_three_visible_corners(self):
+        first, corners = desk()
+        finder = PageFinder()
+        locked, _ = finder.find(first, 0)
+        for i in range(1, 20):
+            matrix = np.float32([[1, .0005*i, .8*i], [0, 1, .45*i]])
+            frame = cv2.warpAffine(first, matrix, first.shape[1::-1])
+            expected = cv2.transform(locked[None], matrix)[0]
+            c = expected[1].round().astype(int)
+            cv2.rectangle(frame, c-(55, 50), c+(80, 68), (77, 108, 162), -1)
+            current, _ = finder.find(frame, i/24)
+            np.testing.assert_allclose(current, expected, atol=3)
+        self.assertGreater(current[1, 0]-corners[1, 0], 10)
+        self.assertIsNone(finder.find(np.zeros_like(first), 1)[0])
+
+    def test_partial_finger_from_each_edge_and_empty_desk(self):
+        base = np.full((360, 520, 3), 163, np.uint8)
+        quad = np.float32([[28, 30], [491, 30], [491, 330], [28, 330]])
+        self.assertIsNone(partial_finger(base, quad))
+        finger = base.copy()
+        warm_edge = base.copy()
+        cv2.line(warm_edge, (519, 160), (385, 160), (94, 105, 122), 12)
+        self.assertIsNone(partial_finger(warm_edge, quad))
+        cv2.line(finger, (519, 160), (385, 160), (61, 86, 147), 22)
+        x, y = 374, 160
+        for _ in range(4):
+            hand = partial_finger(finger, quad)
+            self.assertIsNotNone(hand)
+            self.assertTrue(hand.partial)
+            np.testing.assert_allclose(hand.tip, (x, y), atol=3)
+            h = finger.shape[0]
+            finger = cv2.rotate(finger, cv2.ROTATE_90_CLOCKWISE)
+            quad = np.roll(np.column_stack([h-1-quad[:, 1], quad[:, 0]]), 1, axis=0).astype(np.float32)
+            x, y = h-1-y, x
+
+    def test_filter_removes_jitter_but_follows_a_new_target(self):
+        jitter = np.random.default_rng(42)
+        filt, dwell = LandmarkFilter(), Dwell()
+        raw, filtered, events = [], [], []
+        for i in range(105):
+            p = np.array([400 if i < 75 else 475, 240]) + jitter.normal(0, 4, 2).round()
+            if i == 28:
+                p += (25, -25)
+            hand = Hand(np.tile(p, (21, 1)).astype(int), True)
+            obs = filt.update([hand], i/30, 1280)[0]
+            raw.append(p)
+            filtered.append(obs.tip)
+            if dwell.update(obs.tip, i/30):
+                events.append(i)
+        self.assertLess(np.std(filtered[8:75], axis=0).mean(), .5*np.std(raw[8:75], axis=0).mean())
+        self.assertLess(np.linalg.norm(np.array(filtered[79])-[475, 240]), 7)
+        self.assertEqual(len(events), 1)
+
+    def test_capture_mode_does_not_inherit_or_leak_dwell(self):
+        frame, _ = desk()
+        feed = HandFeed()
+        feed.items = [Hand(np.tile((300, 250), (21, 1)).astype(np.int32), True)]
+        flow = Workflow(feed)
+        events = []
+        for i in range(92):
+            enabled = 31 <= i < 44 or 55 <= i
+            obs = flow.process(frame, i/10, auto_capture=enabled)
+            if obs.capture:
+                events.append(i)
+            if not enabled:
+                self.assertEqual(obs.elapsed, 0)
+        self.assertEqual(events, [75])
 
     def test_dwell_dropout_clock_gaps_and_slow_drift(self):
         dwell = Dwell()
@@ -90,6 +169,17 @@ class VisionTests(unittest.TestCase):
         events = [i for i in range(1, 28) if dwell.update((100+i%3, 100), 5+i/10)]
         self.assertEqual(events, [20])
         self.assertFalse(dwell.update((140, 140), 7.8))
+        self.assertEqual(dwell.elapsed, 0)
+
+    def test_short_miss_pauses_time_and_long_miss_requires_a_new_hold(self):
+        dwell = Dwell()
+        for i in range(40):
+            self.assertFalse(dwell.update((200, 200), i/20))
+        dwell.miss(2.0)
+        self.assertFalse(dwell.update((200, 200), 2.05))
+        self.assertTrue(dwell.update((200, 200), 2.11))
+        dwell.miss(2.17)
+        self.assertFalse(dwell.update((200, 200), 2.46))
         self.assertEqual(dwell.elapsed, 0)
 
     def test_two_overlapping_skeletons_and_two_real_hands(self):
@@ -112,7 +202,7 @@ class VisionTests(unittest.TestCase):
                     feed.items = []
                 if i == 34:
                     feed.items = [Hand(pixels+(90, 0), True)]
-                obs = flow.process(frame, i/10)
+                obs = flow.process(frame, i/10, auto_capture=True)
                 if obs.capture:
                     saves.append((i, save_capture(tmp, obs, i/10, "fixture")))
             self.assertEqual([i for i, _ in saves], [20, 54])
@@ -122,7 +212,8 @@ class VisionTests(unittest.TestCase):
                 crop = cv2.imread(str(path/"roi.png"))
                 meta = json.loads((path/"coordinates.json").read_text())
                 x, y = meta["page_tip_xy"]
-                np.testing.assert_array_equal(marked[y, x], [0, 0, 255])
+                center = crop[24, 40]
+                np.testing.assert_array_equal(marked[y, x], np.rint(.25*center + [0, 0, .75*255]))
                 self.assertEqual(crop.shape[:2], (48, 80))
                 left, top = meta["roi_origin_xy"]
                 np.testing.assert_array_equal(marked[top, left+10], [0, 0, 255])
