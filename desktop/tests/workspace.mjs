@@ -30,7 +30,7 @@ function worksheetPDF() {
 
 // This test profile is isolated from the student's data. Exercise all three
 // user-configurable protocols locally, including the authenticated request bodies.
-export async function workspaceChecks(evaluate, until, screenshot) {
+export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
   const calls = [];
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -102,20 +102,23 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     await set("[name=motion]", "reduce");
     await click("[data-tab=chat]");
     await set("[name=preferences]", "先看符号");
-    await set("[name=tone]", "简洁直接");
-    await set("#persona-name", "实验老师");
-    await click("#add-persona");
-    await set("#persona-prompt", "要求学生先辨认已知条件。");
-    await set("#tone-name", "短句");
-    await click("#add-tone");
-    await set("#tone-prompt", "每句话仅讲一个理由。");
+    await click("#add-config");
+    await set("#name-value", "实验老师");
+    await click("#name-form [type=submit]");
+    await set("#config-prompt", "每句话仅讲一个理由。");
+    await set("#tutor-config", "小派老师");
+    assert(
+      !(await evaluate("id('config-prompt').value")).includes("仅讲一个理由"),
+    );
+    await set("#tutor-config", "实验老师");
     await wait(
       "id('effective-prompt').value.includes('每句话仅讲一个理由。')",
       "Prompt preview stale",
     );
     const exactPrompt = await evaluate("id('effective-prompt').value");
+    assert(exactPrompt.includes("先看符号"));
     await click("[data-tab=voice]");
-    await set("[name=voice]", "fixture-voice");
+    await set("[name=voice]", "tide");
     await set("[name=rate]", "1.2");
     await set("[name=volume]", "40");
     await click("[name=speak]");
@@ -173,13 +176,32 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       "document.querySelector('.message.assistant')?.textContent.includes('等号左边') && !pending",
       "Real text request did not reach conversation",
     );
+    await click("#attach");
+    assert(
+      await evaluate(
+        "!id('attach-menu').hidden && !!id('pick-images') && !!id('pick-files')",
+      ),
+    );
+    await evaluate(
+      "id('pick-images').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
+    );
+    await dropFile();
+    await wait(
+      "draftFiles[0]?.name === 'workspace-home.png'",
+      "WebView did not receive the dragged disk file",
+    );
+    await click(".draft-chip button:last-child");
     await evaluate(`(async () => {
-      const c=document.createElement("canvas"); c.width=20;c.height=20;
+      const c=document.createElement("canvas"); c.width=160;c.height=120;
+      const ctx=c.getContext("2d");ctx.fillStyle="#f6f0e5";ctx.fillRect(0,0,160,120);
+      ctx.fillStyle="#2b3540";ctx.font="22px Georgia";ctx.fillText("2x + 6 = 14",15,52);ctx.fillText("2x = 8",15,85);
       const blob=await new Promise(r=>c.toBlob(r));
       const dt=new DataTransfer();dt.items.add(new File([blob],"作业.png",{type:"image/png"}));
       dt.items.add(new File(["已知条件 alpha=2"],"题干.txt",{type:"text/plain"}));
       dt.items.add(new File([${JSON.stringify(worksheetPDF())}],"扫描试卷.pdf",{type:"application/pdf"}));
-      id("file-picker").files=dt.files;id("file-picker").dispatchEvent(new Event("change"));
+      id("compose").dispatchEvent(new DragEvent("dragover",{dataTransfer:dt,bubbles:true,cancelable:true}));
+      if(id("drop-layer").hidden) throw Error("Missing file drop feedback");
+      id("compose").dispatchEvent(new DragEvent("drop",{dataTransfer:dt,bubbles:true,cancelable:true}));
     })()`);
     await wait("draftFiles.length===3", "Attachments were not imported");
     await set("#prompt", String.raw`**为什么** $\ce{H2O}$ 和 \(x^2\)？`);
@@ -211,6 +233,13 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       "document.querySelectorAll('.message.user .file-chip').length===3 && document.querySelector('.message.assistant .katex')",
       "Message math or attachment missing",
     );
+    assert(
+      await evaluate(
+        "document.querySelectorAll('.message.user .attachments img').length===1 && document.querySelectorAll('.message.user .format-icon').length===2 && !!document.querySelector('.message.user .attachments + .bubble')",
+      ),
+    );
+    await wait("id('toast').hidden", "Saved notice did not clear");
+    await screenshot("attachments");
     await click(".message.user .file-chip");
     await wait("id('file-view').open", "Attachment viewer not available");
     await click("#close-file");
@@ -254,6 +283,12 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       "Live capture not ready",
     );
     await screenshot("live");
+    await click("#live-note");
+    await wait(
+      "id('status').textContent==='聆听中' && !id('listen-layer').hidden && id('compose-fields').inert",
+      "Missing listening state",
+    );
+    await screenshot("listening");
     await click("#toggle-mic");
     await wait(
       "!id('toggle-mic').disabled && id('live-note').disabled",
@@ -333,13 +368,18 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     );
     await click("#menu");
     await click(".history-more");
-    await click(".history-actions button");
+    await click(".history-actions button:first-child");
+    await set("#name-value", "链式法则笔记");
+    await click("#name-form [type=submit]");
+    assert.equal(await evaluate("current.title"), "链式法则笔记");
+    await click(".history-more");
+    await click(".history-actions button:last-child");
     assert.equal(await evaluate("storedChats().length"), 1);
     assert.equal(await evaluate("current.messages.length"), 0);
     await click("#profile");
     await click("[data-tab=chat]");
     assert.equal(
-      await evaluate("id('tone-prompt').value"),
+      await evaluate("id('config-prompt').value"),
       "每句话仅讲一个理由。",
     );
     console.log(
@@ -357,9 +397,7 @@ function idleRequestsContainModels(calls) {
         c.path.endsWith("transcriptions") && c.body.includes("fixture-asr"),
     ) &&
     calls.some(
-      (c) =>
-        c.path.endsWith("speech") &&
-        JSON.parse(c.body).voice === "fixture-voice",
+      (c) => c.path.endsWith("speech") && JSON.parse(c.body).voice === "tide",
     )
   );
 }

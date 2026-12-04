@@ -18,6 +18,7 @@ fn main() {
             chat::ask_text,
             chat::cancel_text,
             chat::preview_voice,
+            chat::default_tutor_prompt,
             chat::preview_instruction,
             chat::project_key,
             chat::pdf_pages,

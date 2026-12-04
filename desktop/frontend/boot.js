@@ -1,0 +1,12 @@
+"use strict";
+invoke("default_tutor_prompt")
+  .then((prompt) => {
+    window.defaultTutorPrompt = prompt;
+    const app = document.createElement("script");
+    app.src = "app.js";
+    document.head.append(app);
+  })
+  .catch(() => {
+    id("welcome").querySelector("p").textContent =
+      "初始化失败，请重新打开 StudyPal。";
+  });

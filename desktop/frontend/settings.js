@@ -9,7 +9,7 @@ const officialPaths = {
   asr: "/v1/tools/asr",
   tts: "/v1/tools/tts",
 };
-const builtins = {
+const legacyDefaults = {
   persona: {
     启发式老师:
       "先找出学生正在使用的概念，用一个引导问题帮助学生推导当前步骤。",
@@ -22,25 +22,74 @@ const builtins = {
     简洁直接: "开头直接说出要点，省去铺垫，用最短的表述说明理由。",
   },
 };
-function savedProfiles(value) {
-  return Object.fromEntries(
-    Object.keys(builtins).map((group) => [
-      group,
-      {
-        ...builtins[group],
-        ...Object.fromEntries(
-          Object.entries(value?.[group] || {}).filter(
-            ([name, prompt]) =>
-              name.length > 0 &&
-              name.length <= 32 &&
-              typeof prompt === "string" &&
-              prompt.trim() &&
-              prompt.length <= 2400,
-          ),
-        ),
-      },
-    ]),
-  );
+function readConfigs(stored) {
+  if (Array.isArray(stored.configs)) {
+    const configs = stored.configs.filter(
+      (c) =>
+        c &&
+        typeof c.name === "string" &&
+        c.name.trim() &&
+        typeof c.prompt === "string" &&
+        c.prompt.trim(),
+    );
+    if (configs.length) return configs;
+  }
+  const defaults = [{ name: "小派老师", prompt: window.defaultTutorPrompt }];
+  if (
+    !stored.persona &&
+    !stored.tone &&
+    !stored.systemPrompt &&
+    !stored.profiles
+  )
+    return defaults;
+  const personas = { ...legacyDefaults.persona, ...stored.profiles?.persona };
+  const tones = { ...legacyDefaults.tone, ...stored.profiles?.tone };
+  const activePersona = stored.persona || "启发式老师",
+    activeTone = stored.tone || "耐心温和";
+  function migrate(persona, tone) {
+    const name = persona + " · " + tone;
+    if (defaults.some((c) => c.name === name)) return;
+    defaults.push({
+      name,
+      prompt: [
+        window.defaultTutorPrompt,
+        personas[persona],
+        tones[tone],
+        stored.systemPrompt,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    });
+  }
+  migrate(activePersona, activeTone);
+  for (const [name, value] of Object.entries(personas))
+    if (value !== legacyDefaults.persona[name]) migrate(name, activeTone);
+  for (const [name, value] of Object.entries(tones))
+    if (value !== legacyDefaults.tone[name]) migrate(activePersona, name);
+  return defaults;
+}
+function askName(title, initial, max, apply) {
+  const dialog = id("name-dialog"),
+    field = id("name-value");
+  id("name-label").textContent = title;
+  id("name-error").textContent = "";
+  field.value = initial;
+  field.maxLength = max;
+  id("name-cancel").onclick = () => dialog.close();
+  id("name-form").onsubmit = (e) => {
+    e.preventDefault();
+    const value = field.value.trim();
+    const error = value ? apply(value) : "请输入名称。";
+    if (error) {
+      id("name-error").textContent = error;
+      field.focus();
+      return;
+    }
+    dialog.close();
+  };
+  dialog.showModal();
+  field.focus();
+  field.select();
 }
 let deviceList, listingDevices;
 function fetchDevices() {
@@ -57,9 +106,7 @@ const defaultPrefs = {
   camera: "",
   microphone: "",
   nickname: "本地用户",
-  persona: "启发式老师",
-  tone: "耐心温和",
-  systemPrompt: "关注学生指的那一步，每次给一个提示。",
+  configName: "小派老师",
   preferences: "",
   voice: "",
   emotion: "自然",
@@ -103,11 +150,19 @@ function readPrefs() {
       model: item?.model || (type === "chat" ? "deepseek-flash" : ""),
     };
   }
-  prefs.profiles = savedProfiles(stored?.profiles);
+  prefs.configs = readConfigs(stored);
+  if (
+    !stored.configName ||
+    !prefs.configs.some((c) => c.name === prefs.configName)
+  )
+    prefs.configName = (prefs.configs[1] || prefs.configs[0]).name;
   return prefs;
 }
 function cloudOptions(prefs, keys = {}) {
-  const { persona, tone, systemPrompt, preferences, voice } = prefs;
+  const { preferences, voice } = prefs;
+  const systemPrompt =
+    prefs.configs.find((c) => c.name === prefs.configName)?.prompt ||
+    window.defaultTutorPrompt;
   const apis = Object.fromEntries(
     apiTypes.map((type) => [
       type,
@@ -115,10 +170,6 @@ function cloudOptions(prefs, keys = {}) {
     ]),
   );
   return {
-    persona,
-    tone,
-    personaPrompt: prefs.profiles.persona[persona],
-    tonePrompt: prefs.profiles.tone[tone],
     systemPrompt,
     preferences,
     voice,
@@ -163,34 +214,25 @@ class PreferencesPanel {
     id("reveal-key").onclick = () =>
       this.showKey(id("api-key").type === "password");
     id("check-api").onclick = () => this.testService();
-    for (const group of Object.keys(builtins)) {
-      this.controls[group].onchange = () => this.showProfile(group);
-      id(group + "-prompt").oninput = () => {
-        this.profiles[group][this.controls[group].value] = id(
-          group + "-prompt",
-        ).value;
-        this.updatePrompt();
-      };
-      id("add-" + group).onclick = () => {
-        const name = id(group + "-name").value.trim();
-        if (
-          !name ||
-          Object.hasOwn(this.profiles[group], name) ||
-          name === "__proto__"
-        ) {
-          id("save-note").textContent = "请填写一个新的名称。";
-          return;
-        }
-        this.profiles[group][name] = "";
-        this.controls[group].add(new Option(name, name));
-        this.controls[group].value = name;
-        id(group + "-name").value = "";
-        this.showProfile(group);
-        id(group + "-prompt").focus();
-      };
-    }
-    this.controls.systemPrompt.oninput = this.controls.preferences.oninput =
-      () => this.updatePrompt();
+    this.controls.configName.onchange = () => this.showConfig();
+    this.controls.voice.onchange = () => {
+      id("other-voice-field").hidden = this.controls.voice.value !== "custom";
+    };
+    id("add-config").onclick = () =>
+      askName("新增辅导配置", "", 48, (name) => {
+        if (this.configs.some((c) => c.name === name)) return "已有同名配置。";
+        this.configs.push({ name, prompt: window.defaultTutorPrompt });
+        this.controls.configName.add(new Option(name, name));
+        this.controls.configName.value = name;
+        this.showConfig();
+      });
+    id("config-prompt").oninput = () => {
+      this.configs.find(
+        (c) => c.name === this.controls.configName.value,
+      ).prompt = id("config-prompt").value;
+      this.updatePrompt();
+    };
+    this.controls.preferences.oninput = () => this.updatePrompt();
     id("api-key").oninput = () => {
       this.inherited = false;
       this.keyVersion++;
@@ -243,15 +285,10 @@ class PreferencesPanel {
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
     this.draftKeys = { ...this.keys };
-    this.profiles = savedProfiles(this.current.profiles);
-    for (const group of Object.keys(builtins)) {
-      this.controls[group].replaceChildren(
-        ...Object.keys(this.profiles[group]).map(
-          (name) => new Option(name, name),
-        ),
-      );
-      id(group + "-name").value = "";
-    }
+    this.configs = this.current.configs.map((c) => ({ ...c }));
+    this.controls.configName.replaceChildren(
+      ...this.configs.map((c) => new Option(c.name, c.name)),
+    );
     this.api = "chat";
     id("api-service").value = this.api;
     for (const [key, ctrl] of Object.entries(this.controls)) {
@@ -259,7 +296,12 @@ class PreferencesPanel {
       else if (!["camera", "microphone"].includes(key))
         ctrl.value = this.current[key];
     }
-    for (const group of Object.keys(builtins)) this.showProfile(group);
+    const custom =
+      this.current.voice && !["stella", "tide"].includes(this.current.voice);
+    this.controls.voice.value = custom ? "custom" : this.current.voice;
+    id("other-voice").value = custom ? this.current.voice : "";
+    this.controls.voice.onchange();
+    this.showConfig();
     this.rangeLabels();
     this.showApi();
     this.tab(tab);
@@ -270,9 +312,10 @@ class PreferencesPanel {
     if (profile) this.controls.nickname.focus();
     else document.querySelector('[data-tab="' + tab + '"]').focus();
   }
-  showProfile(group) {
-    id(group + "-prompt").value =
-      this.profiles[group][this.controls[group].value] || "";
+  showConfig() {
+    id("config-prompt").value = this.configs.find(
+      (c) => c.name === this.controls.configName.value,
+    ).prompt;
     this.updatePrompt();
   }
   async updatePrompt() {
@@ -482,20 +525,28 @@ class PreferencesPanel {
             ? Number(ctrl.value)
             : ctrl.value.trim();
     values.nickname ||= "本地用户";
-    return { ...values, profiles: this.profiles, apis: this.draftApis };
+    if (values.voice === "custom")
+      values.voice = id("other-voice").value.trim();
+    return { ...values, configs: this.configs, apis: this.draftApis };
   }
   save() {
-    for (const group of Object.keys(builtins)) {
-      if (Object.values(this.profiles[group]).some((value) => !value.trim())) {
-        this.tab("chat");
-        this.controls[group].value = Object.keys(this.profiles[group]).find(
-          (name) => !this.profiles[group][name].trim(),
-        );
-        this.showProfile(group);
-        id(group + "-prompt").focus();
-        id("save-note").textContent = "请填写提示词。";
-        return;
-      }
+    const empty = this.configs.find((c) => !c.prompt.trim());
+    if (empty) {
+      this.controls.configName.value = empty.name;
+      this.showConfig();
+      this.tab("chat");
+      id("config-prompt").focus();
+      id("save-note").textContent = "请填写系统提示词。";
+      return;
+    }
+    if (
+      this.controls.voice.value === "custom" &&
+      !id("other-voice").value.trim()
+    ) {
+      this.tab("voice");
+      id("other-voice").focus();
+      id("save-note").textContent = "请填写音色 ID。";
+      return;
     }
     this.captureApi();
     if (

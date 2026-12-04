@@ -1,5 +1,8 @@
 "use strict";
 const iconPaths = {
+  image: "M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 6M8 7h.01",
+  file: "M5 2h9l5 5v15H5zM14 2v6h5",
+  more: "M5 12h.1M12 12h.1M19 12h.1",
   plus: "M12 5v14M5 12h14",
   panel: "M3 5h18v14H3zM9 5v14",
   settings:
@@ -26,13 +29,16 @@ const iconPaths = {
   eye: "M2 12q10-14 20 0-10 14-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   check: "m4 12 5 5L20 6",
 };
-document.querySelectorAll("[data-icon]").forEach((node) => {
+function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS(svg.namespaceURI, "path");
   svg.setAttribute("class", "ico");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  path.setAttribute("d", iconPaths[node.dataset.icon]);
+  path.setAttribute("d", iconPaths[name]);
   svg.append(path);
-  node.replaceWith(svg);
-});
+  return svg;
+}
+document
+  .querySelectorAll("[data-icon]")
+  .forEach((node) => node.replaceWith(icon(node.dataset.icon)));

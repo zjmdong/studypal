@@ -222,18 +222,38 @@ try {
   } else if (lang === "devices") {
     await deviceChecks(evaluate, until);
   } else if (lang === "workspace") {
-    await workspaceChecks(evaluate, until, async (name) => {
-      const shot = await cdp("Page.captureScreenshot", { format: "png" });
-      await writeFile(
-        resolve(dir, "workspace-" + name + ".png"),
-        Buffer.from(shot.data, "base64"),
-      );
-    });
+    await workspaceChecks(
+      evaluate,
+      until,
+      async (name) => {
+        const shot = await cdp("Page.captureScreenshot", { format: "png" });
+        await writeFile(
+          resolve(dir, "workspace-" + name + ".png"),
+          Buffer.from(shot.data, "base64"),
+        );
+      },
+      async () => {
+        const { x, y } = await evaluate(
+          "(() => {const r=id('compose').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()",
+        );
+        const data = {
+          items: [],
+          files: [resolve(dir, "workspace-home.png")],
+          dragOperationsMask: 1,
+        };
+        for (const type of ["dragEnter", "dragOver", "drop"])
+          await cdp("Input.dispatchDragEvent", { type, x, y, data });
+      },
+    );
   } else {
     await cdp("WebAudio.enable");
     await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
     const o=window.observed;
     if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}
+    if(e.kind==="meter" && !id("listen-layer").hidden && id("compose-fields").inert && id("status").textContent==="聆听中"){
+      o.wavePeak=Math.max(o.wavePeak||0,...composerMotion.history);
+      o.voicedBars=composerMotion.history.filter(v=>v>0.13).length;
+    }
     if(e.kind==="preview")o.preview=true;
     if(e.kind==="audio")o.audioBytes=(o.audioBytes||0)+atob(e.data.data).length;
     if(e.kind==="transcript")o.asrMs=e.data.ms;
@@ -265,13 +285,27 @@ try {
         { windowsHide: true, stdio: "inherit" },
       );
     }
-    let lastStatus = "";
+    let lastStatus = "",
+      capturedWave = false;
     const result = await until(
       async () => {
         const v = await evaluate(
           "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:timing.textContent})",
         );
         if (v.error) throw new Error(v.error);
+        if (
+          !capturedWave &&
+          lang !== "hardware" &&
+          v.status === "聆听中" &&
+          v.voicedBars >= 16
+        ) {
+          const shot = await cdp("Page.captureScreenshot", { format: "png" });
+          await writeFile(
+            resolve(dir, "workspace-waveform.png"),
+            Buffer.from(shot.data, "base64"),
+          );
+          capturedWave = true;
+        }
         if (v.status !== lastStatus) {
           console.log(v.status);
           lastStatus = v.status;
@@ -288,6 +322,10 @@ try {
       chimes,
       1,
       "Exactly one audible keyword feedback tone expected",
+    );
+    assert(
+      result.wavePeak > 0.05,
+      "Listening overlay never displayed microphone activity",
     );
     assert.equal(result.wake, ["hardware", "zh"].includes(lang) ? "zh" : lang);
     if (lang === "follow") {

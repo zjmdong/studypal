@@ -18,10 +18,11 @@ let endpoint = 0,
   firstAudio = true,
   example = false;
 const player = new SpeechPlayer();
+const composerMotion = new ComposerMotion();
 const slots = { camera: { state: "off" }, microphone: { state: "off" } };
 function status(message) {
   statusText = message;
-  id("app").classList.toggle("listening", live && message.includes("正在听"));
+  composerMotion.listen(live && message === "聆听中");
   id("status").textContent = message;
   if (message && id("conversation-head").hidden) toast(message);
 }
@@ -385,22 +386,49 @@ function renderHistory() {
     row.className = "history-item";
     const more = document.createElement("button");
     more.className = "icon-btn history-more";
-    more.textContent = "⋯";
+    more.append(icon("more"));
     more.setAttribute("aria-label", item.title + "的操作");
     more.setAttribute("aria-expanded", "false");
     const actions = document.createElement("div");
     actions.className = "history-actions";
     actions.hidden = true;
+    const rename = document.createElement("button");
+    rename.textContent = "重命名";
+    rename.onclick = () => {
+      dismissHistoryMenus();
+      askName("重命名对话", item.title, 80, (name) => {
+        const list = storedChats(),
+          entry = list.find((c) => c.id === item.id);
+        if (!entry) return "找不到这条对话。";
+        entry.title = name;
+        entry.named = true;
+        entry.updated = Date.now();
+        if (!storeLocal("history", list)) return "保存失败，请重试。";
+        Object.assign(item, {
+          title: name,
+          named: true,
+          updated: entry.updated,
+        });
+        if (current.id === item.id)
+          Object.assign(current, {
+            title: name,
+            named: true,
+            updated: entry.updated,
+          });
+        renderHistory();
+        layout();
+      });
+    };
     const remove = document.createElement("button");
     remove.textContent = "删除对话";
     remove.onclick = () => deleteChat(item.id);
-    actions.append(remove);
+    actions.append(rename, remove);
     more.onclick = () => {
       const open = actions.hidden;
       dismissHistoryMenus();
       actions.hidden = !open;
       more.setAttribute("aria-expanded", String(open));
-      if (open) remove.focus();
+      if (open) rename.focus();
     };
     row.append(b, more, actions);
     nav.append(row);
@@ -489,7 +517,7 @@ function renderMessages() {
     const body = document.createElement("div");
     body.className = "bubble rich-text";
     renderRichText(body, message.text);
-    showMessageFiles(body, message.attachments);
+    showMessageFiles(row, message.attachments);
     row.append(body);
     log.append(row);
   }
@@ -521,7 +549,7 @@ function layout() {
   id("attach").disabled = !!pending || !!importing;
 }
 function addUser(question, files = []) {
-  if (!current.messages.some((m) => m.role === "user"))
+  if (!current.named && !current.messages.some((m) => m.role === "user"))
     current.title = Array.from(question).slice(0, 24).join("");
   current.messages.push({
     role: "user",
@@ -702,6 +730,7 @@ function tutorEvent({ payload: e }) {
       return;
     case "meter":
       id("mic-meter").value = d.level;
+      composerMotion.meter(d.level);
       return;
     case "camera_error":
     case "camera_off":
@@ -735,7 +764,7 @@ function tutorEvent({ payload: e }) {
       renderMessages();
       typedFiles = d.wake === "text" ? typedQueue.shift() || [] : [];
       if (["zh", "en"].includes(d.wake)) player.chime(prefs.volume);
-      status(d.wake === "text" ? "正在看题" : "正在听你的问题…");
+      status(d.wake === "text" ? "正在看题" : "聆听中");
       return;
   }
   if (e.turn !== turn) return;
@@ -826,6 +855,7 @@ document.querySelectorAll("[data-prompt]").forEach(
     }),
 );
 document.addEventListener("keydown", (e) => {
+  if (id("name-dialog").open) return;
   if (e.key === "Escape" && !id("sidebar").hidden) {
     const openMenu = id("history").querySelector(
       '.history-more[aria-expanded="true"]',
@@ -862,10 +892,12 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("storage", (e) => {
   if (e.key === "studypal.desktop.history") {
-    if (
-      chats.has(current.id) &&
-      !storedChats().some((chat) => chat.id === current.id)
-    ) {
+    const savedChat = storedChats().find((chat) => chat.id === current.id);
+    if (savedChat?.named) {
+      current.title = savedChat.title;
+      current.named = true;
+      layout();
+    } else if (chats.has(current.id) && !savedChat) {
       endStudy(false);
       cancelText();
       current = makeChat();

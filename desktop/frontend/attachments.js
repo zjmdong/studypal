@@ -95,15 +95,24 @@ function makeAttachmentButton(item, open) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "file-chip";
-  if (item.images?.[0]) {
+  const ext = item.name.split(".").pop().toLowerCase();
+  btn.title = item.name;
+  btn.setAttribute("aria-label", "查看附件 " + item.name);
+  if (item.images?.[0] && ext !== "pdf") {
     const thumb = new Image();
     thumb.src = item.images[0];
     thumb.alt = "";
     btn.append(thumb);
+  } else {
+    const badge = document.createElement("span");
+    badge.className = "format-icon";
+    badge.dataset.format = ext;
+    const format = document.createElement("b");
+    format.textContent =
+      { pdf: "PDF", txt: "TXT", md: "MD", csv: "CSV" }[ext] || "FILE";
+    badge.append(icon("file"), format);
+    btn.append(badge);
   }
-  const label = document.createElement("span");
-  label.textContent = item.name;
-  btn.append(label);
   btn.onclick = open;
   return btn;
 }
@@ -137,7 +146,8 @@ function showMessageFiles(node, refs) {
   node.append(strip);
   for (const ref of refs) {
     const slot = document.createElement("span");
-    slot.textContent = ref.name;
+    slot.className = "attachment-slot";
+    slot.setAttribute("aria-label", ref.name);
     strip.append(slot);
     loadFile(ref.id)
       .then((item) => {
@@ -219,8 +229,74 @@ async function importFiles(files) {
   }
 }
 function wireAttachments() {
-  id("attach").onclick = () => id("file-picker").click();
-  id("file-picker").onchange = (e) => {
+  const attach = id("attach"),
+    menu = id("attach-menu"),
+    form = id("compose");
+  function setMenu(open) {
+    menu.hidden = !open;
+    attach.setAttribute("aria-expanded", String(open));
+    if (open) id("pick-images").focus();
+  }
+  attach.onclick = () => setMenu(menu.hidden);
+  for (const [button, input] of [
+    ["pick-images", "image-picker"],
+    ["pick-files", "file-picker"],
+  ]) {
+    id(button).onclick = () => {
+      setMenu(false);
+      attach.focus();
+      id(input).click();
+    };
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (!menu.contains(e.target) && !attach.contains(e.target)) setMenu(false);
+  });
+  menu.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      setMenu(false);
+      attach.focus();
+    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      (document.activeElement === id("pick-images")
+        ? id("pick-files")
+        : id("pick-images")
+      ).focus();
+    }
+  };
+  form.addEventListener("focusout", (e) => {
+    if (e.relatedTarget && !form.contains(e.relatedTarget)) setMenu(false);
+  });
+  const hasFiles = (e) => e.dataTransfer?.types.includes("Files");
+  const dropState = (on) => {
+    id("drop-layer").hidden = !on;
+  };
+  document.addEventListener("dragover", (e) => {
+    if (hasFiles(e)) e.preventDefault();
+  });
+  document.addEventListener("drop", (e) => {
+    if (hasFiles(e)) e.preventDefault();
+    dropState(false);
+  });
+  form.ondragover = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const enabled = !id("compose-fields").inert && !pending && !importing;
+    e.dataTransfer.dropEffect = enabled ? "copy" : "none";
+    dropState(enabled);
+  };
+  form.ondragleave = (e) => {
+    if (!form.contains(e.relatedTarget)) dropState(false);
+  };
+  form.ondrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropState(false);
+    setMenu(false);
+    if (!id("compose-fields").inert && !pending && !importing)
+      importFiles([...e.dataTransfer.files]);
+  };
+  id("image-picker").onchange = id("file-picker").onchange = (e) => {
     const files = Array.from(e.target.files);
     e.target.value = "";
     importFiles(files);

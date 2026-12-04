@@ -92,6 +92,11 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub fn default_tutor_prompt() -> &'static str {
+    crate::cloud::DEFAULT_TUTOR.trim()
+}
+
+#[tauri::command]
 pub fn preview_instruction(options: Options) -> String {
     crate::cloud::system_instruction(&options)
 }

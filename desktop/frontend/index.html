@@ -13,7 +13,8 @@
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
     <script defer src="settings.js"></script>
-    <script defer src="app.js"></script>
+    <script defer src="composer.js"></script>
+    <script defer src="boot.js"></script>
   </head>
   <body>
     <div id="app" class="app">
@@ -146,55 +147,86 @@
             hidden
           ></div>
           <div class="compose-area">
-            <form id="compose" class="composer glass">
-              <label class="sr-only" for="prompt">给小派发消息</label
-              ><textarea
-                id="prompt"
-                rows="2"
-                maxlength="5000"
-                placeholder="把你卡住的那一步告诉我…"
-                enterkeyhint="send"
-              ></textarea>
-              <div id="draft-preview" class="rich-text" hidden></div>
-              <div id="draft-files" class="attachments" hidden></div>
-              <div class="compose-tools">
-                <input
-                  type="file"
-                  id="file-picker"
-                  accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.pdf"
-                  multiple
-                  hidden
-                />
-                <button
-                  type="button"
-                  class="icon-btn"
-                  id="attach"
-                  aria-label="添加图片或文件"
-                  title="添加图片、PDF 或文本文件"
-                >
-                  <i data-icon="plus"></i>
-                </button>
-                <button id="start-live" class="start-live" type="button">
-                  <i data-icon="camera"></i>开始学习</button
-                ><button type="button" class="start-live" id="live-note" hidden>
-                  <i data-icon="mic"></i>直接提问</button
-                ><button
-                  id="toggle-preview"
-                  class="preview-toggle"
-                  type="button"
-                  hidden
-                >
-                  预览</button
-                ><button
-                  id="send"
-                  class="send"
-                  type="submit"
-                  title="发送消息"
-                  aria-label="发送消息"
-                  disabled
-                >
-                  <i data-icon="up"></i>
-                </button>
+            <form id="compose" class="composer">
+              <canvas id="edge-light" aria-hidden="true"></canvas>
+              <div id="compose-fields">
+                <label class="sr-only" for="prompt">给小派发消息</label
+                ><textarea
+                  id="prompt"
+                  rows="1"
+                  maxlength="5000"
+                  placeholder="把你卡住的那一步告诉我…"
+                  enterkeyhint="send"
+                ></textarea>
+                <div id="draft-preview" class="rich-text" hidden></div>
+                <div id="draft-files" class="attachments" hidden></div>
+                <div class="compose-tools">
+                  <input
+                    type="file"
+                    id="file-picker"
+                    accept=".txt,.md,.csv,.pdf"
+                    multiple
+                    hidden
+                  />
+                  <input
+                    type="file"
+                    id="image-picker"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    hidden
+                  />
+                  <div id="attach-menu" class="action-menu" hidden>
+                    <button type="button" id="pick-images">
+                      <i data-icon="image"></i>图片
+                    </button>
+                    <button type="button" id="pick-files">
+                      <i data-icon="file"></i>文件
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    id="attach"
+                    aria-expanded="false"
+                    aria-controls="attach-menu"
+                    aria-label="添加图片或文件"
+                    title="添加图片、PDF 或文本文件"
+                  >
+                    <i data-icon="plus"></i>
+                  </button>
+                  <button id="start-live" class="start-live" type="button">
+                    <i data-icon="camera"></i>开始学习</button
+                  ><button
+                    type="button"
+                    class="start-live"
+                    id="live-note"
+                    hidden
+                  >
+                    <i data-icon="mic"></i>直接提问</button
+                  ><button
+                    id="toggle-preview"
+                    class="preview-toggle"
+                    type="button"
+                    hidden
+                  >
+                    预览</button
+                  ><button
+                    id="send"
+                    class="send"
+                    type="submit"
+                    title="发送消息"
+                    aria-label="发送消息"
+                    disabled
+                  >
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </div>
+              <div id="listen-layer" hidden>
+                <canvas id="voice-wave" aria-hidden="true"></canvas>
+              </div>
+              <div id="drop-layer" hidden>
+                <i data-icon="plus"></i>松开以添加附件
               </div>
             </form>
             <div class="suggestions" id="suggestions">
@@ -267,71 +299,39 @@
           </section>
           <section data-page="chat" hidden>
             <h3>对话</h3>
-            <p class="section-note">给小派选一种辅导方式，留下你的学习习惯。</p>
-            <label class="setting"
-              ><span>AI 人格</span
-              ><select name="persona"></select
-            ></label>
-            <div class="prompt-editor">
-              <input
-                id="persona-name"
-                maxlength="32"
-                placeholder="新人格名称"
-                aria-label="新人格名称"
-              />
-              <button class="secondary" type="button" id="add-persona">
-                新增人格
-              </button>
-            </div>
             <label class="stack"
-              ><span>人格提示词</span
-              ><textarea
-                id="persona-prompt"
-                rows="2"
-                maxlength="2400"
-              ></textarea>
-            </label>
-            <label class="setting"
-              ><span>交流性格</span
-              ><select name="tone"></select
-            ></label>
-            <div class="prompt-editor">
-              <input
-                id="tone-name"
-                maxlength="32"
-                placeholder="新性格名称"
-                aria-label="新性格名称"
-              />
-              <button class="secondary" type="button" id="add-tone">
-                新增性格
-              </button>
-            </div>
-            <label class="stack"
-              ><span>性格提示词</span
-              ><textarea id="tone-prompt" rows="2" maxlength="2400"></textarea>
-            </label>
-            <label class="stack"
-              ><span>额外辅导要求</span
-              ><textarea
-                name="systemPrompt"
-                rows="3"
-                maxlength="3000"
-                placeholder="先关注我指的那一步，每次给一个提示。"
-              ></textarea>
-            </label>
-            <label class="stack"
-              ><span>我的偏好</span
+              ><span>我的学习偏好</span
               ><textarea
                 name="preferences"
                 rows="2"
                 maxlength="1600"
-                placeholder="例如：先举例，再给公式。"
+                placeholder="例如：先举例，再给公式。所有配置共用。"
               ></textarea>
             </label>
+            <div class="config-heading">
+              <label for="tutor-config">辅导配置</label
+              ><button class="text-btn" id="add-config" type="button">
+                <i data-icon="plus"></i>新增配置
+              </button>
+            </div>
+            <select id="tutor-config" name="configName"></select>
             <label class="stack"
-              ><span>实际发送的系统提示词</span
-              ><textarea id="effective-prompt" rows="8" readonly></textarea>
+              ><span>系统提示词</span
+              ><textarea
+                id="config-prompt"
+                rows="7"
+                maxlength="12000"
+              ></textarea>
             </label>
+            <details class="prompt-details">
+              <summary>查看发送给模型的完整提示词</summary>
+              <textarea
+                id="effective-prompt"
+                rows="5"
+                aria-label="完整提示词"
+                readonly
+              ></textarea>
+            </details>
           </section>
           <section data-page="voice" hidden>
             <h3>语音和音色</h3>
@@ -344,16 +344,17 @@
             /></label>
             <label class="setting"
               ><span>音色</span
-              ><input
-                name="voice"
-                list="voice-list"
-                maxlength="100"
-                placeholder="服务默认音色"
-              /><datalist id="voice-list">
-                <option value="stella">海星 · 女声</option>
-                <option value="tide">暗潮 · 男声</option>
-              </datalist></label
+              ><select name="voice">
+                <option value="">服务默认</option>
+                <option value="stella">Stella · 海星（女声）</option>
+                <option value="tide">Tide · 暗潮（男声）</option>
+                <option value="custom">自定义音色…</option>
+              </select></label
             >
+            <label class="stack" id="other-voice-field" hidden
+              ><span>兼容服务音色 ID</span
+              ><input id="other-voice" maxlength="100"
+            /></label>
             <label class="setting"
               ><span>朗读语调</span
               ><select name="emotion">
@@ -462,6 +463,17 @@
           ><button class="primary" id="save-settings">保存设置</button>
         </footer>
       </div>
+    </dialog>
+    <dialog id="name-dialog" aria-labelledby="name-label">
+      <form id="name-form">
+        <h3 id="name-label"></h3>
+        <input id="name-value" autocomplete="off" required />
+        <p id="name-error" role="status"></p>
+        <footer>
+          <button type="button" class="secondary" id="name-cancel">取消</button
+          ><button class="primary" type="submit">确定</button>
+        </footer>
+      </form>
     </dialog>
     <dialog id="file-view" aria-labelledby="file-title">
       <header>
