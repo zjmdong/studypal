@@ -195,7 +195,8 @@ svg.ico {
 .welcome h1 {
   font-size: clamp(31px, 3.1vw, 47px);
   line-height: 1.25;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
   font-weight: 570;
 }
 .welcome p {
@@ -250,7 +251,7 @@ svg.ico {
 }
 .start-live {
   color: var(--sp-brand);
-  background: var(--blue-wash);
+  background: var(--sp-primary-container);
   border: 1px solid color-mix(in srgb, var(--sp-blue) 22%, transparent);
   border-radius: 24px;
   padding: 7px 13px;
@@ -289,10 +290,10 @@ svg.ico {
   border: 1px solid var(--line);
   border-radius: 24px;
   padding: 7px 13px;
-  transition: transform 0.16s;
+  min-height: var(--sp-control-height);
 }
 .suggestions button:hover {
-  transform: translateY(-2px);
+  background: var(--sp-surface-high);
   border-color: var(--sp-control-edge);
 }
 .suggestions .ico {
@@ -326,12 +327,20 @@ svg.ico {
   flex: 1;
   min-height: 32px;
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding: 12px 4px 18px;
   overscroll-behavior: contain;
 }
+.messages::-webkit-scrollbar {
+  display: none;
+}
+.messages:focus-visible {
+  outline: 2px solid var(--sp-focus);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
 .message {
-  margin: 0 0 20px;
+  margin: 0 0 var(--sp-space-6);
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -351,10 +360,10 @@ svg.ico {
   justify-content: flex-end;
 }
 .message.user .bubble {
-  border: 1px solid var(--line);
-  border-radius: 17px 17px 4px 17px;
-  background: var(--glass);
-  padding: 8px 14px;
+  border: 0;
+  border-radius: 20px 20px 6px 20px;
+  background: var(--sp-surface-container);
+  padding: 10px 16px;
 }
 .message.assistant .bubble {
   padding-top: 2px;
@@ -405,8 +414,8 @@ svg.ico {
   border: 1px solid var(--line);
   border-radius: 20px;
   box-shadow: var(--shadow);
-  padding: 17px;
-  animation: slide 0.19s ease-out;
+  padding: var(--sp-space-4);
+  animation: slide var(--sp-time-enter) var(--sp-ease);
 }
 @keyframes slide {
   from {
@@ -414,12 +423,19 @@ svg.ico {
     opacity: 0.5;
   }
 }
-@supports (backdrop-filter: blur(20px)) {
-  .sidebar,
-  dialog {
-    background: var(--glass);
-    backdrop-filter: blur(36px) saturate(125%);
-    -webkit-backdrop-filter: blur(36px) saturate(125%);
+.sidebar,
+dialog,
+.camera-panel.glass {
+  background: var(--sp-surface);
+  backdrop-filter: none;
+}
+dialog[open] {
+  animation: dialog-enter var(--sp-time-enter) var(--sp-ease);
+}
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
   }
 }
 .side-head {
@@ -430,7 +446,7 @@ svg.ico {
 }
 .new-chat {
   gap: 9px;
-  background: var(--blue-wash);
+  background: var(--sp-primary-container);
   color: var(--sp-brand);
   padding: 11px 13px;
   border-radius: 13px;
@@ -489,7 +505,7 @@ svg.ico {
   width: 33px;
   height: 33px;
   border-radius: 50%;
-  background: var(--blue-wash);
+  background: var(--sp-primary-container);
   color: var(--sp-brand);
   font-weight: 650;
 }
@@ -689,7 +705,7 @@ svg.ico {
 }
 .control[aria-pressed="true"] {
   color: var(--sp-brand);
-  background: var(--blue-wash);
+  background: var(--sp-primary-container);
 }
 .end-call {
   margin-left: auto;
@@ -701,6 +717,7 @@ svg.ico {
   height: 15px;
 }
 .in-live .chat {
+  container-type: inline-size;
   flex: 0.88;
   padding: 5px 2px 0;
 }
@@ -711,7 +728,7 @@ dialog {
   color: var(--sp-ink);
   background: var(--glass-solid);
   border: 1px solid var(--line);
-  border-radius: 23px;
+  border-radius: 28px;
   box-shadow: 0 25px 100px #0003;
   padding: 0;
   width: min(775px, calc(100vw - 40px));
@@ -724,8 +741,8 @@ dialog::backdrop {
 }
 .settings-shell {
   display: grid;
-  grid-template-columns: 171px 1fr;
-  grid-template-rows: 62px minmax(0, 1fr) 62px;
+  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-rows: 64px minmax(0, 1fr) 64px;
   height: min(585px, calc(100dvh - 42px));
 }
 .settings-head {
@@ -751,12 +768,13 @@ dialog::backdrop {
   align-items: center;
   text-align: left;
   gap: 10px;
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: var(--sp-shape-full);
+  min-height: 44px;
+  padding: 10px 16px;
   font-size: 14px;
 }
 .settings-nav button[aria-current="true"] {
-  background: var(--blue-wash);
+  background: var(--sp-primary-container);
   color: var(--sp-brand);
   font-weight: 600;
 }
@@ -767,7 +785,7 @@ dialog::backdrop {
 .settings-body {
   overflow: auto;
   scrollbar-width: thin;
-  padding: 21px 25px;
+  padding: var(--sp-space-6);
   min-width: 0;
 }
 .settings-body h3 {
@@ -803,8 +821,8 @@ dialog::backdrop {
   min-width: 0;
   max-width: 100%;
   border: 1px solid var(--sp-control-edge);
-  border-radius: 9px;
-  padding: 7px 9px;
+  border-radius: var(--sp-radius-control);
+  padding: 9px 12px;
   font-size: 14px;
   font-weight: 400;
 }
@@ -855,9 +873,9 @@ dialog::backdrop {
 }
 .secondary,
 .primary {
-  border-radius: 21px;
-  padding: 7px 15px;
-  min-height: 37px;
+  border-radius: var(--sp-shape-full);
+  padding: 8px 20px;
+  min-height: var(--sp-control-height);
   justify-content: center;
   gap: 7px;
   font-size: 14px;
@@ -1300,9 +1318,9 @@ dialog::backdrop {
 }
 #edge-light {
   position: absolute;
-  inset: -26px;
-  width: calc(100% + 52px);
-  height: calc(100% + 52px);
+  inset: -32px;
+  width: calc(100% + 64px);
+  height: calc(100% + 64px);
   pointer-events: none;
   z-index: 0;
 }
@@ -1367,13 +1385,21 @@ dialog::backdrop {
   margin: 0;
 }
 .start-live {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-space-2);
+  height: var(--sp-control-height);
+  padding: 0 var(--sp-space-4);
+  font-size: 14px;
+  line-height: 20px;
+  background: var(--sp-primary-container);
+  color: var(--sp-brand);
   border: 0;
-  background: transparent;
-  color: var(--sp-secondary);
-  padding: 8px;
+  border-radius: var(--sp-shape-full);
 }
 .start-live:hover {
-  background: var(--sp-tint);
+  background: color-mix(in srgb, var(--sp-brand) 22%, var(--sp-surface));
   color: var(--sp-ink);
 }
 .action-menu,
@@ -1465,10 +1491,7 @@ dialog::backdrop {
   max-height: none;
 }
 .message.user .bubble {
-  border: 0;
-  border-radius: 20px 5px 20px 20px;
-  background: var(--sp-tint);
-  padding: 9px 16px;
+  border-radius: 20px 6px 20px 20px;
 }
 .file-chip {
   display: inline-grid;
@@ -1577,8 +1600,96 @@ dialog::backdrop {
   .in-live #compose-fields {
     column-gap: 3px;
   }
-  .in-live #live-note {
-    font-size: 0;
-    gap: 0;
+}
+
+/* Material state layers and shape changes share timing across the desktop shell. */
+button {
+  transition:
+    background-color var(--sp-time-state) var(--sp-ease),
+    color var(--sp-time-state) var(--sp-ease),
+    border-color var(--sp-time-state) var(--sp-ease),
+    border-radius var(--sp-time-state) var(--sp-ease-shape),
+    transform var(--sp-time-state) var(--sp-ease-shape);
+}
+:is(
+    .primary,
+    .secondary,
+    .new-chat,
+    .start-live,
+    .send,
+    .control,
+    .end-call,
+    .suggestions button
+  ):active:not(:disabled) {
+  transform: scale(0.97);
+  border-radius: var(--sp-radius-control);
+}
+.primary:hover,
+.send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sp-brand) 89%, var(--sp-on-brand));
+}
+.secondary:hover,
+.control:hover,
+.text-btn:hover {
+  background: var(--sp-surface-high);
+}
+.start-live .ico {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.start-live > span {
+  display: block;
+  line-height: 20px;
+}
+#attach,
+#send {
+  width: var(--sp-control-height);
+  height: var(--sp-control-height);
+}
+#prompt {
+  caret-color: var(--sp-brand);
+}
+::selection {
+  background: var(--sp-primary-container);
+  color: var(--sp-ink);
+}
+.settings-body h3 {
+  margin-bottom: var(--sp-space-4);
+}
+.settings-body .section-note {
+  margin-top: calc(-1 * var(--sp-space-2));
+}
+:lang(en) .welcome h1 {
+  letter-spacing: -0.035em;
+}
+@media (max-width: 920px) {
+  .in-live .start-live {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .in-live #compose-fields {
+    column-gap: 4px;
+  }
+  .in-live .call-controls {
+    gap: 4px;
+  }
+}
+
+/* In a narrow split view, give the question its own line above the controls. */
+@container (max-width: 370px) {
+  #compose-fields {
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    row-gap: 4px;
+  }
+  #compose-fields :is(#prompt, #draft-preview) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  #compose-fields #prompt {
+    padding: 4px 10px;
+  }
+  #compose-fields :is(#attach, #toggle-preview, #live-note, #send) {
+    grid-row: 3;
   }
 }

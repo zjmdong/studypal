@@ -1,38 +1,17 @@
 "use strict";
-// Distance runs from the lower trailing edge around the left shoulder to the upper tip.
-const edgeStops = [
-  [-0.5, [39, 99, 238]],
-  [-0.13, [80, 156, 255]],
-  [-0.065, [164, 102, 191]],
-  [-0.019, [248, 137, 66]],
-  [0.035, [232, 207, 77]],
-  [0.19, [111, 211, 111]],
-  [0.39, [62, 199, 185]],
-  [0.64, [75, 168, 237]],
-  [1.1, [63, 117, 222]],
-];
-function edgeColor(t) {
-  const i = edgeStops.findIndex((stop) => stop[0] >= t);
-  if (i <= 0) return (i === 0 ? edgeStops[0] : edgeStops.at(-1))[1];
-  const [a, left] = edgeStops[i - 1],
-    [b, right] = edgeStops[i];
-  return left.map((v, j) =>
-    Math.round(v + ((right[j] - v) * (t - a)) / (b - a)),
-  );
-}
 class ComposerMotion {
   constructor() {
     this.form = id("compose");
     this.canvas = id("edge-light");
     this.wave = id("voice-wave");
-    this.ribbons = [];
-    this.pad = 26;
+    this.context = this.canvas.getContext("2d");
+    this.phase = 0.08;
+    this.pad = 32;
     this.history = Array(35).fill(0);
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.listening = false;
     this.frame = 0;
     this.last = 0;
-    this.until = 0;
     this.form.addEventListener("focusin", () => this.activate());
     new ResizeObserver(() => {
       this.measure();
@@ -56,88 +35,108 @@ class ComposerMotion {
       h / 2,
       parseFloat(getComputedStyle(this.form).borderRadius) || 30,
     );
+    if (!w || !h) return;
     const ratio = Math.min(devicePixelRatio, 1.5);
-    if (!w || !h || (w === this.w && h === this.h && ratio === this.ratio))
-      return;
-    this.ratio = ratio;
+    if (w === this.w && h === this.h && ratio === this.ratio) return;
     this.w = w;
     this.h = h;
+    this.ratio = ratio;
     const width = (this.canvas.width = Math.ceil((w + 2 * p) * ratio));
     const height = (this.canvas.height = Math.ceil((h + 2 * p) * ratio));
-    const tables = [-0.055, 0, 0.055].map((shift) =>
-      Array.from({ length: 1025 }, (_, i) => {
-        const t = (i / 1024) * 1.5 - 0.4;
-        const strength = Math.max(
-          0,
-          t < 0 ? 1 + t / (0.23 + shift) : 1 - (t / (1.06 + shift * 0.5)) ** 4,
-        );
-        const shoulder = Math.exp(-(((t - 0.09 - shift) / 0.3) ** 2));
-        return {
-          rgb: edgeColor(t - shift),
-          strength,
-          soft: 2.6 + 8.5 * shoulder,
-          core: 0.65 + 0.75 * shoulder,
-        };
-      }),
-    );
-    this.ribbons = tables.map(() => {
-      const c = document.createElement("canvas");
-      c.width = width;
-      c.height = height;
-      return c;
-    });
-    const contexts = this.ribbons.map((c) => c.getContext("2d"));
-    const images = contexts.map((ctx) => ctx.createImageData(width, height));
-    const straight = Math.max(0, h / 2 - r);
-    // Rasterize the rounded edge once per size. The signed distance keeps the glow
-    // continuous around the shoulder and gives the inner and outer falloffs different widths.
-    for (let row = 0; row < height; row++) {
-      const y = (row + 0.5) / ratio - p;
-      for (let col = 0; col < width; col++) {
-        const x = (col + 0.5) / ratio - p;
-        const qx = Math.abs(x - w / 2) - (w / 2 - r);
-        const qy = Math.abs(y - h / 2) - (h / 2 - r);
+    this.image = this.context.createImageData(width, height);
+    this.pixels = new Uint32Array(this.image.data.buffer);
+    const top = w - 2 * r,
+      side = h - 2 * r,
+      arc = (Math.PI * r) / 2;
+    const perimeter = 2 * (top + side) + 4 * arc;
+    const indices = [],
+      samples = [],
+      falloff = [];
+    // Project each pixel onto the actual rounded perimeter. Cache both arc length
+    // and radial falloff so that only the travelling light changes between frames.
+    for (let iy = 0; iy < height; iy++) {
+      const y = (iy + 0.5) / ratio - p;
+      for (let ix = 0; ix < width; ix++) {
+        const x = (ix + 0.5) / ratio - p;
+        const qx = Math.abs(x - w / 2) - (w / 2 - r),
+          qy = Math.abs(y - h / 2) - (h / 2 - r);
         const d =
-          Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) +
-          Math.min(Math.max(qx, qy), 0) -
+          Math.hypot(Math.max(0, qx), Math.max(0, qy)) +
+          Math.min(0, Math.max(qx, qy)) -
           r;
-        if (d > p || d < -14) continue;
-        const top = y <= h / 2,
-          dy = top ? r - y : y - (h - r);
+        const radial = d < 0 ? -1.45 * d : d;
+        if (radial > p) continue;
+        const opacity =
+          0.28 * Math.exp(-0.5 * (radial / 1.05) ** 2) +
+          0.41 * Math.exp(-0.5 * (radial / 3.1) ** 2) +
+          0.3 * Math.exp(-0.5 * (radial / 9.3) ** 2);
+        if (opacity < 1 / 255) continue;
         let along;
-        if (x < r)
-          along =
-            dy > 0 ? straight + r * Math.atan2(dy, r - x) : Math.abs(y - h / 2);
-        else {
-          along = straight + (r * Math.PI) / 2 + Math.min(x - r, w - 2 * r);
-          if (x > w - r) along += r * Math.atan2(x - (w - r), Math.max(0, dy));
+        if (qx > 0 && qy > 0) {
+          const angle = Math.atan2(qy, qx) * r;
+          if (x >= w / 2)
+            along = y < h / 2 ? top + arc - angle : top + arc + side + angle;
+          else
+            along =
+              y >= h / 2
+                ? 2 * top + 3 * arc + side - angle
+                : perimeter - arc + angle;
+        } else if (qx > qy) {
+          along = x >= w / 2 ? top + arc + y - r : perimeter - arc - (y - r);
+        } else {
+          along = y < h / 2 ? x - r : top + side + 2 * arc + (w - r - x);
         }
-        const t = (along * (top ? 1 : -1)) / w;
-        if (t < -0.3 || t > 1.09) continue;
-        const index = Math.max(
-          0,
-          Math.min(1024, Math.round(((t + 0.4) * 1024) / 1.5)),
-        );
-        const pos = 4 * (row * width + col);
-        for (let k = 0; k < images.length; k++) {
-          const { rgb, strength, soft, core } = tables[k][index];
-          const inside = d < 0 ? d * 1.65 : d;
-          const alpha =
-            strength *
-            (0.61 * Math.exp(-0.5 * (d / core) ** 2) +
-              0.51 * Math.exp(-0.5 * (inside / soft) ** 2));
-          const pixels = images[k].data;
-          pixels[pos] = rgb[0];
-          pixels[pos + 1] = rgb[1];
-          pixels[pos + 2] = rgb[2];
-          pixels[pos + 3] = 255 * Math.min(1, alpha);
-        }
+        indices.push(iy * width + ix);
+        samples.push(Math.round((along / perimeter) * 1024) & 1023);
+        falloff.push(Math.round(opacity * 255));
       }
     }
-    contexts.forEach((ctx, i) => ctx.putImageData(images[i], 0, 0));
+    this.indices = Uint32Array.from(indices);
+    this.samples = Uint16Array.from(samples);
+    this.falloff = Uint8Array.from(falloff);
+    // A periodic light texture: a long blue tail, an ice-blue crest and the
+    // brief orange accent from the dot of the StudyPal mark.
+    this.colors = new Uint32Array(1024);
+    this.power = new Float32Array(1024);
+    const css = getComputedStyle(this.form);
+    const palette = [
+      "--sp-blue",
+      "--sp-blue-light",
+      "--sp-orange",
+      "--sp-orange-light",
+    ].map((name) => {
+      const hex = css.getPropertyValue(name).trim();
+      return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    });
+    for (let i = 0; i < 1024; i++) {
+      const u = i / 1024;
+      const lobe = (center, width) =>
+        Math.exp(-0.5 * ((((u - center + 1.5) % 1) - 0.5) / width) ** 2);
+      const tail = lobe(0.79, 0.18),
+        crest = lobe(0.975, 0.082);
+      const ember = lobe(0.16, 0.055),
+        tip = lobe(0.15, 0.019);
+      const weights = [
+        0.19 + 0.76 * tail,
+        0.82 * crest,
+        0.93 * ember,
+        0.34 * tip,
+      ];
+      const total = weights.reduce((a, b) => a + b, 0);
+      const [red, green, blue] = [0, 1, 2].map((c) =>
+        Math.round(
+          weights.reduce((v, weight, k) => v + weight * palette[k][c], 0) /
+            total,
+        ),
+      );
+      this.colors[i] = red | (green << 8) | (blue << 16);
+      this.power[i] = Math.min(
+        1,
+        0.095 + 0.47 * tail + 0.52 * crest + 0.63 * ember,
+      );
+    }
   }
   activate() {
-    this.until = performance.now() + 4600;
     if (!this.frame && !document.hidden)
       this.frame = requestAnimationFrame((t) => this.draw(t));
   }
@@ -145,6 +144,7 @@ class ComposerMotion {
     if (on === this.listening) return;
     this.listening = on;
     this.history.fill(0);
+    if (on) this.drawWave();
     id("app").classList.toggle("listening", on);
     id("listen-layer").hidden = !on;
     id("compose-fields").inert = on;
@@ -173,9 +173,9 @@ class ComposerMotion {
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const g = ctx.createLinearGradient(0, 0, w, 0);
-    g.addColorStop(0, "#79acf5");
-    g.addColorStop(0.48, "#709cf7");
-    g.addColorStop(1, "#ae92e3");
+    g.addColorStop(0, "#398bff");
+    g.addColorStop(0.48, "#74d8ff");
+    g.addColorStop(1, "#398bff");
     ctx.strokeStyle = g;
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
@@ -191,32 +191,25 @@ class ComposerMotion {
   }
   draw(time) {
     this.frame = 0;
-    if (!this.ribbons.length || document.hidden) return;
+    if (!this.image || document.hidden) {
+      this.last = 0;
+      return;
+    }
     const reduced =
       this.reduced.matches ||
       document.documentElement.dataset.motion === "reduce";
+    const dt = this.last ? Math.min(time - this.last, 80) : 0;
+    this.last = time;
     const active = this.listening || id("app").classList.contains("thinking");
-    const rest = Math.max(0, Math.min(1, (this.until - time) / 1000));
-    if (time - this.last > 40 || reduced || (!active && rest === 0)) {
-      this.last = time;
-      const phase = reduced
-        ? 0
-        : Math.sin(time / (active ? 920 : 1450)) * (active ? 1 : rest);
-      const ctx = this.canvas.getContext("2d");
-      const mix = Math.abs(phase);
-      ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = 1 - mix;
-      ctx.drawImage(this.ribbons[1], 0, 0);
-      if (mix > 0) {
-        ctx.globalAlpha = mix;
-        ctx.drawImage(this.ribbons[phase > 0 ? 2 : 0], 0, 0);
-      }
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-      if (this.listening) this.drawWave();
+    if (!reduced) this.phase = (this.phase + dt / (active ? 4900 : 7400)) % 1;
+    const offset = Math.round((reduced ? 0.08 : this.phase) * 1024);
+    const { indices, samples, colors, pixels, power, falloff } = this;
+    for (let i = 0; i < indices.length; i++) {
+      const t = (samples[i] - offset) & 1023;
+      pixels[indices[i]] = colors[t] | ((falloff[i] * power[t]) << 24);
     }
-    if (!reduced && (active || time < this.until))
-      this.frame = requestAnimationFrame((t) => this.draw(t));
+    this.context.putImageData(this.image, 0, 0);
+    if (this.listening && !dt) this.drawWave();
+    if (!reduced) this.frame = requestAnimationFrame((t) => this.draw(t));
   }
 }
