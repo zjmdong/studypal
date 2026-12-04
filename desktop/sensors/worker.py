@@ -10,10 +10,8 @@ import time
 import wave
 
 import numpy as np
-import sounddevice as sd
 from wake import BLOCK, RATE, Recorder, WakeDetector
 from vision import Scenes, camera_loop
-from devices import microphones
 
 output_lock = threading.Lock()
 
@@ -39,6 +37,8 @@ def read_clip(path, leading_seconds):
 
 
 def open_microphone(device, callback):
+    import sounddevice as sd
+
     for latency in ("low", "high"):
         stream = None
         try:
@@ -108,6 +108,9 @@ def run(args):
                 follow_clip = read_clip(args.follow_wav, .25) if args.follow_wav else None
                 offset, next_audio, name = 0, time.monotonic(), args.wav.name
             else:
+                import sounddevice as sd
+                from devices import microphones
+
                 devices = microphones()
                 if selected and selected not in devices:
                     raise ValueError("找不到所选麦克风")

@@ -11,9 +11,6 @@ from urllib.request import urlopen
 import wave
 
 import numpy as np
-from pypinyin import pinyin
-from pypinyin.contrib.tone_convert import to_finals_tone, to_initials
-import sherpa_onnx
 import webrtcvad
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +45,10 @@ def install():
 
 class WakeDetector:
     def __init__(self, chinese, english):
+        from pypinyin import pinyin
+        from pypinyin.contrib.tone_convert import to_finals_tone, to_initials
+        import sherpa_onnx
+
         if not re.fullmatch(r"[\u4e00-\u9fff]{1,12}", chinese):
             raise ValueError("中文唤醒词需要 1 至 12 个汉字")
         if not re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+){0,4}", english) or len(english) > 48:

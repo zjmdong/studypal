@@ -2,58 +2,16 @@
 import argparse
 from contextlib import ExitStack
 import json
-import os
 from pathlib import Path
 import sys
 import time
 
-# On this C920, the MSMF software path negotiates 1080p/30 without a long GPU startup.
-# OpenCV reads some video settings during DLL initialization on Windows.
-os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+from cameras import list_cameras, open_camera, open_source
 import cv2
-from cameras import Camera, list_cameras
 
 from models import DocumentProposals, ROOT
 from pointing import Hands
 from workflow import Workflow, save_capture
-
-
-def open_camera(device):
-    for index, backend in device.modes:
-        cap = cv2.VideoCapture(index, backend)
-        if cap.isOpened():
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-            if backend == cv2.CAP_DSHOW:
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            cap.set(cv2.CAP_PROP_FPS, 30)
-            ok, first = cap.read()
-            if ok:
-                return cap, first
-        cap.release()
-    raise RuntimeError(f"无法读取 {device.label}，请检查连接或其他应用是否独占摄像头。")
-
-
-def open_source(args, devices):
-    if args.video:
-        cap = cv2.VideoCapture(str(args.video))
-        if cap.isOpened():
-            return cap, args.video.name, None
-        cap.release()
-        raise RuntimeError(f"无法打开回放文件 {args.video}")
-    query = args.camera or "C920"
-    if query.isdecimal():
-        index = int(query)
-        device = next((d for d in devices if d.modes[0][0] == index),
-                      Camera(f"Camera {index}", [(index, cv2.CAP_ANY)]))
-    else:
-        device = next((d for d in devices if query.casefold() in d.label.casefold()), None)
-        if device is None and args.camera is None and devices:
-            device = devices[0]
-        if device is None:
-            raise RuntimeError(f"找不到摄像头 {query}")
-    cap, first = open_camera(device)
-    return cap, device.label, first
 
 
 def run(args):

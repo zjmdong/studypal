@@ -8,12 +8,10 @@ import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "cv_lab"))
-from lab import list_cameras, open_source
+from cameras import list_cameras, open_source
 import cv2
 import numpy as np
-from models import DocumentProposals
-from pointing import Hands
-from workflow import Workflow
+
 
 
 def jpeg(image, limit):
@@ -81,6 +79,12 @@ def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
         nonlocal latest, overlay, failure
         hands = None
         try:
+            from models import DocumentProposals
+            from pointing import Hands
+            from workflow import Workflow
+
+            if done.is_set():
+                return
             hands = Hands()
             flow = Workflow(hands, DocumentProposals(), rotation=rotation)
             next_scene = 0
@@ -108,7 +112,7 @@ def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
         devices = [] if video else list_cameras()
         cap, name, first = open_source(SimpleNamespace(camera=camera or None, video=video), devices)
         emit("camera", name=name)
-        analysis.start()
+        analyzing = False
         while not stop.is_set():
             if failure:
                 raise failure
@@ -138,6 +142,9 @@ def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
                     cv2.drawMarker(canvas, tuple(np.rint(np.array(tip)*scale).astype(int)),
                                    (0, 55, 255), cv2.MARKER_CROSS, 13, 1, cv2.LINE_AA)
             emit("preview", image=jpeg(canvas, 768), page=corners is not None, point=tip is not None)
+            if not analyzing and not stop.is_set():
+                analysis.start()
+                analyzing = True
             if video:
                 stop.wait(max(0, 1/30 - (time.monotonic() - now)))
     finally:
