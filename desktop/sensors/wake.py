@@ -128,7 +128,8 @@ class Recorder:
                 return None, None
             self.recording = None
             return "empty", None
-        if now - self.last_voice < .38 and now - self.started < 28:
+        # Leave enough room for the pause in “我还是不会，…”.
+        if now - self.last_voice < .56 and now - self.started < 28:
             return None, None
         samples = (np.clip(np.concatenate(self.recording), -1, 1) * 32767).astype("<i2")
         self.recording = None
