@@ -68,14 +68,14 @@ class Scenes:
             return dict(**frame, page_id=self.page_id)
 
 
-def camera_loop(scenes, emit, stop, video=None, rotation=90):
+def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
     cv2.setNumThreads(3)
     hands = Hands()
     cap = None
     try:
         flow = Workflow(hands, DocumentProposals(), rotation=rotation)
         devices = [] if video else list_cameras()
-        cap, name, first = open_source(SimpleNamespace(camera=None, video=video), devices)
+        cap, name, first = open_source(SimpleNamespace(camera=camera or None, video=video), devices)
         emit("camera", name=name)
         next_preview = 0
         while not stop.is_set():

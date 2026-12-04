@@ -1,16 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod chat;
 mod cloud;
 mod math_speech;
+mod options;
 mod session;
 use tauri::Manager;
 
 fn main() {
     tauri::Builder::default()
         .manage(session::Sessions::default())
+        .manage(chat::TextJobs::default())
         .invoke_handler(tauri::generate_handler![
             session::start_session,
             session::stop_session,
-            session::sensor_command
+            session::sensor_command,
+            session::list_devices,
+            chat::ask_text,
+            chat::cancel_text,
+            chat::preview_voice,
+            chat::check_service
         ])
         .build(tauri::generate_context!())
         .expect("StudyPal desktop")

@@ -1,9 +1,10 @@
 use crate::cloud::{Cloud, Scene, Turn};
+use crate::{chat::root, options::Options};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::PathBuf, process::Stdio};
+use std::process::Stdio;
 use tauri::{AppHandle, Emitter, State};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -40,25 +41,19 @@ fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
     );
 }
 
-#[tauri::command]
-pub async fn start_session(
-    app: AppHandle,
-    state: State<'_, Sessions>,
-    id: u32,
-    zh: String,
-    en: String,
-) -> Result<(), String> {
-    let mut lock = state.0.lock().await;
-    if let Some(old) = lock.take() {
-        old.cancel.cancel();
-        let _ = old.job.await;
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_owned();
-    let cloud = Cloud::new(&root).map_err(|e| e.to_string())?;
-    let python = root.join(if cfg!(windows) {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct LiveOptions {
+    options: Options,
+    camera: String,
+    microphone: String,
+    camera_off: bool,
+    mic_off: bool,
+    history: Vec<(String, String)>,
+}
+
+fn worker() -> Result<Command, String> {
+    let python = root().join(if cfg!(windows) {
         ".venv/Scripts/python.exe"
     } else {
         ".venv/bin/python"
@@ -68,17 +63,64 @@ pub async fn start_session(
     }
     let mut cmd = Command::new(python);
     cmd.arg("-u")
-        .arg(root.join("desktop/sensors/worker.py"))
-        .args(["--zh", &zh, "--en", &en])
-        .current_dir(&root)
+        .arg(root().join("desktop/sensors/worker.py"))
+        .current_dir(root())
         .env("PYTHONUTF8", "1")
         .env_remove("DEEPSEEK_API_KEY")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
+    Ok(cmd)
+}
+#[tauri::command]
+pub async fn list_devices() -> Result<Value, String> {
+    let out = worker()?
+        .arg("--devices")
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("无法枚举采集设备，请检查本地依赖".into());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| "设备列表格式无效".into())
+}
+
+#[tauri::command]
+pub async fn start_session(
+    app: AppHandle,
+    state: State<'_, Sessions>,
+    id: u32,
+    zh: String,
+    en: String,
+    config: Option<LiveOptions>,
+) -> Result<(), String> {
+    let mut lock = state.0.lock().await;
+    if let Some(old) = lock.take() {
+        old.cancel.cancel();
+        let _ = old.job.await;
+    }
+    let config = config.unwrap_or_default();
+    let cloud = Cloud::new(root(), config.options).map_err(|e| e.to_string())?;
+    let mut cmd = worker()?;
+    cmd.args([
+        "--zh",
+        &zh,
+        "--en",
+        &en,
+        "--camera",
+        &config.camera,
+        "--microphone",
+        &config.microphone,
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit());
+    if config.camera_off {
+        cmd.arg("--camera-off");
+    }
+    if config.mic_off {
+        cmd.arg("--mic-off");
+    }
     for (env, flag) in [
         ("STUDYPAL_TEST_WAV", "--wav"),
         ("STUDYPAL_TEST_FOLLOW_WAV", "--follow-wav"),
@@ -94,7 +136,17 @@ pub async fn start_session(
     let cancel = CancellationToken::new();
     let token = cancel.clone();
     let job = tokio::spawn(async move {
-        if let Err(e) = run(&app, id, child, cloud, [zh, en], rx, token).await {
+        if let Err(e) = run(
+            &app,
+            id,
+            child,
+            cloud,
+            ([zh, en], config.history),
+            rx,
+            token,
+        )
+        .await
+        {
             notify(&app, id, 0, "fatal", json!({"message":e.to_string()}));
         }
     });
@@ -119,15 +171,30 @@ pub async fn sensor_command(
     id: u32,
     turn: u32,
     action: String,
+    value: Option<String>,
 ) -> Result<(), String> {
-    if !["ask", "follow", "idle"].contains(&action.as_str()) {
+    if ![
+        "ask",
+        "follow",
+        "idle",
+        "camera_off",
+        "camera_on",
+        "mic_off",
+        "mic_on",
+        "text",
+        "example",
+    ]
+    .contains(&action.as_str())
+    {
         return Err("未知采集命令".into());
     }
     let lock = state.0.lock().await;
     let running = lock.as_ref().filter(|r| r.id == id).ok_or("会话已结束")?;
+    let command =
+        serde_json::to_string(&json!({"action":action,"value":value.unwrap_or_default()})).unwrap();
     running
         .commands
-        .send((action, turn))
+        .send((command, turn))
         .await
         .map_err(|_| "采集进程已退出".into())
 }
@@ -144,7 +211,7 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    names: [String; 2],
+    context: ([String; 2], Vec<(String, String)>),
     mut commands: mpsc::Receiver<(String, u32)>,
     cancel: CancellationToken,
 ) -> Result<()> {
@@ -152,14 +219,15 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs = JoinSet::new();
-    let mut history: Vec<(String, String)> = Vec::new();
+    let (names, mut history) = context;
     let mut page_id = 0;
+    let mut typed_reply = false;
     let result:Result<()> = async {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 Some((command, tagged)) = commands.recv() => {
-                    if command == "ask" || tagged == turn {
+                    if !command.contains("\"action\":\"follow\"") || tagged == turn {
                         input.write_all(format!("{command}\n").as_bytes()).await?;
                     }
                 }
@@ -183,13 +251,37 @@ async fn run(
                     match data["kind"].as_str().unwrap_or("") {
                         "error" => anyhow::bail!("{}",data["message"].as_str().unwrap_or("采集失败")),
                         "listening" => {
+                            typed_reply=false;
                             jobs.abort_all();
                             turn += 1;
                             notify(app,id,turn,"listening",data);
                         }
+                        "typed" => {
+                            jobs.abort_all();
+                            turn+=1;
+                            typed_reply=true;
+                            let scene:Scene=serde_json::from_value(data["scene"].clone())?;
+                            if page_id!=0 && scene.page_id!=0 && page_id!=scene.page_id {history.clear();}
+                            page_id=scene.page_id;
+                            let question=data["text"].as_str().unwrap_or("").to_owned();
+                            notify(app,id,turn,"listening",json!({"wake":"text"}));
+                            notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
+                            notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
+                            let (client,prior,handle)=(cloud.clone(),history.clone(),app.clone());
+                            let tag=turn;
+                            jobs.spawn(async move {
+                                let answer=client.reply(&question,&scene,&prior,true,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
+                                (tag,answer.map(|a| Some((question,a))))
+                            });
+                        }
+                        "mic_off" if !typed_reply => {
+                            jobs.abort_all();
+                            turn+=1;
+                            notify(app,id,turn,"mic_off",data);
+                        }
                         "utterance" => {
                             let clip:Utterance = serde_json::from_value(data)?;
-                            if page_id != clip.scene.page_id { history.clear(); }
+                            if page_id != 0 && clip.scene.page_id!=0 && page_id != clip.scene.page_id { history.clear(); }
                             page_id = clip.scene.page_id;
                             notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
                             let wav = STANDARD.decode(&clip.wav)?;
@@ -209,6 +301,11 @@ async fn run(
     }.await;
     jobs.abort_all();
     drop(input);
-    let _ = child.kill().await;
+    if tokio::time::timeout(std::time::Duration::from_secs(3), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+    }
     result
 }

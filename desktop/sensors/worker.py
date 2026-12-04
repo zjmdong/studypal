@@ -12,7 +12,7 @@ import wave
 import numpy as np
 import sounddevice as sd
 from wake import BLOCK, RATE, Recorder, WakeDetector
-from vision import Scenes, camera_loop
+from vision import Scenes, camera_loop, list_cameras
 
 output_lock = threading.Lock()
 
@@ -37,42 +37,126 @@ def read_clip(path, leading_seconds):
     return np.pad(samples, (int(RATE * leading_seconds), RATE * 2))
 
 
+def microphones():
+    devices = {}
+    host = sd.default.hostapi
+    for index, info in enumerate(sd.query_devices()):
+        if info["max_input_channels"] and info["hostapi"] == host:
+            devices.setdefault(info["name"], index)
+    return devices
+
+
 def run(args):
-    detector = WakeDetector(args.zh, args.en)
-    recorder, scenes = Recorder(), Scenes()
-    commands, audio = queue.SimpleQueue(), queue.Queue(maxsize=150)
+    commands, audio = queue.Queue(), queue.Queue(maxsize=150)
     stop = threading.Event()
+    detector = None
+    recorder = Recorder()
+    stream = cam = None
+    cam_stop = threading.Event()
+    scenes = Scenes()
+    sample = mic_on = False
+    samples = follow_clip = None
+    offset = 0
+    next_audio = next_meter = 0
 
-    def camera():
-        try:
-            camera_loop(scenes, emit, stop, args.video, args.rotation)
-        except Exception as exc:
-            emit("camera_error", message=str(exc))
+    def camera(enabled, selected=""):
+        nonlocal cam, cam_stop, scenes, sample
+        cam_stop.set()
+        if cam:
+            cam.join()
+        cam, scenes, sample = None, Scenes(), False
+        if not enabled:
+            emit("camera_off")
+            return
+        cam_stop = threading.Event()
+        def capture():
+            try:
+                camera_loop(scenes, emit, cam_stop, args.video, args.rotation, selected)
+            except Exception as exc:
+                emit("camera_error", message=str(exc))
+        cam = threading.Thread(target=capture, daemon=True)
+        cam.start()
 
-    def callback(samples, frames, timing, status):
+    def callback(data, frames, timing, status):
         try:
-            audio.put_nowait((time.monotonic(), samples[:, 0].copy()))
+            audio.put_nowait((time.monotonic(), data[:, 0].copy()))
         except queue.Full:
             pass
 
+    def microphone(enabled, selected=""):
+        nonlocal stream, detector, recorder, mic_on, samples, follow_clip, next_audio, offset
+        if stream:
+            stream.close()
+        mic_on, stream, recorder = False, None, Recorder()
+        while not audio.empty():
+            audio.get_nowait()
+        if not enabled:
+            emit("mic_off")
+            return
+        try:
+            detector = WakeDetector(args.zh, args.en) if detector is None else detector
+            detector.reset()
+            if args.wav:
+                samples = read_clip(args.wav, 2)
+                follow_clip = read_clip(args.follow_wav, .25) if args.follow_wav else None
+                offset, next_audio, name = 0, time.monotonic(), args.wav.name
+            else:
+                devices = microphones()
+                if selected and selected not in devices:
+                    raise ValueError("找不到所选麦克风")
+                stream = sd.InputStream(device=devices.get(selected), samplerate=RATE, channels=1,
+                                        dtype="float32", blocksize=BLOCK, callback=callback)
+                stream.start()
+                name = sd.query_devices(stream.device)["name"]
+            mic_on = True
+            emit("ready", name=name)
+        except Exception as exc:
+            if stream:
+                stream.close()
+            stream = None
+            emit("mic_error", message=str(exc))
+
+    def scene(start, now):
+        result = scenes.select(start, now)
+        if sample:
+            result["example"] = True
+        return result
+
     threading.Thread(target=read_commands, args=(commands, stop), daemon=True).start()
-    cam = threading.Thread(target=camera, daemon=True)
-    cam.start()
-    stream = None
     try:
-        if args.wav:
-            samples = read_clip(args.wav, 2)
-            follow_clip = read_clip(args.follow_wav, .25) if args.follow_wav else None
-            offset = 0
-            name = args.wav.name
-        else:
-            stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=BLOCK,
-                                    callback=callback)
-            stream.start()
-            name = sd.query_devices(stream.device)["name"]
-        emit("ready", name=name)
-        next_audio = time.monotonic()
+        camera(not args.camera_off, args.camera)
+        microphone(not args.mic_off, args.microphone)
         while not stop.is_set():
+            while not commands.empty():
+                raw = commands.get()
+                msg = json.loads(raw) if raw.startswith("{") else {"action":raw}
+                command, value = msg["action"], msg.get("value","")
+                now = time.monotonic()
+                if command == "ask" and mic_on:
+                    recorder.arm(now)
+                    detector.reset()
+                    emit("listening", wake="manual")
+                elif command == "follow" and mic_on:
+                    recorder.follow_until = now + 7
+                    if args.wav and follow_clip is not None:
+                        samples, offset, follow_clip = follow_clip, 0, None
+                elif command == "idle":
+                    recorder.follow_until = 0
+                elif command in ("camera_off","camera_on","example"):
+                    camera(command == "camera_on", value)
+                    sample = command == "example"
+                    if sample:
+                        emit("example")
+                elif command in ("mic_off","mic_on"):
+                    microphone(command == "mic_on", value)
+                elif command == "text" and value.strip():
+                    recorder = Recorder()
+                    if detector:
+                        detector.reset()
+                    emit("typed", text=value[:5000], scene=scene(now, now))
+            if not mic_on:
+                stop.wait(.04)
+                continue
             if args.wav:
                 block = samples[offset:offset + BLOCK]
                 if block.size != BLOCK:
@@ -83,21 +167,12 @@ def run(args):
                 now = time.monotonic()
             else:
                 try:
-                    now, block = audio.get(timeout=.3)
+                    now, block = audio.get(timeout=.1)
                 except queue.Empty:
                     continue
-            while not commands.empty():
-                command = commands.get()
-                if command == "ask":
-                    recorder.arm(now)
-                    detector.reset()
-                    emit("listening", wake="manual")
-                elif command == "follow":
-                    recorder.follow_until = now + 7
-                    if args.wav and follow_clip is not None:
-                        samples, offset, follow_clip = follow_clip, 0, None
-                elif command == "idle":
-                    recorder.follow_until = 0
+            if now >= next_meter:
+                emit("meter", level=min(1., float(np.sqrt(np.mean(block ** 2))) * 5))
+                next_meter = now + .12
             if recorder.recording is None:
                 word = detector.feed(block)
                 if word:
@@ -105,21 +180,27 @@ def run(args):
                     emit("listening", wake=word)
             action, data = recorder.feed(block, now)
             if action == "utterance":
-                scene = scenes.select(recorder.started, now)
-                emit(action, wav=base64.b64encode(data).decode("ascii"), scene=scene,
+                emit(action, wav=base64.b64encode(data).decode("ascii"), scene=scene(recorder.started, now),
                      endpoint_ms=round(1000 * (now - recorder.last_voice)))
                 detector.reset()
             elif action:
                 emit(action, wake="follow")
     finally:
         stop.set()
+        cam_stop.set()
         if stream:
             stream.close()
-        cam.join(timeout=2)
+        if cam:
+            cam.join(timeout=2)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--devices", action="store_true")
+    parser.add_argument("--camera", default="")
+    parser.add_argument("--microphone", default="")
+    parser.add_argument("--camera-off", action="store_true")
+    parser.add_argument("--mic-off", action="store_true")
     parser.add_argument("--zh", default="小派")
     parser.add_argument("--en", default="Hey Pal")
     parser.add_argument("--wav", type=Path)
@@ -127,7 +208,11 @@ if __name__ == "__main__":
     parser.add_argument("--video", type=Path)
     parser.add_argument("--rotation", type=int, choices=[0, 90, 180, 270], default=90)
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if args.devices:
+            print(json.dumps(dict(camera=[item.label for item in list_cameras()], microphone=list(microphones()))))
+        else:
+            run(args)
     except Exception as error:
         emit("error", message=str(error))
         sys.exit(1)
