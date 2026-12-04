@@ -58,6 +58,9 @@ pub async fn ask_text(
     };
     let mut lock = state.0.lock().await;
     if lock.as_ref().is_some_and(|(id, _)| *id == request.id) {
+        if result.is_ok() {
+            let _ = events.send(json!({"kind":"complete","data":{}}));
+        }
         lock.take();
     }
     result
@@ -67,10 +70,9 @@ pub async fn preview_voice(options: Options) -> Result<String, String> {
     let client = Cloud::new(root(), options).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     client
-        .speak(
-            "你好，我是小派。我们一起看这一步。",
-            |chunk| bytes.extend_from_slice(chunk),
-        )
+        .speak("我们一起看这一步。先看等号左边。", |chunk| {
+            bytes.extend_from_slice(chunk)
+        })
         .await
         .map_err(|e| format!("{e:#}"))?;
     Ok(STANDARD.encode(bytes))

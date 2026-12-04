@@ -2,7 +2,7 @@ use crate::cloud::{Cloud, Scene, Turn};
 use crate::{chat::root, options::Options};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
 use tauri::{AppHandle, Emitter, State};
@@ -16,10 +16,17 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 pub struct Sessions(Mutex<Option<Running>>);
+#[derive(Serialize)]
+struct SensorCommand {
+    action: String,
+    value: String,
+    #[serde(skip)]
+    turn: u32,
+}
 struct Running {
     id: u32,
     cancel: CancellationToken,
-    commands: mpsc::Sender<(String, u32)>,
+    commands: mpsc::Sender<SensorCommand>,
     job: JoinHandle<()>,
 }
 
@@ -190,11 +197,14 @@ pub async fn sensor_command(
     }
     let lock = state.0.lock().await;
     let running = lock.as_ref().filter(|r| r.id == id).ok_or("会话已结束")?;
-    let command =
-        serde_json::to_string(&json!({"action":action,"value":value.unwrap_or_default()})).unwrap();
+    let command = SensorCommand {
+        action,
+        value: value.unwrap_or_default(),
+        turn,
+    };
     running
         .commands
-        .send((command, turn))
+        .send(command)
         .await
         .map_err(|_| "采集进程已退出".into())
 }
@@ -212,7 +222,7 @@ async fn run(
     mut child: tokio::process::Child,
     cloud: Cloud,
     context: ([String; 2], Vec<(String, String)>),
-    mut commands: mpsc::Receiver<(String, u32)>,
+    mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
     let mut input = child.stdin.take().context("无法控制麦克风")?;
@@ -220,15 +230,18 @@ async fn run(
     let mut turn = 0;
     let mut jobs = JoinSet::new();
     let (names, mut history) = context;
+    history.drain(..history.len().saturating_sub(5));
     let mut page_id = 0;
     let mut typed_reply = false;
     let result:Result<()> = async {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
-                Some((command, tagged)) = commands.recv() => {
-                    if !command.contains("\"action\":\"follow\"") || tagged == turn {
-                        input.write_all(format!("{command}\n").as_bytes()).await?;
+                Some(command) = commands.recv() => {
+                    if command.action != "follow" || command.turn == turn {
+                        let mut line=serde_json::to_vec(&command)?;
+                        line.push(b'\n');
+                        input.write_all(&line).await?;
                     }
                 }
                 Some(result) = jobs.join_next(), if !jobs.is_empty() => {

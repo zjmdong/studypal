@@ -515,13 +515,15 @@ async function submitChat(event) {
   const question = id("prompt").value.trim();
   if (!question || pending) return;
   if (live) {
+    const tag = session;
     pending = {};
     layout();
     try {
       await control("text", question);
-      id("prompt").value = "";
+      if (session === tag && id("prompt").value.trim() === question)
+        id("prompt").value = "";
     } catch (err) {
-      errorReply(err);
+      if (session === tag) errorReply(err);
     }
     return;
   }
@@ -533,7 +535,13 @@ async function submitChat(event) {
   status("正在思考");
   const events = new Channel();
   events.onmessage = (e) => {
-    if (textJob === job) answerEvent(e.kind, e.data);
+    if (textJob !== job) return;
+    if (e.kind === "complete") {
+      textJob = 0;
+      finishTurn();
+    } else {
+      answerEvent(e.kind, e.data);
+    }
   };
   try {
     if (prefs.speak) await player.unlock();
@@ -548,10 +556,6 @@ async function submitChat(event) {
       },
       events,
     });
-    if (textJob === job) {
-      textJob = 0;
-      finishTurn();
-    }
   } catch (err) {
     if (textJob === job) {
       textJob = 0;
@@ -650,7 +654,10 @@ function tutorEvent({ payload: e }) {
   }
   answerEvent(e.kind, d);
 }
-const tutorReady = listen("tutor", tutorEvent);
+const tutorReady = Promise.all([
+  listen("tutor", tutorEvent),
+  invoke("stop_session"),
+]);
 id("menu").onclick = openSidebar;
 id("close-menu").onclick = id("scrim").onclick = () => closeSidebar();
 id("new-chat").onclick = () => switchChat(null);

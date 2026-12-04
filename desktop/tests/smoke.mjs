@@ -5,12 +5,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeFile } from "node:fs/promises";
+import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const dir = resolve(root, "local-data/tutor-test");
 const lang = process.argv[2] || "zh";
-assert(["zh", "en", "follow", "hardware"].includes(lang));
+assert(
+  ["zh", "en", "follow", "hardware", "workspace", "text", "devices"].includes(
+    lang,
+  ),
+);
 const socket = createServer().listen(0, "127.0.0.1");
 await once(socket, "listening");
 const port = socket.address().port;
@@ -20,9 +26,13 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (lang !== "hardware")
+if (!["hardware", "devices", "text"].includes(lang))
   Object.assign(env, {
-    STUDYPAL_TEST_WAV: resolve(dir, (lang === "follow" ? "zh" : lang) + ".wav"),
+    STUDYPAL_TEST_WAV: resolve(
+      dir,
+      (lang === "workspace" ? "quiet" : lang === "follow" ? "zh" : lang) +
+        ".wav",
+    ),
     STUDYPAL_TEST_VIDEO: resolve(dir, "sheet.avi"),
     STUDYPAL_CAMERA_ROTATION: "0",
   });
@@ -38,7 +48,7 @@ const exited = once(app, "exit");
 let ws,
   id = 0;
 const waiters = new Map();
-async function evaluate(expression) {
+async function cdp(method, params = {}) {
   const seq = ++id;
   const result = new Promise((resolve, reject) =>
     waiters.set(seq, { resolve, reject }),
@@ -46,16 +56,19 @@ async function evaluate(expression) {
   ws.send(
     JSON.stringify({
       id: seq,
-      method: "Runtime.evaluate",
-      params: {
-        expression,
-        returnByValue: true,
-        awaitPromise: true,
-        userGesture: true,
-      },
+      method,
+      params,
     }),
   );
-  const data = await result;
+  return result;
+}
+async function evaluate(expression) {
+  const data = await cdp("Runtime.evaluate", {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+    userGesture: true,
+  });
   if (data.exceptionDetails)
     throw new Error(
       data.exceptionDetails.exception?.description ||
@@ -108,7 +121,51 @@ try {
     8000,
     "Desktop UI did not initialize",
   );
-  await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
+  if (lang === "text") {
+    await evaluate(
+      `const box=document.getElementById("prompt");box.value="dv/dt 里的分母表示什么？";box.dispatchEvent(new Event("input"));document.getElementById("send").click();`,
+    );
+    const reply = await until(
+      () =>
+        evaluate(
+          "!pending && document.querySelector('.message.assistant .bubble')?.textContent",
+        ),
+      40000,
+      "No real text answer",
+    );
+    assert.match(reply, /时间|time|变量/i);
+    assert.equal(await evaluate("id('camera-panel').hidden"), true);
+    console.log("DeepSeek text-only response:", reply);
+    await evaluate(
+      "id('top-settings').click();document.querySelector('[data-tab=api]').click()",
+    );
+    for (const type of ["chat", "asr", "tts"]) {
+      await evaluate(
+        `id("api-service").value=${JSON.stringify(type)};id("api-service").dispatchEvent(new Event("change"));id("check-api").click()`,
+      );
+      const status = await until(
+        () =>
+          evaluate(
+            "id('api-feedback').textContent !== '正在连接…' && id('api-feedback').textContent",
+          ),
+        60000,
+        "DeepSeek connection check timed out",
+      );
+      assert.match(status, /连接成功/);
+    }
+    console.log("DeepSeek chat, ASR and TTS connection checks passed.");
+  } else if (lang === "devices") {
+    await deviceChecks(evaluate, until);
+  } else if (lang === "workspace") {
+    await workspaceChecks(evaluate, until, async (name) => {
+      const shot = await cdp("Page.captureScreenshot", { format: "png" });
+      await writeFile(
+        resolve(dir, "workspace-" + name + ".png"),
+        Buffer.from(shot.data, "base64"),
+      );
+    });
+  } else {
+    await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
     const o=window.observed;
     if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}
     if(e.kind==="preview")o.preview=true;
@@ -118,68 +175,74 @@ try {
     if(["error","fatal"].includes(e.kind))o.error=e.data.message;
     if(e.kind==="complete")o.completed=(o.completed||0)+1;
   }).then(()=>document.getElementById("start-live").click())`);
-  const device = await until(
-    async () => {
-      const v = await evaluate(
-        "({error:observed.error,cam:document.getElementById('view-badge').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
+    const device = await until(
+      async () => {
+        const v = await evaluate(
+          "({error:observed.error,cam:document.getElementById('view-badge').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
+        );
+        if (v.error) throw new Error(v.error);
+        return v.ready ? v : null;
+      },
+      25000,
+      "Sensors did not become ready",
+    );
+    console.log("Input", device.cam, device.microphone);
+    let playback;
+    if (lang === "hardware") {
+      // Play the source through the actual default speaker, so only the actual mic can trigger the turn.
+      playback = spawn(
+        resolve(root, ".venv/Scripts/python.exe"),
+        [
+          resolve(root, "desktop/tests/play_fixture.py"),
+          resolve(dir, "zh.wav"),
+        ],
+        { windowsHide: true, stdio: "inherit" },
       );
-      if (v.error) throw new Error(v.error);
-      return v.ready ? v : null;
-    },
-    25000,
-    "Sensors did not become ready",
-  );
-  console.log("Input", device.cam, device.microphone);
-  let playback;
-  if (lang === "hardware") {
-    // Play the source through the actual default speaker, so only the actual mic can trigger the turn.
-    playback = spawn(
-      resolve(root, ".venv/Scripts/python.exe"),
-      [resolve(root, "desktop/tests/play_fixture.py"), resolve(dir, "zh.wav")],
-      { windowsHide: true, stdio: "inherit" },
+    }
+    let lastStatus = "";
+    const result = await until(
+      async () => {
+        const v = await evaluate(
+          "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:timing.textContent})",
+        );
+        if (v.error) throw new Error(v.error);
+        if (v.status !== lastStatus) {
+          console.log(v.status);
+          lastStatus = v.status;
+        }
+        return v.completed === (lang === "follow" ? 2 : 1) &&
+          v.status.includes("追问")
+          ? v
+          : null;
+      },
+      80000,
+      "No completed spoken turn; last status is logged above",
+    );
+    assert.equal(result.wake, ["hardware", "zh"].includes(lang) ? "zh" : lang);
+    if (lang === "follow") {
+      assert.deepEqual(result.wakes, ["zh", "follow"]);
+      assert.match(result.transcript, /结果/);
+      assert.match(result.reply, /[4四]/);
+    }
+    assert(
+      result.audioBytes > 1000 &&
+        result.transcript &&
+        result.reply &&
+        result.timing.includes("ms"),
+    );
+    if (lang !== "hardware")
+      assert(result.page && result.roi, "Missing pointed page or crop");
+    console.log(JSON.stringify(result));
+    await evaluate('document.getElementById("end-live").click()');
+    await until(
+      () =>
+        evaluate(
+          'document.getElementById("status").textContent==="学习已结束"',
+        ),
+      7000,
+      "Could not stop the session",
     );
   }
-  let lastStatus = "";
-  const result = await until(
-    async () => {
-      const v = await evaluate(
-        "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:timing.textContent})",
-      );
-      if (v.error) throw new Error(v.error);
-      if (v.status !== lastStatus) {
-        console.log(v.status);
-        lastStatus = v.status;
-      }
-      return v.completed === (lang === "follow" ? 2 : 1) &&
-        v.status.includes("追问")
-        ? v
-        : null;
-    },
-    80000,
-    "No completed spoken turn; last status is logged above",
-  );
-  assert.equal(result.wake, ["hardware", "zh"].includes(lang) ? "zh" : lang);
-  if (lang === "follow") {
-    assert.deepEqual(result.wakes, ["zh", "follow"]);
-    assert.match(result.transcript, /结果/);
-    assert.match(result.reply, /[4四]/);
-  }
-  assert(
-    result.audioBytes > 1000 &&
-      result.transcript &&
-      result.reply &&
-      result.timing.includes("ms"),
-  );
-  if (lang !== "hardware")
-    assert(result.page && result.roi, "Missing pointed page or crop");
-  console.log(JSON.stringify(result));
-  await evaluate('document.getElementById("end-live").click()');
-  await until(
-    () =>
-      evaluate('document.getElementById("status").textContent==="学习已结束"'),
-    7000,
-    "Could not stop the session",
-  );
 } finally {
   if (ws?.readyState === 1) {
     ws.send(JSON.stringify({ id: ++id, method: "Page.close" }));

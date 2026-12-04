@@ -180,7 +180,7 @@ class PreferencesPanel {
     for (const [value, label] of options)
       if (value) select.add(new Option(label, value));
     if (selected && ![...select.options].some((o) => o.value === selected))
-      select.add(new Option("已选设备或音色（暂不可用）", selected));
+      select.add(new Option(selected + "（已选）", selected));
     select.value = selected || "";
   }
   async testService() {
@@ -238,7 +238,10 @@ class PreferencesPanel {
   async populateDevices(initial = false) {
     const run = ++this.deviceRun;
     const selected = {};
+    id("devices-note").textContent = "正在读取本机设备…";
+    id("refresh-devices").disabled = true;
     for (const kind of ["camera", "microphone"]) {
+      this.controls[kind].disabled = true;
       selected[kind] = initial ? this.current[kind] : this.controls[kind].value;
       if (initial)
         this.fillOptions(
@@ -251,9 +254,9 @@ class PreferencesPanel {
     try {
       const list = await invoke("list_devices");
       if (run !== this.deviceRun || !this.dialog.open) return;
-      for (const [kind, type, label] of [
-        ["camera", "videoinput", "摄像头"],
-        ["microphone", "audioinput", "麦克风"],
+      for (const [kind, label] of [
+        ["camera", "摄像头"],
+        ["microphone", "麦克风"],
       ]) {
         this.fillOptions(
           this.controls[kind],
@@ -265,8 +268,13 @@ class PreferencesPanel {
       id("devices-note").textContent = "已刷新本机可用设备。";
     } catch {
       if (run === this.deviceRun)
-        id("devices-note").textContent =
-          "当前窗口无法列出设备，将使用系统默认设置。";
+        id("devices-note").textContent = "未能列出设备，可以刷新重试。";
+    } finally {
+      if (run === this.deviceRun) {
+        this.controls.camera.disabled = false;
+        this.controls.microphone.disabled = false;
+        id("refresh-devices").disabled = false;
+      }
     }
   }
   showKey(on) {

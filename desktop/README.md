@@ -53,3 +53,19 @@ node desktop/tests/smoke.mjs hardware
 `hardware` 通过真实音箱播放测试问题，经真实麦克风唤醒，发送摄像头当时看到的纸面。实机没有手指时，图像只包含整页。请串行运行有声测试，避免音箱的其他声音进入正在测的麦克风。四种桌面测试和导数回听测试均会实际调用 DeepSeek，产生按用量计费的请求。
 
 界面的「预计起声」从本地检测到的最后一个有声帧算起，包括句尾等待、云端处理、PCM 传输和 Web Audio 的播放排期。精确的物理扬声器起声延迟需要外部回录测量。
+
+## 聊天首页与服务设置
+
+Windows 主窗口从 `desktop/frontend/` 加载。首页可直接输入问题，摄像头与麦克风只在进入实时学习后开启。侧边栏保存本机对话。实时页的文字和语音都可结合当轮纸面及指尖局部图；设备可以分别开关或从设置更换。
+
+设置中的辅导角色、语气、补充提示和学习偏好会随问题发送。语音页可改唤醒词、试听实际 TTS 音色，以及设置播放速度、语调和音量。DeepSeek 提供 `stella` 和 `tide`。兼容服务可输入其支持的音色标识。在学习期间保存服务配置或唤醒词会重新建立采集会话。
+
+三个服务默认使用官方 DeepSeek 地址。自定义 Base URL 填至 API 前缀，例如 `https://example.com/v1`。远程服务使用 HTTPS，本机测试服务可使用 HTTP。手动填写的密钥仅在本次打开期间保留；环境变量和项目密钥文件只用于 DeepSeek 官方地址。「测试连接」会向当前选中的服务发送一次实际请求。
+
+| 自定义服务 | 需要支持的协议 |
+| --- | --- |
+| 对话 | `POST /chat/completions`，流式 SSE、JSON 对象输出。纸面辅导还需要支持多张 `image_url` 图片。 |
+| ASR | `POST /audio/transcriptions`，multipart 文件与模型名，响应含 `text`。 |
+| TTS | `POST /audio/speech`，支持模型名、音色及 `response_format=pcm`，返回 24 kHz 单声道 PCM16。 |
+
+运行 `node desktop/tests/smoke.mjs workspace` 可用本机兼容服务验证设置、历史、取消请求、设备开关和实时文字选图。`text` 模式验证真实 DeepSeek 文字答疑。`devices` 模式使用测试台的 C920 和 USB2.0 FHD 摄像头验证原生设备切换，测试后切回 C920。测试使用独立的 WebView 数据目录。
