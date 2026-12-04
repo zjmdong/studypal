@@ -4,6 +4,9 @@
 # Local service credentials
 .env
 .env.local
+/API_KEY.txt
+/desktop/target/
+/desktop/gen/
 
 /.venv/
 __pycache__/
