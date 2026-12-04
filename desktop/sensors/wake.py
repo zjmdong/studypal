@@ -108,9 +108,12 @@ class Recorder:
     def feed(self, block, now):
         self.history.append(block)
         energy = float(np.sqrt(np.mean(block ** 2)))
-        pcm = (np.clip(block, -1, 1) * 32767).astype("<i2")
+        # Give the VAD enough level for a soft question across the desk.
+        # Keep the original samples for transcription.
+        pcm = (np.clip(block * 2, -1, 1) * 32767).astype("<i2")
         speech = self.vad.is_speech(pcm.tobytes(), RATE)
-        voiced = speech and energy > max(.0017, self.noise * 1.55)
+        threshold = max(.0012, self.noise * .85) if self.recording is not None else max(.0017, self.noise * 1.55)
+        voiced = speech and energy > threshold
         self.voiced_frames.append(voiced)
         if self.recording is None:
             if now < self.follow_until and voiced and sum(self.voiced_frames) >= 2:

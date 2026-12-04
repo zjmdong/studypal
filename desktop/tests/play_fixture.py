@@ -7,4 +7,7 @@ import sounddevice as sd
 
 with wave.open(sys.argv[1], "rb") as wav:
     pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
-    sd.play(pcm, wav.getframerate(), blocking=True)
+    # Make quiet syllables of the synthesized speaker audible across the room.
+    # This only affects the injected test voice; system and tutor volumes are untouched.
+    voice = .9 * np.tanh(2.8 * pcm.astype("float32") / 32768)
+    sd.play(voice, wav.getframerate(), blocking=True)
