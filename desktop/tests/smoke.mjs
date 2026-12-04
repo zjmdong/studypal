@@ -1,0 +1,190 @@
+// Start the real Tauri WebView with generated sensor input and the real DeepSeek API.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const dir = resolve(root, "local-data/tutor-test");
+const lang = process.argv[2] || "zh";
+assert(["zh", "en", "follow", "hardware"].includes(lang));
+const socket = createServer().listen(0, "127.0.0.1");
+await once(socket, "listening");
+const port = socket.address().port;
+await new Promise((resolve) => socket.close(resolve));
+const env = {
+  ...process.env,
+  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+  WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
+};
+if (lang !== "hardware")
+  Object.assign(env, {
+    STUDYPAL_TEST_WAV: resolve(dir, (lang === "follow" ? "zh" : lang) + ".wav"),
+    STUDYPAL_TEST_VIDEO: resolve(dir, "sheet.avi"),
+    STUDYPAL_CAMERA_ROTATION: "0",
+  });
+if (lang === "follow")
+  env.STUDYPAL_TEST_FOLLOW_WAV = resolve(dir, "follow.wav");
+const app = spawn(resolve(root, "desktop/target/debug/studypal.exe"), [], {
+  env,
+  cwd: root,
+  windowsHide: true,
+  stdio: "ignore",
+});
+const exited = once(app, "exit");
+let ws,
+  id = 0;
+const waiters = new Map();
+async function evaluate(expression) {
+  const seq = ++id;
+  const result = new Promise((resolve, reject) =>
+    waiters.set(seq, { resolve, reject }),
+  );
+  ws.send(
+    JSON.stringify({
+      id: seq,
+      method: "Runtime.evaluate",
+      params: {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+        userGesture: true,
+      },
+    }),
+  );
+  const data = await result;
+  if (data.exceptionDetails)
+    throw new Error(
+      data.exceptionDetails.exception?.description ||
+        data.exceptionDetails.text,
+    );
+  return data.result?.value;
+}
+async function until(fn, timeout, reason) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (app.exitCode !== null)
+      throw new Error("StudyPal exited: " + app.exitCode);
+    const value = await fn();
+    if (value) return value;
+    await delay(200);
+  }
+  throw new Error(reason);
+}
+try {
+  const tab = await until(
+    async () => {
+      try {
+        const tabs = await (
+          await fetch(`http://127.0.0.1:${port}/json/list`)
+        ).json();
+        return tabs.find(
+          (x) => x.type === "page" && x.url.includes("tauri.localhost"),
+        );
+      } catch {
+        return null;
+      }
+    },
+    20000,
+    "WebView2 did not start",
+  );
+  ws = new WebSocket(tab.webSocketDebuggerUrl);
+  await once(ws, "open");
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    const p = waiters.get(msg.id);
+    if (p) {
+      waiters.delete(msg.id);
+      msg.error
+        ? p.reject(new Error(msg.error.message))
+        : p.resolve(msg.result);
+    }
+  };
+  await until(
+    () => evaluate("Boolean(document.getElementById('start')?.onclick)"),
+    8000,
+    "Desktop UI did not initialize",
+  );
+  await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
+    const o=window.observed;
+    if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}
+    if(e.kind==="preview")o.preview=true;
+    if(e.kind==="audio")o.audioBytes=(o.audioBytes||0)+atob(e.data.data).length;
+    if(e.kind==="transcript")o.asrMs=e.data.ms;
+    if(e.kind==="scene"){o.page=!!e.data.page;o.roi=!!e.data.roi;}
+    if(["error","fatal"].includes(e.kind))o.error=e.data.message;
+    if(e.kind==="complete")o.completed=(o.completed||0)+1;
+  }).then(()=>document.getElementById("start").click())`);
+  const device = await until(
+    async () => {
+      const v = await evaluate(
+        "({error:observed.error,cam:device.textContent,microphone:mic.textContent,ready:!manual.disabled && observed.preview})",
+      );
+      if (v.error) throw new Error(v.error);
+      return v.ready ? v : null;
+    },
+    25000,
+    "Sensors did not become ready",
+  );
+  console.log("Input", device.cam, device.microphone);
+  let playback;
+  if (lang === "hardware") {
+    // Play the source through the actual default speaker, so only the actual mic can trigger the turn.
+    playback = spawn(
+      resolve(root, ".venv/Scripts/python.exe"),
+      [resolve(root, "desktop/tests/play_fixture.py"), resolve(dir, "zh.wav")],
+      { windowsHide: true, stdio: "inherit" },
+    );
+  }
+  let lastStatus = "";
+  const result = await until(
+    async () => {
+      const v = await evaluate(
+        "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.student span')].at(-1)?.textContent,reply:[...document.querySelectorAll('#log p:not(.student) span')].at(-1)?.textContent,timing:timing.textContent})",
+      );
+      if (v.error) throw new Error(v.error);
+      if (v.status !== lastStatus) {
+        console.log(v.status);
+        lastStatus = v.status;
+      }
+      return v.completed === (lang === "follow" ? 2 : 1) &&
+        v.status.includes("追问")
+        ? v
+        : null;
+    },
+    80000,
+    "No completed spoken turn; last status is logged above",
+  );
+  assert.equal(result.wake, ["hardware", "zh"].includes(lang) ? "zh" : lang);
+  if (lang === "follow") {
+    assert.deepEqual(result.wakes, ["zh", "follow"]);
+    assert.match(result.transcript, /结果/);
+    assert.match(result.reply, /[4四]/);
+  }
+  assert(
+    result.audioBytes > 1000 &&
+      result.transcript &&
+      result.reply &&
+      result.timing.includes("ms"),
+  );
+  if (lang !== "hardware")
+    assert(result.page && result.roi, "Missing pointed page or crop");
+  console.log(JSON.stringify(result));
+  await evaluate('document.getElementById("start").click()');
+  await until(
+    () =>
+      evaluate('document.getElementById("status").textContent==="学习已结束"'),
+    7000,
+    "Could not stop the session",
+  );
+} finally {
+  if (ws?.readyState === 1) {
+    ws.send(JSON.stringify({ id: ++id, method: "Page.close" }));
+    ws.close();
+  }
+  if (app.exitCode === null) await Promise.race([exited, delay(1800)]);
+  if (app.exitCode === null) app.kill();
+}

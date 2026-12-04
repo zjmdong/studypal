@@ -1,0 +1,55 @@
+# StudyPal Windows 技术验证版
+
+点击「开始学习」，把试卷放到 C920 下，指着一行说「小派，这一步怎么来的？」。英文默认唤醒词是 **Hey Pal**。开始前可以更改两个唤醒词。播报结束后有七秒可以直接追问，再次说唤醒词或点「直接提问」可以打断当前回答。「结束学习」释放采集设备。
+
+界面显示实时桌面、当轮实际发送的整页和局部、学生的完整转写、老师的字幕，以及句尾判定、首句字幕和预计起声耗时。手离开后仍会从本次提问附近的短时缓存取指向图。只有纸面时发送整页，识别不到纸面时只发送问题。
+
+## 在 Windows 启动
+
+需要 64 位 Python 3.11、Rust MSVC 工具链、Visual Studio C++ Build Tools 和 WebView2 Runtime。项目根目录的 `API_KEY.txt` 可放单行 DeepSeek API Key，也可设置 `DEEPSEEK_API_KEY`。开发密钥文件和测试素材由 Git 忽略。
+
+从仓库根目录运行：
+
+```powershell
+.\desktop\setup.ps1
+.\desktop\start.cmd
+```
+
+首次准备会安装本地依赖并校验下载的 YOLO 和双语唤醒模型。安装好后，双击 `desktop\start.cmd` 即可。默认给横装 C920 的纸面顺时针旋转 90°，可在启动前设置 `STUDYPAL_CAMERA_ROTATION` 为 0、90、180 或 270。这是从源码运行的 Windows 开发版。macOS 和独立安装包还没有验证。
+
+## 一轮提问
+
+| 模块 | 实现 |
+| --- | --- |
+| 桌面与会话 | Tauri 2、Rust 和 WebView2。Rust 管理本地采集进程、轮次、话题历史、请求取消和云端连接。 |
+| 本地感知 | Python 子进程复用 CV 实验台的 OpenCV、YOLO、MediaPipe 和单指回退检测。Sherpa-ONNX 双语关键词模型在本机等候唤醒，WebRTC VAD 检测句尾，音频和选帧使用同一单调时钟。 |
+| 语音识别 | 本轮 PCM16 WAV 发送给 DeepSeek ASR，界面显示服务实际返回的文字。 |
+| 看题及辅导 | DeepSeek V4.1 Flash 的官方模型名为 `deepseek-flash`。Rust 通过 SSE 按完整短句接收字幕和口播稿，并保留同页最近五轮已完成的问答。 |
+| 公式与播报 | 字幕使用数学符号。Rust 在送入 DeepSeek TTS 前处理课堂读法，包括 sin 方 2x、D V over D T。每句独立合成，返回的 24 kHz PCM 直接进入 Web Audio 播放队列。 |
+
+云端只收到当次问题、所选图片和相关历史。连续摄像头与麦克风流在本机处理。这个开发版需要保留仓库及其虚拟环境。
+
+官方协议见 [语音识别](https://api-docs.deepseek.com/zh-cn/guides/asr/)、[图像理解](https://api-docs.deepseek.com/zh-cn/guides/vision/) 和 [语音合成](https://api-docs.deepseek.com/zh-cn/guides/tts/)。
+
+## 分项测试与整链路测试
+
+在仓库根目录运行。生成测试语音需要安装中文及 en-US 的 Windows 桌面语音，自动操作 WebView 的测试使用 Node 22 或更高版本。用 PowerShell 7 运行中文语音素材脚本。
+
+```powershell
+.\desktop\tests\fixtures.ps1
+.\.venv\Scripts\python -m unittest discover -s tools/cv_lab
+.\.venv\Scripts\python -m unittest discover -s desktop/tests
+cargo test --locked --manifest-path desktop/Cargo.toml
+cargo test --locked --manifest-path desktop/Cargo.toml live_derivative_roundtrip -- --ignored --nocapture
+cargo build --locked --manifest-path desktop/Cargo.toml
+node desktop/tests/smoke.mjs zh
+node desktop/tests/smoke.mjs en
+node desktop/tests/smoke.mjs follow
+node desktop/tests/smoke.mjs hardware
+```
+
+前三种桌面回放打开真实 Tauri 窗口，输入自动生成的试卷、模拟手指和语音，检查唤醒、图像配对、真实 DeepSeek 接口、字幕、音频播放结束和停止会话。追问测试还检查第二句话在自然停顿后仍被完整识别，并要求模型给出所问步骤的结果。
+
+`hardware` 通过真实音箱播放测试问题，经真实麦克风唤醒，发送摄像头当时看到的纸面。实机没有手指时，图像只包含整页。请串行运行有声测试，避免音箱的其他声音进入正在测的麦克风。四种桌面测试和导数回听测试均会实际调用 DeepSeek，产生按用量计费的请求。
+
+界面的「预计起声」从本地检测到的最后一个有声帧算起，包括句尾等待、云端处理、PCM 传输和 Web Audio 的播放排期。精确的物理扬声器起声延迟需要外部回录测量。

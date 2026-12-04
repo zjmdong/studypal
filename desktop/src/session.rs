@@ -81,6 +81,7 @@ pub async fn start_session(
     cmd.creation_flags(0x08000000);
     for (env, flag) in [
         ("STUDYPAL_TEST_WAV", "--wav"),
+        ("STUDYPAL_TEST_FOLLOW_WAV", "--follow-wav"),
         ("STUDYPAL_TEST_VIDEO", "--video"),
         ("STUDYPAL_CAMERA_ROTATION", "--rotation"),
     ] {

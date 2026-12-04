@@ -29,6 +29,13 @@ def read_commands(commands, stop):
     finally:
         stop.set()
 
+def read_clip(path, leading_seconds):
+    with wave.open(str(path), "rb") as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
+            raise ValueError("回放需要 16 kHz 单声道 PCM16 WAV")
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype("float32") / 32768
+    return np.pad(samples, (int(RATE * leading_seconds), RATE * 2))
+
 
 def run(args):
     detector = WakeDetector(args.zh, args.en)
@@ -54,11 +61,8 @@ def run(args):
     stream = None
     try:
         if args.wav:
-            with wave.open(str(args.wav), "rb") as wav:
-                if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
-                    raise ValueError("回放需要 16 kHz 单声道 PCM16 WAV")
-                samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype("float32") / 32768
-            samples = np.pad(samples, (RATE * 2, RATE * 2))
+            samples = read_clip(args.wav, 2)
+            follow_clip = read_clip(args.follow_wav, .25) if args.follow_wav else None
             offset = 0
             name = args.wav.name
         else:
@@ -67,13 +71,15 @@ def run(args):
             stream.start()
             name = sd.query_devices(stream.device)["name"]
         emit("ready", name=name)
+        next_audio = time.monotonic()
         while not stop.is_set():
             if args.wav:
                 block = samples[offset:offset + BLOCK]
                 if block.size != BLOCK:
                     block = np.zeros(BLOCK, dtype="float32")
                 offset += BLOCK
-                stop.wait(BLOCK / RATE)
+                next_audio += BLOCK / RATE
+                stop.wait(max(0, next_audio - time.monotonic()))
                 now = time.monotonic()
             else:
                 try:
@@ -88,6 +94,8 @@ def run(args):
                     emit("listening", wake="manual")
                 elif command == "follow":
                     recorder.follow_until = now + 7
+                    if args.wav and follow_clip is not None:
+                        samples, offset, follow_clip = follow_clip, 0, None
                 elif command == "idle":
                     recorder.follow_until = 0
             if recorder.recording is None:
@@ -115,6 +123,7 @@ if __name__ == "__main__":
     parser.add_argument("--zh", default="小派")
     parser.add_argument("--en", default="Hey Pal")
     parser.add_argument("--wav", type=Path)
+    parser.add_argument("--follow-wav", type=Path)
     parser.add_argument("--video", type=Path)
     parser.add_argument("--rotation", type=int, choices=[0, 90, 180, 270], default=90)
     try:

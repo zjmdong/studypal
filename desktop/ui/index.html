@@ -1,27 +1,54 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StudyPal · 小派</title><link rel="stylesheet" href="style.css"><script src="app.js" type="module"></script></head>
-<body><header><h1>StudyPal</h1><span>小派 · 纸上答疑</span></header>
-<main>
-  <div class="controls">
-    <label>中文唤醒词<input id="zh" maxlength="12" value="小派"></label>
-    <label>英文唤醒词<input id="en" maxlength="48" value="Hey Pal"></label>
-    <button id="start" class="primary">开始学习</button><button id="manual" disabled>直接提问</button>
-  </div>
-  <div id="status" class="status" role="status">准备好后开始学习</div>
-  <div class="grid">
-    <section><h2>桌面画面</h2>
-      <div class="camera"><span id="waiting">摄像头尚未开启</span><img id="live" alt="摄像头与指尖检测" hidden></div>
-      <p><small id="device"></small> <small id="vision"></small></p>
-      <details open><summary>本轮送给小派的图像</summary>
-        <div class="images"><img id="page" alt="本轮题面" hidden><img id="roi" alt="指尖局部" hidden></div>
-      </details>
-    </section>
-    <section class="session"><h2>学习对话</h2>
-      <small id="intro">指着题目，叫一声唤醒词，再说出你的问题。</small>
-      <div id="log" class="log" role="log"></div>
-      <p><small id="timing"></small></p><small id="mic"></small>
-    </section>
-  </div>
-</main></body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StudyPal · 小派</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <h1>StudyPal</h1>
+      <span>小派 · 纸上答疑</span>
+    </header>
+    <main>
+      <div class="controls">
+        <label>中文唤醒词<input id="zh" maxlength="12" value="小派" /></label>
+        <label
+          >英文唤醒词<input id="en" maxlength="48" value="Hey Pal"
+        /></label>
+        <button id="start" class="primary">开始学习</button
+        ><button id="manual" disabled>直接提问</button>
+      </div>
+      <div id="status" class="status" role="status">准备好后开始学习</div>
+      <div class="grid">
+        <section>
+          <h2>桌面画面</h2>
+          <div class="camera">
+            <span id="waiting">摄像头尚未开启</span
+            ><img id="live" alt="摄像头与指尖检测" hidden />
+          </div>
+          <p><small id="device"></small> <small id="vision"></small></p>
+          <details open>
+            <summary>本轮送给小派的图像</summary>
+            <div class="images">
+              <img id="page" alt="本轮题面" hidden /><img
+                id="roi"
+                alt="指尖局部"
+                hidden
+              />
+            </div>
+          </details>
+        </section>
+        <section class="session">
+          <h2>学习对话</h2>
+          <small id="intro">指着题目，叫一声唤醒词，再说出你的问题。</small>
+          <div id="log" class="log" role="log"></div>
+          <p><small id="timing"></small></p>
+          <small id="mic"></small>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
