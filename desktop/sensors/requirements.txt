@@ -1,0 +1,4 @@
+-r ../../tools/cv_lab/requirements.txt
+sounddevice==0.5.6
+sherpa-onnx==2.0.3
+pypinyin==0.55.0
