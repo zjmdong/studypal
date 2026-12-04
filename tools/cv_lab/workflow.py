@@ -52,8 +52,9 @@ def make_target(page, point, size):
         stroke(x0-.5, edge-.75, x1-.5, edge+.75)
     for edge in (x0, x1-1):
         stroke(edge-.75, y0-.5, edge+.75, y1-.5)
-    stroke(px-15.5, py-.375, px+15.5, py+.375)
-    stroke(px-.375, py-15.5, px+.375, py+15.5)
+    half_cross_width = 0.9375 / 2
+    stroke(px-15.5, py-half_cross_width, px+15.5, py+half_cross_width)
+    stroke(px-half_cross_width, py-15.5, px+half_cross_width, py+15.5)
     return Target(crop, marked, (x, y))
 
 

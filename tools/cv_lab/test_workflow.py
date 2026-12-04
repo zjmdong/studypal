@@ -72,7 +72,7 @@ class VisionTests(unittest.TestCase):
             result = make_target(page, tip, (32, 19))
             self.assertEqual(result.crop.shape, (19, 32, 3))
             np.testing.assert_array_equal(result.crop[9, 16], page[tip[1], tip[0]])
-            expected = [0, 0, 255] if tip in ((0, 0), (109, 89)) else [30, 30, 221]
+            expected = [0, 0, 255] if tip in ((0, 0), (109, 89)) else [8, 8, 247]
             np.testing.assert_array_equal(result.marked[tip[1], tip[0]], expected)
             self.assertEqual(result.origin, (tip[0]-16, tip[1]-9))
         near = make_target(page, (0, 0), (32, 19))
@@ -88,7 +88,8 @@ class VisionTests(unittest.TestCase):
         x, y = target.origin
         np.testing.assert_array_equal(target.marked[y, x+30], [0, 0, 255])
         np.testing.assert_array_equal(target.marked[y+1, x+30], [75, 75, 139])
-        np.testing.assert_array_equal(target.marked[600, 305], [25, 25, 216])
+        np.testing.assert_array_equal(target.marked[600, 305], [6, 6, 245])
+        np.testing.assert_array_equal(target.marked[605, 300], [6, 6, 245])
         np.testing.assert_array_equal(target.marked[601, 305], page[601, 305])
 
     def test_hidden_corner_follows_three_visible_corners(self):
@@ -213,7 +214,7 @@ class VisionTests(unittest.TestCase):
                 meta = json.loads((path/"coordinates.json").read_text())
                 x, y = meta["page_tip_xy"]
                 center = crop[24, 40]
-                np.testing.assert_array_equal(marked[y, x], np.rint(.25*center + [0, 0, .75*255]))
+                np.testing.assert_array_equal(marked[y, x], np.rint(.0625*center + [0, 0, .9375*255]))
                 self.assertEqual(crop.shape[:2], (48, 80))
                 left, top = meta["roi_origin_xy"]
                 np.testing.assert_array_equal(marked[top, left+10], [0, 0, 255])
