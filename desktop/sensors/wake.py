@@ -67,25 +67,33 @@ class WakeDetector:
             raise ValueError("该唤醒词含有模型无法识别的读音")
         with tempfile.TemporaryDirectory() as tmp:
             words = Path(tmp) / "keywords.txt"
-            words.write_text(f"{' '.join(zh)} @zh\n{en} :2.5 #0.15 @en\n", encoding="utf8")
+            words.write_text(f"{' '.join(zh)} :2.5 #0.16 @zh\n{en} :3.2 #0.07 @en\n", encoding="utf8")
             self.model = sherpa_onnx.KeywordSpotter(
                 tokens=str(MODEL / "tokens.txt"), keywords_file=str(words), num_threads=1,
                 encoder=str(MODEL / WEIGHTS[0]), decoder=str(MODEL / WEIGHTS[1]),
-                joiner=str(MODEL / WEIGHTS[2]), keywords_threshold=.22, keywords_score=1.4)
-        self.stream = self.model.create_stream()
+                joiner=str(MODEL / WEIGHTS[2]), max_active_paths=8, num_trailing_blanks=1)
+        self.reset()
 
     def feed(self, samples):
-        self.stream.accept_waveform(RATE, samples)
-        while self.model.is_ready(self.stream):
-            self.model.decode_stream(self.stream)
-            word = self.model.get_result(self.stream)
-            if word:
-                self.reset()
-                return word
+        # A quiet desk microphone and a close speaker need different input gain.
+        # Both streams share model weights. The ASR clip always uses the raw samples.
+        peak = max(float(np.max(np.abs(samples))), self.peak * .95, .025)
+        self.peak = peak
+        for stream, block in ((self.raw, samples), (self.boosted, samples * min(7., .65 / peak))):
+            stream.accept_waveform(RATE, block)
+            while self.model.is_ready(stream):
+                self.model.decode_stream(stream)
+                word = self.model.get_result(stream)
+                if word:
+                    self.reset()
+                    return word
         return None
 
     def reset(self):
-        self.stream = self.model.create_stream()
+        self.raw = self.model.create_stream()
+        self.boosted = self.model.create_stream()
+        self.peak = .08
+
 
 
 class Recorder:
@@ -99,9 +107,12 @@ class Recorder:
         self.follow_until = 0
         self.last_voice = None
 
-    def arm(self, now):
+    def arm(self, now, *, keyword=False):
         self.recording = list(self.history)
         self.started = now
+        # Ignore the wake tail and the short feedback chime for endpointing only.
+        # The pre-roll and all microphone samples remain in the ASR clip.
+        self.question_after = now + .25 if keyword else now
         self.last_voice = None
         self.follow_until = 0
 
@@ -124,7 +135,7 @@ class Recorder:
                 self.noise = .98 * self.noise + .02 * energy
             return None, None
         self.recording.append(block)
-        if voiced:
+        if voiced and now >= self.question_after:
             self.last_voice = now
         if self.last_voice is None:
             if now - self.started < 6:

@@ -26,7 +26,7 @@ class SensorTests(unittest.TestCase):
                         word = detector.feed(block)
                         if word:
                             wakes.append(word)
-                            recorder.arm(now)
+                            recorder.arm(now, keyword=True)
                     event, data = recorder.feed(block, now)
                     if event == "utterance":
                         with wave.open(io.BytesIO(data), "rb") as wav:
@@ -45,6 +45,16 @@ class SensorTests(unittest.TestCase):
         recorder = Recorder()
         recorder.arm(5)
         self.assertEqual(recorder.feed(np.zeros(BLOCK, dtype="float32"), 12)[0], "empty")
+
+    def test_wake_chime_does_not_end_question_window(self):
+        recorder = Recorder()
+        recorder.arm(0, keyword=True)
+        for i in range(80):
+            t = np.arange(BLOCK) / RATE
+            block = (.08 * np.sin(2*np.pi*880*t) if i < 6 else np.zeros(BLOCK)).astype("float32")
+            event, _ = recorder.feed(block, i*BLOCK/RATE)
+            self.assertIsNone(event)
+        self.assertIsNotNone(recorder.recording)
 
     def test_followup_keeps_speech_after_a_comma(self):
         recorder = Recorder()

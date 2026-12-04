@@ -70,15 +70,48 @@ class Scenes:
 
 def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
     cv2.setNumThreads(3)
-    hands = Hands()
     cap = None
+    condition = threading.Condition()
+    latest = None
+    overlay = None
+    failure = None
+    done = threading.Event()
+
+    def analyze():
+        nonlocal latest, overlay, failure
+        hands = None
+        try:
+            hands = Hands()
+            flow = Workflow(hands, DocumentProposals(), rotation=rotation)
+            next_scene = 0
+            while not done.is_set():
+                with condition:
+                    condition.wait_for(lambda: latest is not None or done.is_set())
+                    if done.is_set():
+                        break
+                    stamp, frame = latest
+                    latest = None
+                obs = flow.process(frame, stamp)
+                with condition:
+                    overlay = (stamp, obs.page.corners if obs.page else None, obs.raw_tip)
+                if stamp >= next_scene:
+                    scenes.observe(obs, stamp)
+                    next_scene = stamp + .19
+        except Exception as exc:
+            failure = exc
+        finally:
+            if hands is not None:
+                hands.close()
+
+    analysis = threading.Thread(target=analyze, daemon=True)
     try:
-        flow = Workflow(hands, DocumentProposals(), rotation=rotation)
         devices = [] if video else list_cameras()
         cap, name, first = open_source(SimpleNamespace(camera=camera or None, video=video), devices)
         emit("camera", name=name)
-        next_preview = 0
+        analysis.start()
         while not stop.is_set():
+            if failure:
+                raise failure
             if first is not None:
                 frame, first = first, None
             else:
@@ -89,14 +122,29 @@ def camera_loop(scenes, emit, stop, video=None, rotation=90, camera=None):
                         continue
                     raise RuntimeError("摄像头连接已断开")
             now = time.monotonic()
-            obs = flow.process(frame, now)
-            if now >= next_preview:
-                scenes.observe(obs, now)
-                emit("preview", image=jpeg(obs.live, 512), page=obs.page is not None, point=obs.point is not None)
-                next_preview = now + .22
+            with condition:
+                latest = (now, frame)
+                markers = overlay
+                condition.notify()
+            scale = min(1., 768 / max(frame.shape[:2]))
+            canvas = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
+            corners = tip = None
+            if markers and now - markers[0] < .35:
+                _, corners, tip = markers
+                if corners is not None:
+                    cv2.polylines(canvas, [np.rint(corners * scale).astype(np.int32)], True,
+                                  (107, 227, 114), 1, cv2.LINE_AA)
+                if tip is not None:
+                    cv2.drawMarker(canvas, tuple(np.rint(np.array(tip)*scale).astype(int)),
+                                   (0, 55, 255), cv2.MARKER_CROSS, 13, 1, cv2.LINE_AA)
+            emit("preview", image=jpeg(canvas, 768), page=corners is not None, point=tip is not None)
             if video:
-                stop.wait(.03)
+                stop.wait(max(0, 1/30 - (time.monotonic() - now)))
     finally:
+        done.set()
+        with condition:
+            condition.notify()
         if cap is not None:
             cap.release()
-        hands.close()
+        if analysis.ident is not None:
+            analysis.join()

@@ -59,7 +59,7 @@ pub struct LiveOptions {
     history: Vec<(String, String)>,
 }
 
-fn worker() -> Result<Command, String> {
+pub(crate) fn worker(script: &str) -> Result<Command, String> {
     let python = root().join(if cfg!(windows) {
         ".venv/Scripts/python.exe"
     } else {
@@ -70,7 +70,7 @@ fn worker() -> Result<Command, String> {
     }
     let mut cmd = Command::new(python);
     cmd.arg("-u")
-        .arg(root().join("desktop/sensors/worker.py"))
+        .arg(root().join("desktop/sensors").join(script))
         .current_dir(root())
         .env("PYTHONUTF8", "1")
         .env_remove("DEEPSEEK_API_KEY")
@@ -81,8 +81,7 @@ fn worker() -> Result<Command, String> {
 }
 #[tauri::command]
 pub async fn list_devices() -> Result<Value, String> {
-    let out = worker()?
-        .arg("--devices")
+    let out = worker("devices.py")?
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -108,7 +107,7 @@ pub async fn start_session(
     }
     let config = config.unwrap_or_default();
     let cloud = Cloud::new(root(), config.options).map_err(|e| e.to_string())?;
-    let mut cmd = worker()?;
+    let mut cmd = worker("worker.py")?;
     cmd.args([
         "--zh",
         &zh,

@@ -12,7 +12,8 @@ import wave
 import numpy as np
 import sounddevice as sd
 from wake import BLOCK, RATE, Recorder, WakeDetector
-from vision import Scenes, camera_loop, list_cameras
+from vision import Scenes, camera_loop
+from devices import microphones
 
 output_lock = threading.Lock()
 
@@ -35,15 +36,6 @@ def read_clip(path, leading_seconds):
             raise ValueError("回放需要 16 kHz 单声道 PCM16 WAV")
         samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype("float32") / 32768
     return np.pad(samples, (int(RATE * leading_seconds), RATE * 2))
-
-
-def microphones():
-    devices = {}
-    host = sd.default.hostapi
-    for index, info in enumerate(sd.query_devices()):
-        if info["max_input_channels"] and info["hostapi"] == host:
-            devices.setdefault(info["name"], index)
-    return devices
 
 
 def run(args):
@@ -176,7 +168,7 @@ def run(args):
             if recorder.recording is None:
                 word = detector.feed(block)
                 if word:
-                    recorder.arm(now)
+                    recorder.arm(now, keyword=True)
                     emit("listening", wake=word)
             action, data = recorder.feed(block, now)
             if action == "utterance":
@@ -196,7 +188,6 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--devices", action="store_true")
     parser.add_argument("--camera", default="")
     parser.add_argument("--microphone", default="")
     parser.add_argument("--camera-off", action="store_true")
@@ -209,10 +200,7 @@ if __name__ == "__main__":
     parser.add_argument("--rotation", type=int, choices=[0, 90, 180, 270], default=90)
     try:
         args = parser.parse_args()
-        if args.devices:
-            print(json.dumps(dict(camera=[item.label for item in list_cameras()], microphone=list(microphones()))))
-        else:
-            run(args)
+        run(args)
     except Exception as error:
         emit("error", message=str(error))
         sys.exit(1)
