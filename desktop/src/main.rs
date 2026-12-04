@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod cloud;
+mod math_speech;
 mod session;
 use tauri::Manager;
 

@@ -118,7 +118,7 @@ impl Cloud {
         } else {
             "Write both display and speech in English."
         };
-        let teaching = "When asked WHY an operation is valid, explain just that principle, then stop before evaluating it. Example: for 3y = 18, asked why divide both sides by three, say that the same nonzero divisor preserves equality and removes the coefficient. Do not calculate y. Only write the result of the current operation when the student specifically wants the calculation or is stuck after a hint.";
+        let teaching = "When asked WHY an operation is valid, explain just that principle, then stop before evaluating it. Example: for 3y = 18, asked why divide both sides by three, say that the same nonzero divisor preserves equality and removes the coefficient. Do not calculate y. Only write the result of the current operation when the student specifically wants the calculation or is stuck after a hint. If the student refers to a location and no fingertip was found, ask which line when several are plausible. Write every derivative literally as dv/dt, dx/dt etc. in both display and speech; the speech renderer voices the fraction bar.";
         let mut messages =
             vec![json!({"role":"system","content":format!("{PROMPT}\n{teaching}\n{language}")})];
         for (q, a) in history {
@@ -177,7 +177,7 @@ impl Cloud {
     async fn speak(&self, text: &str, mut audio: impl FnMut(&[u8])) -> Result<()> {
         let res = checked(
             self.post("/v1/tools/tts")
-                .json(&json!({"text":spoken(text),"format":"pcm",
+                .json(&json!({"text":text,"format":"pcm",
             "voice_id":"stella"})),
             "语音合成",
         )
@@ -225,7 +225,8 @@ impl Cloud {
                 let caption = format!("{separator}{}", line.display);
                 event("answer", json!({"text":caption,"ms":elapsed()}));
                 answer.push_str(&caption);
-                self.speak(&line.speech, |bytes| {
+                let spoken = crate::math_speech::render(&line.display, &line.speech);
+                self.speak(&spoken, |bytes| {
                     event(
                         "audio",
                         json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
@@ -264,28 +265,6 @@ fn parse_line(raw: &str) -> Result<Option<Line>> {
     Ok(Some(line))
 }
 
-fn spoken(text: &str) -> String {
-    // Use the English function name so bilingual TTS pronounces sin as /saɪn/.
-    let mut out = String::new();
-    let mut word = String::new();
-    for ch in text.chars().chain(std::iter::once('\0')) {
-        if ch.is_ascii_alphabetic() {
-            word.push(ch);
-            continue;
-        }
-        if word.eq_ignore_ascii_case("sin") {
-            out.push_str("sine");
-        } else {
-            out.push_str(&word);
-        }
-        word.clear();
-        if ch != '\0' {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 fn strip_wake<'a>(text: &'a str, names: &[String; 2]) -> &'a str {
     let trim = |c: char| c.is_whitespace() || "，。！？、,.!?：:".contains(c);
     let mut q = text.trim_matches(trim);
@@ -303,10 +282,35 @@ fn strip_wake<'a>(text: &'a str, names: &[String; 2]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn classroom_reading_keeps_grouping() {
-        assert_eq!(spoken("sin方2x，sin括号x方。"), "sine方2x，sine括号x方。");
-        assert_eq!(spoken("using sine"), "using sine");
+    #[tokio::test]
+    #[ignore = "Uses the real DeepSeek TTS and ASR with the project credential"]
+    async fn live_derivative_roundtrip() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let client = Cloud::new(root)?;
+        let line = crate::math_speech::render(
+            "这里的 dv/dt 表示速度对时间的变化率。",
+            "这里的 dvdt 表示速度对时间的变化率。",
+        );
+        let mut pcm = Vec::new();
+        client
+            .speak(&line, |chunk| pcm.extend_from_slice(chunk))
+            .await?;
+        let size = pcm.len() as u32;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + size).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(24000u32.to_le_bytes());
+        wav.extend(48000u32.to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend(size.to_le_bytes());
+        wav.extend(pcm);
+        let heard = client.transcribe(wav).await?;
+        println!("导数回听转写：{heard}");
+        ensure!(
+            regex::Regex::new(r"(?i)d\s*v\s*over\s*d\s*t")?.is_match(&heard),
+            "未听出 dv over dt"
+        );
+        Ok(())
     }
     #[test]
     fn remove_wake_only_at_start() {
