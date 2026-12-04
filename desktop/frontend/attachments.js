@@ -97,7 +97,7 @@ function makeAttachmentButton(item, open) {
   btn.className = "file-chip";
   const ext = item.name.split(".").pop().toLowerCase();
   btn.title = item.name;
-  btn.setAttribute("aria-label", "查看附件 " + item.name);
+  btn.setAttribute("aria-label", tr("查看附件 {name}", { name: item.name }));
   if (item.images?.[0] && ext !== "pdf") {
     const thumb = new Image();
     thumb.src = item.images[0];
@@ -155,7 +155,7 @@ function showMessageFiles(node, refs) {
           slot.replaceWith(makeAttachmentButton(item, () => viewFile(item)));
       })
       .catch(() => {
-        slot.title = "本机附件暂不可用";
+        slot.title = tr("本机附件暂不可用");
       });
   }
 }
@@ -179,7 +179,7 @@ function paintDraft() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
-    remove.setAttribute("aria-label", "移除" + file.name);
+    remove.setAttribute("aria-label", tr("移除{name}", { name: file.name }));
     remove.onclick = () => {
       draftFiles = draftFiles.filter((f) => f !== file);
       paintDraft();
@@ -195,7 +195,7 @@ function paintDraft() {
   const hasText = !!id("prompt").value.trim();
   if (!hasText) previewDraft = false;
   id("toggle-preview").hidden = !hasText;
-  id("toggle-preview").textContent = previewDraft ? "编辑" : "预览";
+  id("toggle-preview").textContent = tr(previewDraft ? "编辑" : "预览");
   id("prompt").hidden = previewDraft;
   id("draft-preview").hidden = !previewDraft;
   if (previewDraft) renderRichText(id("draft-preview"), id("prompt").value);

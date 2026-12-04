@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
+import { interfaceChecks } from "./interface.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -19,6 +20,7 @@ assert(
     "follow",
     "hardware",
     "workspace",
+    "interface",
     "text",
     "devices",
     "fps",
@@ -37,8 +39,11 @@ if (!["hardware", "devices", "text", "fps"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
-      (lang === "workspace" ? "quiet" : lang === "follow" ? "zh" : lang) +
-        ".wav",
+      (["workspace", "interface"].includes(lang)
+        ? "quiet"
+        : lang === "follow"
+          ? "zh"
+          : lang) + ".wav",
     ),
     STUDYPAL_TEST_VIDEO: resolve(dir, "sheet.avi"),
     STUDYPAL_CAMERA_ROTATION: "0",
@@ -221,6 +226,17 @@ try {
     console.log("DeepSeek chat, ASR and TTS connection checks passed.");
   } else if (lang === "devices") {
     await deviceChecks(evaluate, until);
+  } else if (lang === "interface") {
+    await interfaceChecks(evaluate, until, cdp, async (name, clip) => {
+      const shot = await cdp("Page.captureScreenshot", {
+        format: "png",
+        ...(clip ? { clip } : {}),
+      });
+      await writeFile(
+        resolve(dir, "interface-" + name + ".png"),
+        Buffer.from(shot.data, "base64"),
+      );
+    });
   } else if (lang === "workspace") {
     await workspaceChecks(
       evaluate,

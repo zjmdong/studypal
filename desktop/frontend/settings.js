@@ -71,7 +71,7 @@ function readConfigs(stored) {
 function askName(title, initial, max, apply) {
   const dialog = id("name-dialog"),
     field = id("name-value");
-  id("name-label").textContent = title;
+  id("name-label").textContent = tr(title);
   id("name-error").textContent = "";
   field.value = initial;
   field.maxLength = max;
@@ -81,7 +81,7 @@ function askName(title, initial, max, apply) {
     const value = field.value.trim();
     const error = value ? apply(value) : "请输入名称。";
     if (error) {
-      id("name-error").textContent = error;
+      id("name-error").textContent = tr(error);
       field.focus();
       return;
     }
@@ -101,6 +101,7 @@ setTimeout(() => fetchDevices().catch(() => {}), 500);
 const defaultPrefs = {
   zh: localStorage.getItem("zh") || "小派",
   en: localStorage.getItem("en") || "Hey Pal",
+  language: "zh-CN",
   theme: "system",
   motion: "system",
   camera: "",
@@ -136,6 +137,7 @@ function readPrefs() {
     prefs = { ...defaultPrefs };
   for (const key of Object.keys(prefs))
     if (typeof stored?.[key] === typeof prefs[key]) prefs[key] = stored[key];
+  prefs.language = prefs.language === "en" ? "en" : "zh-CN";
   prefs.rate = Math.max(0.6, Math.min(1.6, prefs.rate));
   prefs.volume = Math.max(0, Math.min(100, prefs.volume));
   prefs.apis = {};
@@ -214,6 +216,31 @@ class PreferencesPanel {
     id("reveal-key").onclick = () =>
       this.showKey(id("api-key").type === "password");
     id("check-api").onclick = () => this.testService();
+    this.controls.language.onchange = () => {
+      setLanguage(this.controls.language.value);
+      this.modelMode();
+      const configOptions = this.controls.configName.options;
+      for (const option of configOptions)
+        if (option.value === "小派老师") option.text = tr(option.value);
+      for (const [kind, label] of [
+        ["camera", "系统默认摄像头"],
+        ["microphone", "系统默认麦克风"],
+      ]) {
+        const first = this.controls[kind].options[0];
+        if (first && !first.value) first.text = tr(label);
+      }
+      id("reveal-key").setAttribute(
+        "aria-label",
+        tr(id("api-key").type === "password" ? "显示密钥" : "隐藏密钥"),
+      );
+      for (const key of [
+        "devices-note",
+        "api-feedback",
+        "voice-feedback",
+        "save-note",
+      ])
+        id(key).textContent = "";
+    };
     this.controls.configName.onchange = () => this.showConfig();
     this.controls.voice.onchange = () => {
       id("other-voice-field").hidden = this.controls.voice.value !== "custom";
@@ -252,6 +279,8 @@ class PreferencesPanel {
     id("cancel-settings").onclick = id("close-settings").onclick = () =>
       this.dialog.close();
     this.dialog.addEventListener("close", () => {
+      if (uiLanguage !== this.current.language)
+        setLanguage(this.current.language);
       this.deviceRun++;
       this.keyVersion++;
       this.draftKeys = {};
@@ -287,7 +316,9 @@ class PreferencesPanel {
     this.draftKeys = { ...this.keys };
     this.configs = this.current.configs.map((c) => ({ ...c }));
     this.controls.configName.replaceChildren(
-      ...this.configs.map((c) => new Option(c.name, c.name)),
+      ...this.configs.map(
+        (c) => new Option(c.name === "小派老师" ? tr(c.name) : c.name, c.name),
+      ),
     );
     this.api = "chat";
     id("api-service").value = this.api;
@@ -296,6 +327,7 @@ class PreferencesPanel {
       else if (!["camera", "microphone"].includes(key))
         ctrl.value = this.current[key];
     }
+    if (this.current.nickname === "本地用户") this.controls.nickname.value = "";
     const custom =
       this.current.voice && !["stella", "tide"].includes(this.current.voice);
     this.controls.voice.value = custom ? "custom" : this.current.voice;
@@ -327,7 +359,7 @@ class PreferencesPanel {
       if (version === this.promptVersion) id("effective-prompt").value = text;
     } catch {
       if (version === this.promptVersion)
-        id("effective-prompt").value = "无法读取系统提示词";
+        id("effective-prompt").value = tr("无法读取系统提示词");
     }
   }
   tab(tab) {
@@ -343,11 +375,13 @@ class PreferencesPanel {
     this.form.scrollTop = 0;
   }
   fillOptions(select, options, selected, defaultLabel) {
-    select.replaceChildren(new Option(defaultLabel, ""));
+    select.replaceChildren(new Option(tr(defaultLabel), ""));
     for (const [value, label] of options)
       if (value) select.add(new Option(label, value));
     if (selected && ![...select.options].some((o) => o.value === selected))
-      select.add(new Option(selected + "（已选）", selected));
+      select.add(
+        new Option(tr("{name}（已选）", { name: selected }), selected),
+      );
     select.value = selected || "";
   }
   async testService() {
@@ -360,17 +394,17 @@ class PreferencesPanel {
       feedback.textContent = msg;
       return;
     }
-    feedback.textContent = "正在连接…";
+    feedback.textContent = tr("正在连接…");
     try {
       await invoke("check_service", {
         options: cloudOptions(this.values(), this.draftKeys),
         service: type,
       });
       if (tag === this.request && type === this.api)
-        feedback.textContent = "服务已响应，连接成功。";
+        feedback.textContent = tr("服务已响应，连接成功。");
     } catch (err) {
       if (tag === this.request && type === this.api)
-        feedback.textContent = String(err);
+        feedback.textContent = uiError(err);
     }
   }
   async previewVoice() {
@@ -378,21 +412,22 @@ class PreferencesPanel {
     const tag = ++this.request,
       feedback = id("voice-feedback");
     this.preview.stop();
-    feedback.textContent = "正在合成试听…";
+    feedback.textContent = tr("正在合成试听…");
     try {
       await this.preview.unlock();
       const prefs = this.values();
       const pcm = await invoke("preview_voice", {
+        language: uiLanguage,
         options: cloudOptions(prefs, this.draftKeys),
       });
       if (tag !== this.request) return;
-      feedback.textContent = "正在试听";
+      feedback.textContent = tr("正在试听");
       this.preview.play(pcm, prefs);
       this.preview.finished(() => {
-        feedback.textContent = "试听结束";
+        feedback.textContent = tr("试听结束");
       });
     } catch (err) {
-      if (tag === this.request) feedback.textContent = String(err);
+      if (tag === this.request) feedback.textContent = uiError(err);
     }
   }
   modelMode() {
@@ -400,17 +435,17 @@ class PreferencesPanel {
     id("api-model").disabled = native;
     if (native)
       id("api-model").value =
-        "DeepSeek " + this.api.toUpperCase() + "（服务内置）";
-    else if (id("api-model").value.endsWith("（服务内置）"))
+        "DeepSeek " + this.api.toUpperCase() + tr("（服务内置）");
+    else if (id("api-model").value.endsWith(tr("（服务内置）")))
       id("api-model").value = "";
     id("api-model").placeholder = native
-      ? "由 DeepSeek 语音服务提供"
-      : "服务的模型标识";
+      ? tr("由 DeepSeek 语音服务提供")
+      : tr("服务的模型标识");
   }
   async populateDevices(initial = false) {
     const run = ++this.deviceRun;
     const selected = {};
-    id("devices-note").textContent = "正在读取本机设备…";
+    id("devices-note").textContent = tr("正在读取本机设备…");
     id("refresh-devices").disabled = true;
     for (const kind of ["camera", "microphone"]) {
       this.controls[kind].disabled = true;
@@ -437,10 +472,10 @@ class PreferencesPanel {
           "系统默认" + label,
         );
       }
-      id("devices-note").textContent = "已刷新本机可用设备。";
+      id("devices-note").textContent = tr("已刷新本机可用设备。");
     } catch {
       if (run === this.deviceRun)
-        id("devices-note").textContent = "未能列出设备，可以刷新重试。";
+        id("devices-note").textContent = tr("未能列出设备，可以刷新重试。");
     } finally {
       if (run === this.deviceRun) {
         this.controls.camera.disabled = false;
@@ -464,7 +499,10 @@ class PreferencesPanel {
       this.fillKey(on);
     }
     id("api-key").type = on ? "text" : "password";
-    id("reveal-key").setAttribute("aria-label", on ? "隐藏密钥" : "显示密钥");
+    id("reveal-key").setAttribute(
+      "aria-label",
+      tr(on ? "隐藏密钥" : "显示密钥"),
+    );
     id("reveal-key").setAttribute("aria-pressed", String(on));
   }
   showApi() {
@@ -504,10 +542,10 @@ class PreferencesPanel {
       )
         throw Error();
     } catch {
-      return "请输入有效的 HTTPS Base URL。本机服务也可使用 HTTP。";
+      return tr("请输入有效的 HTTPS Base URL。本机服务也可使用 HTTP。");
     }
     if (!model && (!isOfficial(url) || type === "chat"))
-      return "请填写模型名称。";
+      return tr("请填写模型名称。");
     return "";
   }
   rangeLabels() {
@@ -536,7 +574,7 @@ class PreferencesPanel {
       this.showConfig();
       this.tab("chat");
       id("config-prompt").focus();
-      id("save-note").textContent = "请填写系统提示词。";
+      id("save-note").textContent = tr("请填写系统提示词。");
       return;
     }
     if (
@@ -545,7 +583,7 @@ class PreferencesPanel {
     ) {
       this.tab("voice");
       id("other-voice").focus();
-      id("save-note").textContent = "请填写音色 ID。";
+      id("save-note").textContent = tr("请填写音色 ID。");
       return;
     }
     this.captureApi();
@@ -554,8 +592,9 @@ class PreferencesPanel {
       !/^[A-Za-z]+(?: [A-Za-z]+){0,4}$/.test(this.controls.en.value.trim())
     ) {
       this.tab("voice");
-      id("save-note").textContent =
-        "中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。";
+      id("save-note").textContent = tr(
+        "中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。",
+      );
       return;
     }
     for (const type of apiTypes) {

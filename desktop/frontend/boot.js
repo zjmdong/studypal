@@ -7,6 +7,7 @@ invoke("default_tutor_prompt")
     document.head.append(app);
   })
   .catch(() => {
-    id("welcome").querySelector("p").textContent =
-      "初始化失败，请重新打开 StudyPal。";
+    id("welcome").querySelector("p").textContent = tr(
+      "初始化失败，请重新打开 StudyPal。",
+    );
   });

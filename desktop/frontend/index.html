@@ -12,6 +12,7 @@
     <script defer src="attachments.js"></script>
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
+    <script defer src="locale.js"></script>
     <script defer src="settings.js"></script>
     <script defer src="composer.js"></script>
     <script defer src="boot.js"></script>
@@ -263,6 +264,13 @@
             <h3>通用</h3>
             <p class="section-note">选择学习时使用的设备和界面外观。</p>
             <label class="setting"
+              ><span>界面语言</span
+              ><select name="language">
+                <option value="zh-CN" lang="zh-CN">简体中文</option>
+                <option value="en" lang="en">English</option>
+              </select></label
+            >
+            <label class="setting"
               ><span>默认摄像头</span
               ><select name="camera">
                 <option value="">系统默认摄像头</option>
@@ -359,9 +367,9 @@
             <label class="setting"
               ><span>朗读语调</span
               ><select name="emotion">
-                <option>自然</option>
-                <option>轻快</option>
-                <option>沉稳</option>
+                <option value="自然">自然</option>
+                <option value="轻快">轻快</option>
+                <option value="沉稳">沉稳</option>
               </select></label
             >
             <label class="slider"

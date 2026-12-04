@@ -71,13 +71,16 @@ pub async fn ask_text(
     result
 }
 #[tauri::command]
-pub async fn preview_voice(options: Options) -> Result<String, String> {
+pub async fn preview_voice(options: Options, language: Option<String>) -> Result<String, String> {
     let client = Cloud::new(root(), options).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
+    let sample = if language.as_deref() == Some("en") {
+        "Let's look at this step together. Start with the left side of the equation."
+    } else {
+        "我们一起看这一步。先看等号左边。"
+    };
     client
-        .speak("我们一起看这一步。先看等号左边。", |chunk| {
-            bytes.extend_from_slice(chunk)
-        })
+        .speak(sample, |chunk| bytes.extend_from_slice(chunk))
         .await
         .map_err(|e| format!("{e:#}"))?;
     Ok(STANDARD.encode(bytes))

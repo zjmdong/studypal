@@ -16,6 +16,7 @@ let endpoint = 0,
   receipt = 0,
   firstText = null,
   firstAudio = true,
+  lastTiming,
   example = false;
 const player = new SpeechPlayer();
 const composerMotion = new ComposerMotion();
@@ -23,7 +24,7 @@ const slots = { camera: { state: "off" }, microphone: { state: "off" } };
 function status(message) {
   statusText = message;
   composerMotion.listen(live && message === "聆听中");
-  id("status").textContent = message;
+  id("status").textContent = uiError(message);
   if (message && id("conversation-head").hidden) toast(message);
 }
 function setImage(name, url) {
@@ -102,7 +103,7 @@ function refreshHistory() {
 refreshHistory();
 let current = makeChat();
 function toast(message) {
-  id("toast").textContent = message;
+  id("toast").textContent = uiError(message);
   id("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (id("toast").hidden = true), 2600);
@@ -124,13 +125,16 @@ function applyPrefs() {
         : "light"
       : prefs.theme;
   document.documentElement.dataset.motion = prefs.motion;
-  id("profile-name").textContent = prefs.nickname;
-  id("avatar").textContent = Array.from(prefs.nickname)[0] || "我";
+  const nickname =
+    prefs.nickname === "本地用户" ? tr("本地用户") : prefs.nickname;
+  id("profile-name").textContent = nickname;
+  id("avatar").textContent = Array.from(nickname)[0] || tr("我");
 }
 scheme.addEventListener("change", applyPrefs);
 applyPrefs();
 const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
   prefs = next;
+  if (uiLanguage !== next.language) setLanguage(next.language);
   applyPrefs();
   if (live) {
     const cameraOff = slots.camera.state === "off",
@@ -166,14 +170,16 @@ function renderDevices() {
   id("camera-video").hidden = !hasPreview;
   id("paper-demo").hidden = !example;
   id("camera-empty").hidden = hasPreview || example;
-  id("camera-msg").textContent =
+  id("camera-msg").textContent = tr(
     camera.state === "error"
       ? "摄像头暂不可用"
       : camera.state === "off"
         ? "摄像头已关闭"
-        : "正在准备纸面画面…";
-  id("camera-help").textContent =
-    camera.error || "可以开启摄像头，或使用示例题面。";
+        : "正在准备纸面画面…",
+  );
+  id("camera-help").textContent = uiError(
+    camera.error || "可以开启摄像头，或使用示例题面。",
+  );
   id("camera-video").title = camera.name || "";
   for (const [kind, label, key] of [
     ["camera", "摄像头", "toggle-camera"],
@@ -185,19 +191,19 @@ function renderDevices() {
     const b = id(key);
     b.disabled = waiting;
     b.setAttribute("aria-pressed", String(on));
-    b.querySelector("span").textContent = waiting
-      ? "正在切换" + label
-      : (on ? "关闭" : "开启") + label;
+    b.querySelector("span").textContent = tr(
+      waiting ? "正在切换" + label : (on ? "关闭" : "开启") + label,
+    );
   }
   id("mic-state").textContent =
     mic.state === "on"
-      ? "麦克风已开启 · " + mic.name
+      ? tr("麦克风已开启 · {name}", { name: mic.name })
       : mic.state === "error"
-        ? "麦克风不可用"
+        ? tr("麦克风不可用")
         : mic.state === "opening"
-          ? "正在打开麦克风"
-          : "麦克风已关闭";
-  id("mic-state").title = mic.error || "";
+          ? tr("正在打开麦克风")
+          : tr("麦克风已关闭");
+  id("mic-state").title = uiError(mic.error || "");
   id("mic-meter").hidden = mic.state !== "on";
   id("live-note").disabled = mic.state !== "on";
   id("app").classList.toggle("mic-active", live && mic.state === "on");
@@ -232,7 +238,8 @@ function clearSelection() {
   sceneFiles = [];
   setImage("selected-page", null);
   setImage("selected-roi", null);
-  id("timing").textContent = "";
+  lastTiming = null;
+  renderTiming();
   id("scene-details").hidden = true;
 }
 function resetTurn() {
@@ -346,6 +353,13 @@ function openSidebar() {
   document.querySelector(".topbar").inert = true;
   id("close-menu").focus();
 }
+function chatTitle(chat) {
+  return !chat.named &&
+    !chat.messages.some((m) => m.role === "user") &&
+    ["新对话", "纸上学习"].includes(chat.title)
+    ? tr(chat.title)
+    : chat.title;
+}
 function renderHistory() {
   const nav = id("history");
   nav.replaceChildren();
@@ -353,7 +367,7 @@ function renderHistory() {
   if (!items.length) {
     const p = document.createElement("p");
     p.className = "history-empty";
-    p.textContent = "开始对话后，会在这里找到记录。";
+    p.textContent = tr("开始对话后，会在这里找到记录。");
     nav.append(p);
     return;
   }
@@ -372,14 +386,13 @@ function renderHistory() {
     if (bucket !== group) {
       const h = document.createElement("div");
       h.className = "history-date";
-      h.textContent = bucket;
+      h.textContent = tr(bucket);
       nav.append(h);
       group = bucket;
     }
     const b = document.createElement("button");
     b.className = "history-link";
-    b.textContent = item.title;
-    b.title = item.title;
+    b.textContent = b.title = chatTitle(item);
     b.setAttribute("aria-current", String(item.id === current.id));
     b.onclick = () => switchChat(item.id);
     const row = document.createElement("div");
@@ -387,16 +400,19 @@ function renderHistory() {
     const more = document.createElement("button");
     more.className = "icon-btn history-more";
     more.append(icon("more"));
-    more.setAttribute("aria-label", item.title + "的操作");
+    more.setAttribute(
+      "aria-label",
+      tr("{name}的操作", { name: chatTitle(item) }),
+    );
     more.setAttribute("aria-expanded", "false");
     const actions = document.createElement("div");
     actions.className = "history-actions";
     actions.hidden = true;
     const rename = document.createElement("button");
-    rename.textContent = "重命名";
+    rename.textContent = tr("重命名");
     rename.onclick = () => {
       dismissHistoryMenus();
-      askName("重命名对话", item.title, 80, (name) => {
+      askName("重命名对话", chatTitle(item), 80, (name) => {
         const list = storedChats(),
           entry = list.find((c) => c.id === item.id);
         if (!entry) return "找不到这条对话。";
@@ -420,7 +436,7 @@ function renderHistory() {
       });
     };
     const remove = document.createElement("button");
-    remove.textContent = "删除对话";
+    remove.textContent = tr("删除对话");
     remove.onclick = () => deleteChat(item.id);
     actions.append(rename, remove);
     more.onclick = () => {
@@ -493,7 +509,9 @@ function renderMessages() {
     intro.append(
       mark,
       document.createTextNode(
-        "指着题目说「" + prefs.zh + "」，也可以在下方输入问题。",
+        tr("指着题目说「{wake}」，也可以在下方输入问题。", {
+          wake: uiLanguage === "en" ? prefs.en : prefs.zh,
+        }),
       ),
     );
     log.append(intro);
@@ -502,7 +520,10 @@ function renderMessages() {
     if (message.role === "event") {
       const p = document.createElement("p");
       p.className = "session-event";
-      p.textContent = message.text;
+      const ended = /^实时学习已结束 · (.+)$/.exec(message.text);
+      p.textContent = ended
+        ? tr("实时学习已结束 · {time}", { time: ended[1] })
+        : message.text;
       log.append(p);
       continue;
     }
@@ -511,7 +532,7 @@ function renderMessages() {
     if (message.role === "assistant") {
       const mark = document.createElement("img");
       mark.src = "assets/mark.svg";
-      mark.alt = "小派";
+      mark.alt = tr("小派");
       row.append(mark);
     }
     const body = document.createElement("div");
@@ -524,7 +545,7 @@ function renderMessages() {
   if (pending && !pending.message) {
     const p = document.createElement("p");
     p.className = "thinking-label";
-    p.textContent = "小派正在想…";
+    p.textContent = tr("小派正在想…");
     log.append(p);
   }
   log.scrollTop = log.scrollHeight;
@@ -539,7 +560,9 @@ function layout() {
   id("suggestions").hidden = thread || live;
   id("messages").hidden = !thread && !live;
   id("conversation-head").hidden = !thread && !live;
-  id("conversation-title").textContent = live ? "学习对话" : current.title;
+  id("conversation-title").textContent = live
+    ? tr("学习对话")
+    : chatTitle(current);
   id("start-live").hidden = live;
   id("live-note").hidden = !live;
   id("send").disabled =
@@ -560,6 +583,14 @@ function addUser(question, files = []) {
   persist();
   layout();
   renderMessages();
+}
+function renderTiming() {
+  id("timing").textContent = lastTiming
+    ? tr(
+        "句尾判定 {end} ms · 首句字幕 {caption} ms · 预计起声 {voice} ms",
+        lastTiming,
+      )
+    : "";
 }
 function answerEvent(kind, d) {
   if (kind === "stage") {
@@ -585,16 +616,14 @@ function answerEvent(kind, d) {
       status("小派正在讲解");
       if (live) {
         id("scene-details").hidden = false;
-        id("timing").textContent =
-          "句尾判定 " +
-          endpoint +
-          " ms · 首句字幕 " +
-          firstText +
-          " ms · 预计起声 " +
-          Math.round(
+        lastTiming = {
+          end: endpoint,
+          caption: firstText,
+          voice: Math.round(
             Math.max(d.ms, endpoint + performance.now() - receipt) + delay,
-          ) +
-          " ms";
+          ),
+        };
+        renderTiming();
       }
     }
   }
@@ -639,7 +668,7 @@ async function submitChat(event) {
   event?.preventDefault();
   const input = id("prompt").value.trim(),
     files = draftFiles.slice();
-  const question = input || (files.length ? "请看一下我上传的材料。" : "");
+  const question = input || (files.length ? tr("请看一下我上传的材料。") : "");
   if (!question || pending || importing) return;
   const attachments = files.map(({ name, images, text }) => ({
     name,
@@ -770,8 +799,8 @@ function tutorEvent({ payload: e }) {
   if (e.turn !== turn) return;
   if (e.kind === "scene") {
     sceneFiles = [
-      [d.page, "本轮纸面.jpg"],
-      [d.roi, "指尖局部.jpg"],
+      [d.page, tr("本轮纸面.jpg")],
+      [d.roi, tr("指尖局部.jpg")],
     ]
       .filter(([url]) => url)
       .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "" }));
@@ -910,6 +939,19 @@ window.addEventListener("storage", (e) => {
     refreshHistory();
     renderHistory();
   }
+});
+window.addEventListener("studypal-language", () => {
+  const log = id("messages"),
+    fromBottom = log.scrollHeight - log.scrollTop;
+  applyPrefs();
+  renderHistory();
+  renderMessages();
+  log.scrollTop = log.scrollHeight - fromBottom;
+  renderDevices();
+  renderTiming();
+  paintDraft();
+  layout();
+  id("status").textContent = uiError(statusText);
 });
 layout();
 renderHistory();
