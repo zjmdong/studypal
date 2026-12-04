@@ -38,6 +38,21 @@ def read_clip(path, leading_seconds):
     return np.pad(samples, (int(RATE * leading_seconds), RATE * 2))
 
 
+def open_microphone(device, callback):
+    for latency in ("low", "high"):
+        stream = None
+        try:
+            stream = sd.InputStream(device=device, samplerate=RATE, channels=1, latency=latency,
+                                    dtype="float32", blocksize=BLOCK, callback=callback)
+            stream.start()
+            return stream
+        except sd.PortAudioError:
+            if stream is not None:
+                stream.close()
+            if latency == "high":
+                raise
+
+
 def run(args):
     commands, audio = queue.Queue(), queue.Queue(maxsize=150)
     stop = threading.Event()
@@ -96,12 +111,10 @@ def run(args):
                 devices = microphones()
                 if selected and selected not in devices:
                     raise ValueError("找不到所选麦克风")
-                stream = sd.InputStream(device=devices.get(selected), samplerate=RATE, channels=1,
-                                        dtype="float32", blocksize=BLOCK, callback=callback)
-                stream.start()
+                stream = open_microphone(devices.get(selected), callback)
                 name = sd.query_devices(stream.device)["name"]
             mic_on = True
-            emit("ready", name=name)
+            emit("ready", name=name, input_latency_ms=round(stream.latency * 1000) if stream else None)
         except Exception as exc:
             if stream:
                 stream.close()
@@ -164,7 +177,7 @@ def run(args):
                     continue
             if now >= next_meter:
                 emit("meter", level=min(1., float(np.sqrt(np.mean(block ** 2))) * 5))
-                next_meter = now + .12
+                next_meter = now + (.04 if recorder.recording is not None else .12)
             if recorder.recording is None:
                 word = detector.feed(block)
                 if word:
