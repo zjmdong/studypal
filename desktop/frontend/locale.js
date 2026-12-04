@@ -23,7 +23,6 @@ const english = {
   查看示例题面: "Show sample worksheet",
   麦克风未开启: "Microphone off",
   麦克风输入电平: "Microphone level",
-  本轮选图与耗时: "Images and timing for this turn",
   本轮整页: "Selected page",
   本轮指尖局部: "Selected fingertip crop",
   开启摄像头: "Turn camera on",
@@ -236,8 +235,6 @@ const english = {
   小派: "Pal",
   "小派正在想…": "Pal is thinking…",
   小派正在讲解: "Pal is speaking",
-  "句尾判定 {end} ms · 首句字幕 {caption} ms · 预计起声 {voice} ms":
-    "End of speech {end} ms · First caption {caption} ms · Estimated audio {voice} ms",
   "可以直接追问，或继续做题。": "Ask a follow-up or keep working.",
   可以继续输入问题: "Ready for another question",
   "请看一下我上传的材料。": "Please take a look at my attachments.",
@@ -281,6 +278,18 @@ const english = {
   "服务地址不能包含凭据、查询或片段":
     "Service addresses cannot contain credentials, a query, or a fragment.",
 };
+Object.assign(english, {
+  调整画面与对话宽度: "Resize camera and chat panes",
+  回复选项: "Reply options",
+  查看耗时: "View timing",
+  回复耗时: "Reply timing",
+  关闭: "Close",
+  句尾判定: "Speech endpoint",
+  首条字幕: "First caption",
+  预计起声: "Estimated audio start",
+  生成完成: "Generation complete",
+  此回复没有耗时记录: "No timing was recorded for this reply.",
+});
 let uiLanguage = "zh-CN";
 function tr(key, values) {
   const text =
@@ -344,6 +353,10 @@ function setLanguage(language) {
   uiLanguage = language === "en" ? "en" : "zh-CN";
   document.documentElement.lang = uiLanguage;
   for (const apply of staticCopy) apply();
+  for (const select of document.querySelectorAll("md-outlined-select")) {
+    const option = select.options?.find((o) => o.value === select.value);
+    if (option) select.displayText = option.textContent.trim();
+  }
   window.dispatchEvent(new Event("studypal-language"));
 }
 try {

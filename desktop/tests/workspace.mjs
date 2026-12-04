@@ -179,7 +179,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     await click("#attach");
     assert(
       await evaluate(
-        "!id('attach-menu').hidden && !!id('pick-images') && !!id('pick-files')",
+        "id('attach-menu').open && !!id('pick-images') && !!id('pick-files')",
       ),
     );
     await evaluate(
@@ -190,7 +190,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       "draftFiles[0]?.name === 'workspace-home.png'",
       "WebView did not receive the dragged disk file",
     );
-    await click(".draft-chip button:last-child");
+    await click(".draft-chip .remove-attachment");
     await evaluate(`(async () => {
       const c=document.createElement("canvas"); c.width=160;c.height=120;
       const ctx=c.getContext("2d");ctx.fillStyle="#f6f0e5";ctx.fillRect(0,0,160,120);
@@ -304,7 +304,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     await set("#prompt", "我指的这一行呢？");
     await click("#send");
     await wait(
-      "document.querySelector('.message.assistant') && !pending && !id('selected-roi').hidden",
+      "document.querySelector('.message.assistant') && !pending && current.messages.find(m=>m.role==='user')?.attachments?.some(a=>a.name.includes('局部'))",
       "Live text has no selected crop",
     );
     const vision = JSON.parse(
@@ -366,14 +366,34 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       "id('messages').querySelectorAll('.file-chip').length===3",
       "Attachments lost after restart",
     );
+    await click(".reply-actions md-icon-button");
+    await click(".reply-actions md-menu-item");
+    await wait(
+      "id('timing-dialog').open && id('timing-values').textContent.includes('ms')",
+      "Reply timing was not persisted",
+    );
+    const timings = await evaluate(
+      "current.messages.filter(m=>m.role==='assistant').map(m=>m.timing)",
+    );
+    assert(
+      timings.every(
+        (row) => Number.isFinite(row.caption) && Number.isFinite(row.total),
+      ),
+    );
+    assert.equal(
+      await evaluate("id('timing-values').lastElementChild.textContent"),
+      Math.round(timings[0].total) + " ms",
+    );
+    await screenshot("reply-timing");
+    await click("#close-timing");
     await click("#menu");
     await click(".history-more");
-    await click(".history-actions button:first-child");
+    await click(".history-actions md-menu-item:first-child");
     await set("#name-value", "链式法则笔记");
     await click("#name-form [type=submit]");
     assert.equal(await evaluate("current.title"), "链式法则笔记");
     await click(".history-more");
-    await click(".history-actions button:last-child");
+    await click(".history-actions md-menu-item:last-child");
     assert.equal(await evaluate("storedChats().length"), 1);
     assert.equal(await evaluate("current.messages.length"), 0);
     await click("#profile");

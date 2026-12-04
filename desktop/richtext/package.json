@@ -5,6 +5,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
+    "@material/web": "2.5.0",
     "katex": "0.19.1",
     "markdown-it": "15.0.3",
     "markdown-it-texmath": "1.0.0"

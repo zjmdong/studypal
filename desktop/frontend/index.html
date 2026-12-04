@@ -1,13 +1,15 @@
 <!doctype html>
+
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta content="width=device-width,initial-scale=1" name="viewport" />
     <title>StudyPal</title>
-    <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="tokens.css" />
-    <link rel="stylesheet" href="style.css" />
-    <link rel="stylesheet" href="vendor/reader.css" />
+    <link href="assets/mark.svg" rel="icon" type="image/svg+xml" />
+    <link href="tokens.css" rel="stylesheet" />
+    <link href="style.css" rel="stylesheet" />
+    <link href="vendor/reader.css" rel="stylesheet" />
+    <script defer src="vendor/material.js"></script>
     <script defer src="vendor/reader.js"></script>
     <script defer src="attachments.js"></script>
     <script defer src="icons.js"></script>
@@ -15,120 +17,176 @@
     <script defer src="locale.js"></script>
     <script defer src="settings.js"></script>
     <script defer src="composer.js"></script>
+    <script defer src="panes.js"></script>
     <script defer src="boot.js"></script>
   </head>
   <body>
-    <div id="app" class="app">
+    <div class="app" id="app">
       <header class="topbar">
-        <button
-          class="icon-btn"
-          id="menu"
-          aria-label="打开侧边栏"
+        <md-icon-button
           aria-controls="sidebar"
           aria-expanded="false"
+          aria-label="打开侧边栏"
+          class="icon-btn"
+          id="menu"
           title="对话记录"
+          type="button"
         >
           <i data-icon="panel"></i>
-        </button>
+        </md-icon-button>
         <div class="brand">
           <img
+            alt="StudyPal"
             class="light-logo"
             src="assets/logo-primary.svg"
-            alt="StudyPal"
-          /><img
-            class="dark-logo"
-            src="assets/logo-reverse.svg"
-            alt="StudyPal"
           />
+          <img alt="StudyPal" class="dark-logo" src="assets/logo-reverse.svg" />
         </div>
       </header>
-      <div class="drawer-scrim" id="scrim" hidden></div>
-      <aside id="sidebar" class="sidebar" aria-label="侧边栏" hidden>
-        <div class="side-head">
-          <b>对话</b
-          ><button class="icon-btn" id="close-menu" aria-label="收起侧边栏">
-            <i data-icon="panel"></i>
-          </button>
+
+      <md-navigation-drawer-modal
+        aria-label="侧边栏"
+        aria-modal="true"
+        class="sidebar"
+        id="sidebar"
+        pivot="start"
+      >
+        <div class="drawer-sheet">
+          <div class="side-head">
+            <b>对话</b>
+            <md-icon-button
+              aria-label="收起侧边栏"
+              class="icon-btn"
+              id="close-menu"
+              type="button"
+            >
+              <i data-icon="panel"></i>
+            </md-icon-button>
+          </div>
+          <md-filled-tonal-button class="new-chat" id="new-chat" type="button">
+            <i data-icon="new" slot="icon"></i>
+            新对话
+          </md-filled-tonal-button>
+          <h2>对话记录</h2>
+          <nav aria-label="历史对话" id="history"></nav>
+          <div class="side-bottom">
+            <md-list-item
+              aria-label="用户设置"
+              id="profile"
+              title="设置"
+              type="button"
+            >
+              <span class="avatar" id="avatar" slot="start">我</span>
+              <span><b id="profile-name">本地用户</b></span>
+              <i data-icon="settings" slot="end"></i>
+            </md-list-item>
+          </div>
         </div>
-        <button id="new-chat" class="new-chat">
-          <i data-icon="new"></i>新对话
-        </button>
-        <h2>对话记录</h2>
-        <nav id="history" aria-label="历史对话"></nav>
-        <div class="side-bottom">
-          <button id="profile" aria-label="用户设置" title="设置">
-            <span class="avatar" id="avatar">我</span
-            ><span><b id="profile-name">本地用户</b></span
-            ><i data-icon="settings"></i>
-          </button>
-        </div>
-      </aside>
-      <main id="workspace" class="workspace">
+      </md-navigation-drawer-modal>
+      <main class="workspace" id="workspace">
         <section
-          class="camera-panel glass"
-          id="camera-panel"
           aria-label="实时画面"
+          class="camera-panel"
           hidden
+          id="camera-panel"
         >
           <div class="camera-head">
-            <h2><i data-icon="camera"></i>纸面画面</h2>
+            <h2>
+              <i data-icon="camera"></i>
+              纸面画面
+            </h2>
             <span class="timer" id="elapsed">00:00</span>
           </div>
           <div class="viewfinder" id="viewfinder">
-            <img id="camera-video" alt="实时纸面和指尖定位" hidden />
-            <div class="sheet-demo" id="paper-demo" hidden>
+            <img alt="实时纸面和指尖定位" hidden id="camera-video" />
+            <div class="sheet-demo" hidden id="paper-demo">
               <div class="exercise">
-                <div class="exercise-heading">数学练习 <span>代数</span></div>
+                <div class="exercise-heading">
+                  数学练习
+                  <span>代数</span>
+                </div>
                 <p>解方程</p>
-                <div class="formula">3(<em>x</em> + 2) = 15</div>
-                <div class="formula marked">3<em>x</em> + 6 = 15</div>
+                <div class="formula">
+                  3(
+                  <em>x</em>
+                  + 2) = 15
+                </div>
+                <div class="formula marked">
+                  3
+                  <em>x</em>
+                  + 6 = 15
+                </div>
                 <div class="ruled"></div>
               </div>
               <span class="sample-tag">示例题面</span>
             </div>
             <div class="camera-empty" id="camera-empty">
-              <span class="camera-ring"><i data-icon="camera"></i></span
-              ><b id="camera-msg">等待摄像头</b>
+              <span class="camera-ring"><i data-icon="camera"></i></span>
+              <b id="camera-msg">等待摄像头</b>
               <p id="camera-help"></p>
-              <button type="button" id="show-paper">查看示例题面</button>
+              <md-outlined-button id="show-paper" type="button">
+                查看示例题面
+              </md-outlined-button>
             </div>
           </div>
           <div class="audio-line">
-            <span class="mic-state"
-              ><i data-icon="mic"></i
-              ><span id="mic-state">麦克风未开启</span></span
-            ><meter
-              id="mic-meter"
+            <span class="mic-state">
+              <i data-icon="mic"></i>
+              <span id="mic-state">麦克风未开启</span>
+            </span>
+            <meter
               aria-label="麦克风输入电平"
-              min="0"
-              max="1"
-              value="0"
               hidden
+              id="mic-meter"
+              max="1"
+              min="0"
+              value="0"
             ></meter>
           </div>
-          <details id="scene-details" hidden>
-            <summary>本轮选图与耗时</summary>
-            <div class="scene-pair">
-              <img id="selected-page" alt="本轮整页" hidden /><img
-                id="selected-roi"
-                alt="本轮指尖局部"
-                hidden
-              />
-            </div>
-            <small id="timing"></small>
-          </details>
+
           <div class="call-controls">
-            <button class="control" id="toggle-camera" aria-pressed="false">
-              <i data-icon="camera"></i><span>开启摄像头</span></button
-            ><button class="control" id="toggle-mic" aria-pressed="false">
-              <i data-icon="mic"></i><span>开启麦克风</span></button
-            ><button class="end-call" id="end-live" title="结束学习">
-              <i data-icon="end"></i><span>结束学习</span>
-            </button>
+            <md-filled-tonal-icon-button
+              aria-label="开启摄像头"
+              aria-pressed="false"
+              class="control"
+              id="toggle-camera"
+              title="开启摄像头"
+              type="button"
+            >
+              <i data-icon="camera"></i>
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              aria-label="开启麦克风"
+              aria-pressed="false"
+              class="control"
+              id="toggle-mic"
+              title="开启麦克风"
+              type="button"
+            >
+              <i data-icon="mic"></i>
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-button
+              class="end-call"
+              id="end-live"
+              title="结束学习"
+              type="button"
+            >
+              <i data-icon="end" slot="icon"></i>
+              <span>结束学习</span>
+            </md-filled-tonal-button>
           </div>
         </section>
-        <section id="chat" class="chat" aria-label="与小派对话">
-          <div class="chat-top" id="conversation-head" hidden>
+        <div
+          aria-controls="camera-panel chat"
+          aria-label="调整画面与对话宽度"
+          aria-orientation="vertical"
+          hidden
+          id="pane-divider"
+          role="separator"
+          tabindex="0"
+        ></div>
+        <section aria-label="与小派对话" class="chat" id="chat">
+          <div class="chat-top" hidden id="conversation-head">
             <h2 id="conversation-title">学习对话</h2>
             <span id="status" role="status"></span>
           </div>
@@ -140,253 +198,433 @@
             <p>我是小派。直接问我，或打开摄像头，一起看纸上的题。</p>
           </div>
           <div
-            class="messages"
-            id="messages"
-            tabindex="0"
-            role="log"
             aria-label="对话消息"
             aria-live="polite"
+            class="messages"
             hidden
+            id="messages"
+            role="log"
+            tabindex="0"
           ></div>
           <div class="compose-area">
-            <form id="compose" class="composer">
-              <canvas id="edge-light" aria-hidden="true"></canvas>
+            <form class="composer" id="compose">
+              <canvas aria-hidden="true" id="edge-light"></canvas>
               <div id="compose-fields">
-                <label class="sr-only" for="prompt">给小派发消息</label
-                ><textarea
+                <label class="sr-only" for="prompt">给小派发消息</label>
+                <textarea
+                  enterkeyhint="send"
                   id="prompt"
-                  rows="1"
                   maxlength="5000"
                   placeholder="把你卡住的那一步告诉我…"
-                  enterkeyhint="send"
+                  rows="1"
                 ></textarea>
-                <div id="draft-preview" class="rich-text" hidden></div>
-                <div id="draft-files" class="attachments" hidden></div>
+                <div class="rich-text" hidden id="draft-preview"></div>
+                <div class="attachments" hidden id="draft-files"></div>
                 <div class="compose-tools">
                   <input
-                    type="file"
-                    id="file-picker"
                     accept=".txt,.md,.csv,.pdf"
-                    multiple
                     hidden
+                    id="file-picker"
+                    multiple=""
+                    type="file"
                   />
                   <input
-                    type="file"
-                    id="image-picker"
                     accept="image/png,image/jpeg,image/webp"
-                    multiple
                     hidden
+                    id="image-picker"
+                    multiple=""
+                    type="file"
                   />
-                  <div id="attach-menu" class="action-menu" hidden>
-                    <button type="button" id="pick-images">
-                      <i data-icon="image"></i>图片
-                    </button>
-                    <button type="button" id="pick-files">
-                      <i data-icon="file"></i>文件
-                    </button>
-                  </div>
-                  <button
-                    type="button"
+                  <md-menu
+                    anchor="attach"
+                    anchor-corner="start-start"
+                    class="action-menu"
+                    id="attach-menu"
+                    menu-corner="end-start"
+                    positioning="popover"
+                  >
+                    <md-menu-item id="pick-images" type="button">
+                      <i data-icon="image" slot="start"></i>
+                      <span slot="headline">图片</span>
+                    </md-menu-item>
+                    <md-menu-item id="pick-files" type="button">
+                      <i data-icon="file" slot="start"></i>
+                      <span slot="headline">文件</span>
+                    </md-menu-item>
+                  </md-menu>
+                  <md-icon-button
+                    aria-controls="attach-menu"
+                    aria-expanded="false"
+                    aria-label="添加图片或文件"
                     class="icon-btn"
                     id="attach"
-                    aria-expanded="false"
-                    aria-controls="attach-menu"
-                    aria-label="添加图片或文件"
                     title="添加图片、PDF 或文本文件"
+                    type="button"
                   >
                     <i data-icon="plus"></i>
-                  </button>
-                  <button id="start-live" class="start-live" type="button">
-                    <i data-icon="camera"></i><span>开始学习</span></button
-                  ><button
-                    type="button"
+                  </md-icon-button>
+                  <md-filled-tonal-button
                     class="start-live"
-                    id="live-note"
-                    hidden
-                  >
-                    <i data-icon="mic"></i><span>直接提问</span></button
-                  ><button
-                    id="toggle-preview"
-                    class="preview-toggle"
+                    id="start-live"
                     type="button"
-                    hidden
                   >
-                    预览</button
-                  ><button
-                    id="send"
-                    class="send"
-                    type="submit"
-                    title="发送消息"
+                    <i data-icon="camera" slot="icon"></i>
+                    <span>开始学习</span>
+                  </md-filled-tonal-button>
+                  <md-filled-tonal-icon-button
+                    aria-label="直接提问"
+                    class="start-live"
+                    hidden
+                    id="live-note"
+                    title="直接提问"
+                    type="button"
+                  >
+                    <i data-icon="mic"></i>
+                  </md-filled-tonal-icon-button>
+                  <md-text-button
+                    class="preview-toggle"
+                    hidden
+                    id="toggle-preview"
+                    type="button"
+                  >
+                    预览
+                  </md-text-button>
+                  <md-filled-icon-button
                     aria-label="发送消息"
-                    disabled
+                    class="send"
+                    disabled=""
+                    id="send"
+                    title="发送消息"
+                    type="submit"
                   >
                     <i data-icon="up"></i>
-                  </button>
+                  </md-filled-icon-button>
                 </div>
               </div>
-              <div id="listen-layer" hidden>
-                <canvas id="voice-wave" aria-hidden="true"></canvas>
+              <div hidden id="listen-layer">
+                <canvas aria-hidden="true" id="voice-wave"></canvas>
               </div>
-              <div id="drop-layer" hidden>
-                <i data-icon="plus"></i>松开以添加附件
+              <div hidden id="drop-layer">
+                <i data-icon="plus"></i>
+                松开以添加附件
               </div>
             </form>
             <div class="suggestions" id="suggestions">
-              <button data-prompt="能陪我看看 3(x + 2) = 15 怎么展开吗？">
-                <i data-icon="book"></i>看一道例题</button
-              ><button data-prompt="遇到一道新题，该怎么理清思路？">
-                <i data-icon="path"></i>理清解题思路</button
-              ><button data-prompt="给我一道类似的练习题。">
-                <i data-icon="pen"></i>换一道练习
-              </button>
+              <md-outlined-button
+                data-prompt="能陪我看看 3(x + 2) = 15 怎么展开吗？"
+                type="button"
+              >
+                <i data-icon="book" slot="icon"></i>
+                看一道例题
+              </md-outlined-button>
+              <md-outlined-button
+                data-prompt="遇到一道新题，该怎么理清思路？"
+                type="button"
+              >
+                <i data-icon="path" slot="icon"></i>
+                理清解题思路
+              </md-outlined-button>
+              <md-outlined-button
+                data-prompt="给我一道类似的练习题。"
+                type="button"
+              >
+                <i data-icon="pen" slot="icon"></i>
+                换一道练习
+              </md-outlined-button>
             </div>
           </div>
         </section>
       </main>
     </div>
-    <dialog id="settings" aria-labelledby="settings-title">
-      <div class="settings-shell">
+    <md-dialog aria-labelledby="settings-title" id="settings">
+      <div class="settings-shell" slot="content">
         <header class="settings-head">
           <h2 id="settings-title">设置</h2>
-          <button id="close-settings" class="icon-btn" aria-label="关闭设置">
+          <md-icon-button
+            aria-label="关闭设置"
+            class="icon-btn"
+            id="close-settings"
+            type="button"
+          >
             <i data-icon="close"></i>
-          </button>
+          </md-icon-button>
         </header>
-        <nav class="settings-nav" aria-label="设置板块">
-          <button data-tab="general"><i data-icon="sliders"></i>通用</button
-          ><button data-tab="chat"><i data-icon="chat"></i>对话</button
-          ><button data-tab="voice"><i data-icon="wave"></i>语音和音色</button
-          ><button data-tab="api"><i data-icon="key"></i>API 配置</button
-          ><button data-tab="about"><i data-icon="info"></i>关于</button>
+        <nav aria-label="设置板块" class="settings-nav">
+          <md-list-item data-tab="general" type="button">
+            <i data-icon="sliders" slot="start"></i>
+            通用
+          </md-list-item>
+          <md-list-item data-tab="chat" type="button">
+            <i data-icon="chat" slot="start"></i>
+            对话
+          </md-list-item>
+          <md-list-item data-tab="voice" type="button">
+            <i data-icon="wave" slot="start"></i>
+            语音和音色
+          </md-list-item>
+          <md-list-item data-tab="api" type="button">
+            <i data-icon="key" slot="start"></i>
+            API 配置
+          </md-list-item>
+          <md-list-item data-tab="about" type="button">
+            <i data-icon="info" slot="start"></i>
+            关于
+          </md-list-item>
         </nav>
-        <form id="prefs-form" class="settings-body" autocomplete="off">
+        <form autocomplete="off" class="settings-body" id="prefs-form">
           <section data-page="general">
             <h3>通用</h3>
             <p class="section-note">选择学习时使用的设备和界面外观。</p>
-            <label class="setting"
-              ><span>界面语言</span
-              ><select name="language">
-                <option value="zh-CN" lang="zh-CN">简体中文</option>
-                <option value="en" lang="en">English</option>
-              </select></label
-            >
-            <label class="setting"
-              ><span>默认摄像头</span
-              ><select name="camera">
-                <option value="">系统默认摄像头</option>
-              </select></label
-            >
-            <label class="setting"
-              ><span>默认麦克风</span
-              ><select name="microphone">
-                <option value="">系统默认麦克风</option>
-              </select></label
-            >
-            <button type="button" class="text-btn" id="refresh-devices">
-              <i data-icon="refresh"></i>刷新设备列表
-            </button>
-            <p id="devices-note" class="field-note"></p>
-            <label class="setting"
-              ><span>外观</span
-              ><select name="theme">
-                <option value="system">跟随系统</option>
-                <option value="light">浅色</option>
-                <option value="dark">深色</option>
-              </select></label
-            >
-            <label class="setting"
-              ><span>动态效果</span
-              ><select name="motion">
-                <option value="system">跟随系统偏好</option>
-                <option value="reduce">减少动效</option>
-              </select></label
-            >
-            <label class="setting"
-              ><span>本地昵称</span
-              ><input name="nickname" maxlength="24" placeholder="本地用户"
-            /></label>
+            <label class="setting">
+              <span>界面语言</span>
+              <md-outlined-select
+                aria-label="界面语言"
+                menu-positioning="popover"
+                name="language"
+              >
+                <md-select-option lang="zh-CN" value="zh-CN">
+                  <span slot="headline">简体中文</span>
+                </md-select-option>
+                <md-select-option lang="en" value="en">
+                  <span slot="headline">English</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>默认摄像头</span>
+              <md-outlined-select
+                aria-label="默认摄像头"
+                menu-positioning="popover"
+                name="camera"
+              >
+                <md-select-option value="">
+                  <span slot="headline">系统默认摄像头</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>默认麦克风</span>
+              <md-outlined-select
+                aria-label="默认麦克风"
+                menu-positioning="popover"
+                name="microphone"
+              >
+                <md-select-option value="">
+                  <span slot="headline">系统默认麦克风</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <md-text-button class="text-btn" id="refresh-devices" type="button">
+              <i data-icon="refresh" slot="icon"></i>
+              刷新设备列表
+            </md-text-button>
+            <p class="field-note" id="devices-note"></p>
+            <label class="setting">
+              <span>外观</span>
+              <md-outlined-select
+                aria-label="外观"
+                menu-positioning="popover"
+                name="theme"
+              >
+                <md-select-option value="system">
+                  <span slot="headline">跟随系统</span>
+                </md-select-option>
+                <md-select-option value="light">
+                  <span slot="headline">浅色</span>
+                </md-select-option>
+                <md-select-option value="dark">
+                  <span slot="headline">深色</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>动态效果</span>
+              <md-outlined-select
+                aria-label="动态效果"
+                menu-positioning="popover"
+                name="motion"
+              >
+                <md-select-option value="system">
+                  <span slot="headline">跟随系统偏好</span>
+                </md-select-option>
+                <md-select-option value="reduce">
+                  <span slot="headline">减少动效</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>本地昵称</span>
+              <md-outlined-text-field
+                aria-label="本地昵称"
+                maxlength="24"
+                name="nickname"
+                placeholder="本地用户"
+              ></md-outlined-text-field>
+            </label>
           </section>
           <section data-page="chat" hidden>
             <h3>对话</h3>
-            <label class="stack"
-              ><span>我的学习偏好</span
-              ><textarea
-                name="preferences"
-                rows="2"
+            <label class="stack">
+              <span>我的学习偏好</span>
+              <md-outlined-text-field
+                aria-label="我的学习偏好"
                 maxlength="1600"
+                name="preferences"
                 placeholder="例如：先举例，再给公式。所有配置共用。"
-              ></textarea>
+                rows="2"
+                type="textarea"
+              ></md-outlined-text-field>
             </label>
             <div class="config-heading">
-              <label for="tutor-config">辅导配置</label
-              ><button class="text-btn" id="add-config" type="button">
-                <i data-icon="plus"></i>新增配置
-              </button>
+              <label for="tutor-config">辅导配置</label>
+              <md-text-button class="text-btn" id="add-config" type="button">
+                <i data-icon="plus" slot="icon"></i>
+                新增配置
+              </md-text-button>
             </div>
-            <select id="tutor-config" name="configName"></select>
-            <label class="stack"
-              ><span>系统提示词</span
-              ><textarea
+            <md-outlined-select
+              aria-label="辅导配置"
+              id="tutor-config"
+              menu-positioning="popover"
+              name="configName"
+            ></md-outlined-select>
+            <label class="stack">
+              <span>系统提示词</span>
+              <md-outlined-text-field
+                aria-label="系统提示词"
                 id="config-prompt"
-                rows="7"
                 maxlength="12000"
-              ></textarea>
+                rows="7"
+                type="textarea"
+              ></md-outlined-text-field>
             </label>
-            <details class="prompt-details">
-              <summary>查看发送给模型的完整提示词</summary>
-              <textarea
-                id="effective-prompt"
-                rows="5"
+            <div class="prompt-details">
+              <md-text-button
+                type="button"
+                id="show-effective-prompt"
+                aria-expanded="false"
+                aria-controls="effective-prompt"
+              >
+                <i data-icon="chevron" slot="icon"></i>
+                查看发送给模型的完整提示词
+              </md-text-button>
+              <md-outlined-text-field
                 aria-label="完整提示词"
-                readonly
-              ></textarea>
-            </details>
+                id="effective-prompt"
+                hidden
+                readonly=""
+                rows="5"
+                type="textarea"
+              ></md-outlined-text-field>
+            </div>
           </section>
           <section data-page="voice" hidden>
             <h3>语音和音色</h3>
             <p class="section-note">选择小派的声音，试听当前的语速和音量。</p>
-            <label class="setting"
-              ><span>中文唤醒词</span><input name="zh" required maxlength="12"
-            /></label>
-            <label class="setting"
-              ><span>英文唤醒词</span><input name="en" required maxlength="48"
-            /></label>
-            <label class="setting"
-              ><span>音色</span
-              ><select name="voice">
-                <option value="">服务默认</option>
-                <option value="stella">Stella · 海星（女声）</option>
-                <option value="tide">Tide · 暗潮（男声）</option>
-                <option value="custom">自定义音色…</option>
-              </select></label
+            <label class="setting">
+              <span>中文唤醒词</span>
+              <md-outlined-text-field
+                aria-label="中文唤醒词"
+                maxlength="12"
+                name="zh"
+                required=""
+              ></md-outlined-text-field>
+            </label>
+            <label class="setting">
+              <span>英文唤醒词</span>
+              <md-outlined-text-field
+                aria-label="英文唤醒词"
+                maxlength="48"
+                name="en"
+                required=""
+              ></md-outlined-text-field>
+            </label>
+            <label class="setting">
+              <span>音色</span>
+              <md-outlined-select
+                aria-label="音色"
+                menu-positioning="popover"
+                name="voice"
+              >
+                <md-select-option value="">
+                  <span slot="headline">服务默认</span>
+                </md-select-option>
+                <md-select-option value="stella">
+                  <span slot="headline">Stella · 海星（女声）</span>
+                </md-select-option>
+                <md-select-option value="tide">
+                  <span slot="headline">Tide · 暗潮（男声）</span>
+                </md-select-option>
+                <md-select-option value="custom">
+                  <span slot="headline">自定义音色…</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="stack" hidden id="other-voice-field">
+              <span>兼容服务音色 ID</span>
+              <md-outlined-text-field
+                aria-label="兼容服务音色 ID"
+                id="other-voice"
+                maxlength="100"
+              ></md-outlined-text-field>
+            </label>
+            <label class="setting">
+              <span>朗读语调</span>
+              <md-outlined-select
+                aria-label="朗读语调"
+                menu-positioning="popover"
+                name="emotion"
+              >
+                <md-select-option value="自然">
+                  <span slot="headline">自然</span>
+                </md-select-option>
+                <md-select-option value="轻快">
+                  <span slot="headline">轻快</span>
+                </md-select-option>
+                <md-select-option value="沉稳">
+                  <span slot="headline">沉稳</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="slider">
+              <span>
+                语速
+                <output id="rate-value"></output>
+              </span>
+              <md-slider
+                aria-label="语速"
+                max="1.6"
+                min="0.6"
+                name="rate"
+                step="0.1"
+              ></md-slider>
+            </label>
+            <label class="slider">
+              <span>
+                音量
+                <output id="volume-value"></output>
+              </span>
+              <md-slider
+                aria-label="音量"
+                max="100"
+                min="0"
+                name="volume"
+                step="5"
+              ></md-slider>
+            </label>
+            <label class="check">
+              <md-switch aria-label="朗读文字聊天回复" name="speak"></md-switch>
+              朗读文字聊天回复
+            </label>
+            <md-outlined-button
+              class="secondary"
+              id="listen-voice"
+              type="button"
             >
-            <label class="stack" id="other-voice-field" hidden
-              ><span>兼容服务音色 ID</span
-              ><input id="other-voice" maxlength="100"
-            /></label>
-            <label class="setting"
-              ><span>朗读语调</span
-              ><select name="emotion">
-                <option value="自然">自然</option>
-                <option value="轻快">轻快</option>
-                <option value="沉稳">沉稳</option>
-              </select></label
-            >
-            <label class="slider"
-              ><span>语速 <output id="rate-value"></output></span
-              ><input name="rate" type="range" min="0.6" max="1.6" step="0.1"
-            /></label>
-            <label class="slider"
-              ><span>音量 <output id="volume-value"></output></span
-              ><input name="volume" type="range" min="0" max="100" step="5"
-            /></label>
-            <label class="check"
-              ><input name="speak" type="checkbox" />朗读文字聊天回复</label
-            >
-            <button type="button" class="secondary" id="listen-voice">
-              <i data-icon="volume"></i>试听音色
-            </button>
-            <p id="voice-feedback" class="field-note" role="status"></p>
+              <i data-icon="volume" slot="icon"></i>
+              试听音色
+            </md-outlined-button>
+            <p class="field-note" id="voice-feedback" role="status"></p>
           </section>
           <section data-page="api" hidden>
             <h3>API 配置</h3>
@@ -394,57 +632,74 @@
               默认使用
               DeepSeek。兼容服务可分别配置，手动输入的密钥仅在本次打开期间使用。
             </p>
-            <label class="setting"
-              ><span>服务</span
-              ><select id="api-service">
-                <option value="chat">对话模型</option>
-                <option value="asr">语音识别</option>
-                <option value="tts">语音合成</option>
-              </select></label
-            >
-            <label class="stack"
-              ><span>请求地址（也可填写 Base URL）</span
-              ><input
+            <label class="setting">
+              <span>服务</span>
+              <md-outlined-select
+                aria-label="服务"
+                id="api-service"
+                menu-positioning="popover"
+              >
+                <md-select-option value="chat">
+                  <span slot="headline">对话模型</span>
+                </md-select-option>
+                <md-select-option value="asr">
+                  <span slot="headline">语音识别</span>
+                </md-select-option>
+                <md-select-option value="tts">
+                  <span slot="headline">语音合成</span>
+                </md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="stack">
+              <span>请求地址（也可填写 Base URL）</span>
+              <md-outlined-text-field
+                aria-label="请求地址（也可填写 Base URL）"
                 id="api-url"
-                type="url"
-                spellcheck="false"
                 placeholder="https://api.deepseek.com"
-            /></label>
-            <label class="stack"
-              ><span>模型名称</span
-              ><input
+                spellcheck="false"
+                type="url"
+              ></md-outlined-text-field>
+            </label>
+            <label class="stack">
+              <span>模型名称</span>
+              <md-outlined-text-field
+                aria-label="模型名称"
                 id="api-model"
                 maxlength="160"
-                spellcheck="false"
                 placeholder="服务提供商的模型标识"
-            /></label>
+                spellcheck="false"
+              ></md-outlined-text-field>
+            </label>
             <label class="stack" for="api-key">API Key</label>
             <div class="key-input">
-              <input
-                id="api-key"
-                type="password"
+              <md-outlined-text-field
+                aria-label="API Key"
                 autocomplete="off"
-                spellcheck="false"
+                id="api-key"
                 placeholder="输入 API Key"
-              /><button
-                type="button"
-                class="icon-btn"
-                id="reveal-key"
+                spellcheck="false"
+                type="password"
+              ></md-outlined-text-field>
+              <md-icon-button
                 aria-label="显示密钥"
                 aria-pressed="false"
+                class="icon-btn"
+                id="reveal-key"
+                type="button"
               >
                 <i data-icon="eye"></i>
-              </button>
+              </md-icon-button>
             </div>
-            <button type="button" class="text-btn" id="check-api">
-              <i data-icon="check"></i>测试连接
-            </button>
+            <md-text-button class="text-btn" id="check-api" type="button">
+              <i data-icon="check" slot="icon"></i>
+              测试连接
+            </md-text-button>
             <p class="field-note" id="api-feedback" role="status"></p>
           </section>
           <section data-page="about" hidden>
             <h3>关于</h3>
             <div class="about-mark">
-              <img src="assets/ink-loop.webp" alt="" />
+              <img alt="" src="assets/ink-loop.webp" />
             </div>
             <h4>StudyPal</h4>
             <p>陪你在纸上想清每一步的语音 AI 老师。</p>
@@ -467,30 +722,56 @@
           </section>
         </form>
         <footer class="settings-foot">
-          <span id="save-note" role="status"></span
-          ><button class="secondary" id="cancel-settings">取消</button
-          ><button class="primary" id="save-settings">保存设置</button>
+          <span id="save-note" role="status"></span>
+          <md-text-button class="secondary" id="cancel-settings" type="button">
+            取消
+          </md-text-button>
+          <md-filled-button class="primary" id="save-settings" type="button">
+            保存设置
+          </md-filled-button>
         </footer>
       </div>
-    </dialog>
-    <dialog id="name-dialog" aria-labelledby="name-label">
-      <form id="name-form">
+    </md-dialog>
+    <md-dialog
+      aria-labelledby="name-label"
+      class="small-dialog"
+      id="name-dialog"
+    >
+      <form id="name-form" slot="content">
         <h3 id="name-label"></h3>
-        <input id="name-value" autocomplete="off" required />
+        <md-outlined-text-field
+          aria-labelledby="name-label"
+          autocomplete="off"
+          id="name-value"
+          required=""
+        ></md-outlined-text-field>
         <p id="name-error" role="status"></p>
         <footer>
-          <button type="button" class="secondary" id="name-cancel">取消</button
-          ><button class="primary" type="submit">确定</button>
+          <md-text-button class="secondary" id="name-cancel" type="button">
+            取消
+          </md-text-button>
+          <md-filled-button class="primary" type="submit">
+            确定
+          </md-filled-button>
         </footer>
       </form>
-    </dialog>
-    <dialog id="file-view" aria-labelledby="file-title">
-      <header>
-        <b id="file-title"></b
-        ><button type="button" id="close-file" aria-label="关闭附件">×</button>
+    </md-dialog>
+    <md-dialog aria-labelledby="file-title" id="file-view">
+      <header slot="headline">
+        <b id="file-title"></b>
+        <md-icon-button aria-label="关闭附件" id="close-file" type="button">
+          ×
+        </md-icon-button>
       </header>
-      <div id="file-content"></div>
-    </dialog>
-    <div id="toast" class="toast" role="status" hidden></div>
+      <div id="file-content" slot="content"></div>
+    </md-dialog>
+    <div class="toast" hidden id="toast" role="status"></div>
+    <md-dialog aria-label="回复耗时" id="timing-dialog">
+      <h2 slot="headline">回复耗时</h2>
+      <dl id="timing-values" slot="content"></dl>
+      <div slot="actions">
+        <md-text-button id="close-timing">关闭</md-text-button>
+      </div>
+    </md-dialog>
   </body>
 </html>

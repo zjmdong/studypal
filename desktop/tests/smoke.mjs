@@ -140,7 +140,9 @@ try {
     "Desktop UI did not initialize",
   );
   if (lang === "fps") {
-    await evaluate("id('start-live').click()");
+    await evaluate(
+      "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",
+    );
     await until(
       () =>
         evaluate(
@@ -159,7 +161,12 @@ try {
       img.removeEventListener("load",loaded);
       return {fps:count*1000/(performance.now()-start), frames:count, camera:slots.camera.name};
     })()`);
-    console.log("WebView decoded preview", result);
+    console.log(
+      "WebView decoded preview",
+      result,
+      "click to first frame (ms)",
+      await evaluate("firstFrameMs"),
+    );
     if (result.fps < 15) throw Error("Slow preview: " + result.fps);
     await evaluate("id('end-live').click()");
   } else if (lang === "text") {
@@ -306,7 +313,7 @@ try {
     const result = await until(
       async () => {
         const v = await evaluate(
-          "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:timing.textContent})",
+          "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:current.messages.findLast(m=>m.role===\'assistant\')?.timing})",
         );
         if (v.error) throw new Error(v.error);
         if (
@@ -353,7 +360,7 @@ try {
       result.audioBytes > 1000 &&
         result.transcript &&
         result.reply &&
-        result.timing.includes("ms"),
+        Number.isFinite(result.timing?.voice),
     );
     if (lang !== "hardware")
       assert(result.page && result.roi, "Missing pointed page or crop");

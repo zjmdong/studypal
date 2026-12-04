@@ -149,7 +149,8 @@ class ComposerMotion {
     id("listen-layer").hidden = !on;
     id("compose-fields").inert = on;
     if (on) {
-      id("drop-layer").hidden = id("attach-menu").hidden = true;
+      id("drop-layer").hidden = true;
+      id("attach-menu").open = false;
       id("attach").setAttribute("aria-expanded", "false");
     }
     this.activate();

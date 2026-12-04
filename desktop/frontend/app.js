@@ -16,7 +16,6 @@ let endpoint = 0,
   receipt = 0,
   firstText = null,
   firstAudio = true,
-  lastTiming,
   example = false;
 const player = new SpeechPlayer();
 const composerMotion = new ComposerMotion();
@@ -115,7 +114,7 @@ function persist() {
   const items = [...chats.values()].sort((a, b) => b.updated - a.updated);
   if (!storeLocal("history", items))
     toast("本机存储不可用，本次对话仍可查看。");
-  renderHistory();
+  if (id("sidebar").opened) renderHistory();
 }
 function applyPrefs() {
   document.documentElement.dataset.theme =
@@ -125,12 +124,21 @@ function applyPrefs() {
         : "light"
       : prefs.theme;
   document.documentElement.dataset.motion = prefs.motion;
+  for (const element of document.querySelectorAll(
+    "md-menu,md-dialog,md-outlined-select",
+  )) {
+    element.quick = reduceMotion();
+  }
   const nickname =
     prefs.nickname === "本地用户" ? tr("本地用户") : prefs.nickname;
   id("profile-name").textContent = nickname;
   id("avatar").textContent = Array.from(nickname)[0] || tr("我");
 }
 scheme.addEventListener("change", applyPrefs);
+matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
+  "change",
+  applyPrefs,
+);
 applyPrefs();
 const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
   prefs = next;
@@ -190,10 +198,12 @@ function renderDevices() {
       waiting = s.state === "opening" || s.state === "closing";
     const b = id(key);
     b.disabled = waiting;
+    b.classList.toggle("device-off", !on);
     b.setAttribute("aria-pressed", String(on));
-    b.querySelector("span").textContent = tr(
-      waiting ? "正在切换" + label : (on ? "关闭" : "开启") + label,
-    );
+    b.title = tr(waiting ? "正在切换" + label : (on ? "关闭" : "开启") + label);
+    b.setAttribute("aria-label", b.title);
+    const glyph = kind === "camera" ? "camera" : "mic";
+    b.replaceChildren(icon(on || waiting ? glyph : glyph + "-off"));
   }
   id("mic-state").textContent =
     mic.state === "on"
@@ -236,11 +246,8 @@ let sceneFiles = [],
   typedQueue = [];
 function clearSelection() {
   sceneFiles = [];
-  setImage("selected-page", null);
-  setImage("selected-roi", null);
-  lastTiming = null;
-  renderTiming();
-  id("scene-details").hidden = true;
+  endpoint = 0;
+  receipt = 0;
 }
 function resetTurn() {
   clearTimeout(followTimer);
@@ -301,8 +308,9 @@ function restartLive(cameraOff = false, micOff = false) {
 }
 async function beginStudy() {
   if (live) return;
-  await player.unlock();
-  if (live) return;
+  player.unlock().catch((err) => {
+    if (live) toast(String(err));
+  });
   live = true;
   started = Date.now();
   tick();
@@ -336,8 +344,10 @@ function endStudy(record = true) {
 }
 function closeSidebar(focus = true) {
   dismissHistoryMenus();
-  id("sidebar").hidden = true;
-  id("scrim").hidden = true;
+  const drawer = id("sidebar");
+  drawer.opened = false;
+  drawer.classList.remove("is-open");
+  drawer.inert = true;
   id("menu").setAttribute("aria-expanded", "false");
   id("workspace").inert = false;
   document.querySelector(".topbar").inert = false;
@@ -346,8 +356,10 @@ function closeSidebar(focus = true) {
 function openSidebar() {
   refreshHistory();
   renderHistory();
-  id("sidebar").hidden = false;
-  id("scrim").hidden = false;
+  const drawer = id("sidebar");
+  drawer.inert = false;
+  drawer.classList.add("is-open");
+  drawer.opened = true;
   id("menu").setAttribute("aria-expanded", "true");
   id("workspace").inert = true;
   document.querySelector(".topbar").inert = true;
@@ -390,14 +402,20 @@ function renderHistory() {
       nav.append(h);
       group = bucket;
     }
-    const b = document.createElement("button");
+    const b = document.createElement("md-list-item");
+    b.type = "button";
     b.className = "history-link";
-    b.textContent = b.title = chatTitle(item);
+    const headline = document.createElement("span");
+    headline.className = "history-title";
+    headline.slot = "headline";
+    headline.textContent = b.title = chatTitle(item);
+    b.append(headline);
     b.setAttribute("aria-current", String(item.id === current.id));
     b.onclick = () => switchChat(item.id);
     const row = document.createElement("div");
     row.className = "history-item";
-    const more = document.createElement("button");
+    row.classList.toggle("selected", item.id === current.id);
+    const more = document.createElement("md-icon-button");
     more.className = "icon-btn history-more";
     more.append(icon("more"));
     more.setAttribute(
@@ -405,11 +423,9 @@ function renderHistory() {
       tr("{name}的操作", { name: chatTitle(item) }),
     );
     more.setAttribute("aria-expanded", "false");
-    const actions = document.createElement("div");
+    const actions = document.createElement("md-menu");
     actions.className = "history-actions";
-    actions.hidden = true;
-    const rename = document.createElement("button");
-    rename.textContent = tr("重命名");
+    const rename = menuItem(tr("重命名"), "pen");
     rename.onclick = () => {
       dismissHistoryMenus();
       askName("重命名对话", chatTitle(item), 80, (name) => {
@@ -435,33 +451,18 @@ function renderHistory() {
         layout();
       });
     };
-    const remove = document.createElement("button");
-    remove.textContent = tr("删除对话");
+    const remove = menuItem(tr("删除对话"), "trash");
     remove.onclick = () => deleteChat(item.id);
     actions.append(rename, remove);
-    more.onclick = () => {
-      const open = actions.hidden;
-      dismissHistoryMenus();
-      actions.hidden = !open;
-      more.setAttribute("aria-expanded", String(open));
-      if (open) rename.focus();
-    };
+    bindMenu(more, actions);
     row.append(b, more, actions);
     nav.append(row);
   }
 }
 function dismissHistoryMenus() {
-  document
-    .querySelectorAll(".history-actions")
-    .forEach((menu) => (menu.hidden = true));
-  document
-    .querySelectorAll(".history-more")
-    .forEach((button) => button.setAttribute("aria-expanded", "false"));
+  for (const menu of document.querySelectorAll(".history-actions"))
+    menu.open = false;
 }
-document.addEventListener("pointerdown", (e) => {
-  if (!e.target.closest(".history-more,.history-actions"))
-    dismissHistoryMenus();
-});
 function deleteChat(chatId) {
   const remaining = storedChats().filter((chat) => chat.id !== chatId);
   if (!storeLocal("history", remaining)) {
@@ -497,9 +498,15 @@ function switchChat(nextId) {
   renderMessages();
   id("prompt").focus();
 }
+const messageNodes = new WeakMap();
+let renderedChat;
 function renderMessages() {
-  const log = id("messages");
-  log.replaceChildren();
+  const log = id("messages"),
+    desired = [];
+  const sameChat = renderedChat === current.id;
+  const pinned =
+    !sameChat || log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+  renderedChat = current.id;
   if (live && !current.messages.length) {
     const intro = document.createElement("div");
     intro.className = "live-intro";
@@ -514,9 +521,18 @@ function renderMessages() {
         }),
       ),
     );
-    log.append(intro);
+    desired.push(intro);
   }
   for (const message of current.messages) {
+    const cached = messageNodes.get(message);
+    if (cached && cached.language === uiLanguage) {
+      if (cached.body && cached.text !== message.text) {
+        renderRichText(cached.body, message.text);
+        cached.text = message.text;
+      }
+      desired.push(cached.row);
+      continue;
+    }
     if (message.role === "event") {
       const p = document.createElement("p");
       p.className = "session-event";
@@ -524,7 +540,8 @@ function renderMessages() {
       p.textContent = ended
         ? tr("实时学习已结束 · {time}", { time: ended[1] })
         : message.text;
-      log.append(p);
+      messageNodes.set(message, { row: p, language: uiLanguage });
+      desired.push(p);
       continue;
     }
     const row = document.createElement("div");
@@ -540,22 +557,42 @@ function renderMessages() {
     renderRichText(body, message.text);
     showMessageFiles(row, message.attachments);
     row.append(body);
-    log.append(row);
+    if (message.role === "assistant") row.append(replyActions(message));
+    if (sameChat && !cached && !reduceMotion()) {
+      row.classList.add("arrive");
+      row.addEventListener(
+        "animationend",
+        () => row.classList.remove("arrive"),
+        { once: true },
+      );
+    }
+    messageNodes.set(message, {
+      row,
+      body,
+      text: message.text,
+      language: uiLanguage,
+    });
+    desired.push(row);
   }
   if (pending && !pending.message) {
     const p = document.createElement("p");
     p.className = "thinking-label";
     p.textContent = tr("小派正在想…");
-    log.append(p);
+    desired.push(p);
   }
-  log.scrollTop = log.scrollHeight;
+  desired.forEach((node, index) => {
+    const existing = log.children[index];
+    if (existing !== node) log.insertBefore(node, existing || null);
+  });
+  while (log.children.length > desired.length) log.lastElementChild.remove();
+  if (pinned) log.scrollTop = log.scrollHeight;
 }
 function layout() {
   const thread = current.messages.length > 0;
   id("app").classList.toggle("in-live", live);
   id("app").classList.toggle("with-messages", thread);
   id("app").classList.toggle("thinking", !!pending);
-  id("camera-panel").hidden = !live;
+  id("camera-panel").hidden = id("pane-divider").hidden = !live;
   id("welcome").hidden = thread || live;
   id("suggestions").hidden = thread || live;
   id("messages").hidden = !thread && !live;
@@ -584,13 +621,41 @@ function addUser(question, files = []) {
   layout();
   renderMessages();
 }
-function renderTiming() {
-  id("timing").textContent = lastTiming
-    ? tr(
-        "句尾判定 {end} ms · 首句字幕 {caption} ms · 预计起声 {voice} ms",
-        lastTiming,
-      )
-    : "";
+function showTiming(message) {
+  const values = id("timing-values");
+  values.replaceChildren();
+  for (const [key, label] of [
+    ["end", "句尾判定"],
+    ["caption", "首条字幕"],
+    ["voice", "预计起声"],
+    ["total", "生成完成"],
+  ]) {
+    const ms = message.timing?.[key];
+    if (!Number.isFinite(ms)) continue;
+    const dt = document.createElement("dt"),
+      dd = document.createElement("dd");
+    dt.textContent = tr(label);
+    dd.textContent = Math.round(ms) + " ms";
+    values.append(dt, dd);
+  }
+  if (!values.childElementCount) values.textContent = tr("此回复没有耗时记录");
+  id("timing-dialog").show();
+}
+id("close-timing").onclick = () => id("timing-dialog").close();
+function replyActions(message) {
+  const group = document.createElement("div");
+  group.className = "reply-actions";
+  const more = document.createElement("md-icon-button");
+  more.title = tr("回复选项");
+  more.setAttribute("aria-label", more.title);
+  more.append(icon("more"));
+  const menu = document.createElement("md-menu"),
+    item = menuItem(tr("查看耗时"), "time");
+  item.onclick = () => showTiming(message);
+  menu.append(item);
+  group.append(more, menu);
+  bindMenu(more, menu);
+  return group;
 }
 function answerEvent(kind, d) {
   if (kind === "stage") {
@@ -600,11 +665,13 @@ function answerEvent(kind, d) {
   if (kind === "answer") {
     if (!pending) pending = {};
     if (!pending.message) {
-      pending.message = { role: "assistant", text: "" };
+      pending.message = { role: "assistant", text: "", timing: {} };
+      if (endpoint > 0) pending.message.timing.end = endpoint;
       current.messages.push(pending.message);
     }
     pending.message.text += d.text;
     firstText ??= d.ms;
+    pending.message.timing.caption = firstText;
     persist();
     renderMessages();
     return;
@@ -614,21 +681,21 @@ function answerEvent(kind, d) {
     if (firstAudio) {
       firstAudio = false;
       status("小派正在讲解");
-      if (live) {
-        id("scene-details").hidden = false;
-        lastTiming = {
-          end: endpoint,
-          caption: firstText,
-          voice: Math.round(
-            Math.max(d.ms, endpoint + performance.now() - receipt) + delay,
-          ),
-        };
-        renderTiming();
-      }
+      if (pending?.message)
+        pending.message.timing.voice = Math.round(
+          Math.max(d.ms, receipt ? endpoint + performance.now() - receipt : 0) +
+            delay,
+        );
     }
   }
 }
 function finishTurn() {
+  if (pending?.message && receipt) {
+    pending.message.timing.total = Math.round(
+      endpoint + performance.now() - receipt,
+    );
+    persist();
+  }
   pending = null;
   layout();
   renderMessages();
@@ -697,6 +764,7 @@ async function submitChat(event) {
   }
   const prior = pairs();
   cancelText();
+  receipt = performance.now();
   const job = (textJob = ++serial);
   id("prompt").value = "";
   clearDraft();
@@ -806,9 +874,6 @@ function tutorEvent({ payload: e }) {
       .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "" }));
     endpoint = d.endpoint_ms;
     receipt = performance.now();
-    setImage("selected-page", d.page);
-    setImage("selected-roi", d.roi);
-    id("scene-details").hidden = !d.page;
     return;
   }
   if (e.kind === "transcript") {
@@ -836,13 +901,18 @@ const tutorReady = Promise.all([
   invoke("stop_session"),
 ]);
 id("menu").onclick = openSidebar;
-id("close-menu").onclick = id("scrim").onclick = () => closeSidebar();
+id("close-menu").onclick = () => closeSidebar();
+id("sidebar").inert = true;
+id("sidebar").addEventListener("navigation-drawer-changed", () => {
+  if (!id("sidebar").opened && id("sidebar").classList.contains("is-open"))
+    closeSidebar();
+});
 id("new-chat").onclick = () => switchChat(null);
-function openSettings(profile = false) {
-  if (!id("sidebar").hidden) closeSidebar();
-  settings.open("general", profile);
+function openSettings() {
+  if (id("sidebar").opened) closeSidebar();
+  settings.open("general");
 }
-id("profile").onclick = () => openSettings(true);
+id("profile").onclick = openSettings;
 id("start-live").onclick = () =>
   tutorReady.then(beginStudy).catch((err) => status(String(err)));
 id("end-live").onclick = () => endStudy();
@@ -885,27 +955,14 @@ document.querySelectorAll("[data-prompt]").forEach(
 );
 document.addEventListener("keydown", (e) => {
   if (id("name-dialog").open) return;
-  if (e.key === "Escape" && !id("sidebar").hidden) {
-    const openMenu = id("history").querySelector(
-      '.history-more[aria-expanded="true"]',
-    );
-    if (openMenu) {
-      dismissHistoryMenus();
-      openMenu.focus();
-      return;
-    }
-    closeSidebar();
-    return;
-  }
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
     openSettings();
     return;
   }
-  if (e.key === "Tab" && !id("sidebar").hidden) {
-    const buttons = [...id("sidebar").querySelectorAll("button")],
-      first = buttons[0],
-      last = buttons[buttons.length - 1];
+  if (e.key === "Tab" && id("sidebar").opened) {
+    const first = id("close-menu"),
+      last = id("profile");
     if (e.shiftKey && document.activeElement === first) {
       e.preventDefault();
       last.focus();
@@ -915,6 +972,21 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
+id("sidebar").addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape") return;
+    const menu = [...id("history").querySelectorAll("md-menu")].find(
+      (item) => item.open,
+    );
+    if (menu) {
+      e.stopPropagation();
+      menu.open = false;
+      menu.anchorElement.focus();
+    } else closeSidebar();
+  },
+  true,
+);
 window.addEventListener("pagehide", () => {
   endStudy();
   cancelText();
@@ -948,7 +1020,6 @@ window.addEventListener("studypal-language", () => {
   renderMessages();
   log.scrollTop = log.scrollHeight - fromBottom;
   renderDevices();
-  renderTiming();
   paintDraft();
   layout();
   id("status").textContent = uiError(statusText);

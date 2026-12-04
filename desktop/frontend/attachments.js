@@ -92,7 +92,7 @@ async function prepareFile(file) {
   return item;
 }
 function makeAttachmentButton(item, open) {
-  const btn = document.createElement("button");
+  const btn = document.createElement("md-icon-button");
   btn.type = "button";
   btn.className = "file-chip";
   const ext = item.name.split(".").pop().toLowerCase();
@@ -132,7 +132,7 @@ function viewFile(item) {
     pre.textContent = item.text;
     content.append(pre);
   }
-  dialog.showModal();
+  dialog.show();
 }
 function loadFile(id) {
   return fileMemory.has(id)
@@ -151,7 +151,7 @@ function showMessageFiles(node, refs) {
     strip.append(slot);
     loadFile(ref.id)
       .then((item) => {
-        if (item && slot.isConnected)
+        if (item)
           slot.replaceWith(makeAttachmentButton(item, () => viewFile(item)));
       })
       .catch(() => {
@@ -176,9 +176,10 @@ function paintDraft() {
   for (const file of draftFiles) {
     const wrapper = document.createElement("div");
     wrapper.className = "draft-chip";
-    const remove = document.createElement("button");
+    const remove = document.createElement("md-icon-button");
     remove.type = "button";
-    remove.textContent = "×";
+    remove.className = "remove-attachment";
+    remove.append(icon("close"));
     remove.setAttribute("aria-label", tr("移除{name}", { name: file.name }));
     remove.onclick = () => {
       draftFiles = draftFiles.filter((f) => f !== file);
@@ -232,41 +233,16 @@ function wireAttachments() {
   const attach = id("attach"),
     menu = id("attach-menu"),
     form = id("compose");
-  function setMenu(open) {
-    menu.hidden = !open;
-    attach.setAttribute("aria-expanded", String(open));
-    if (open) id("pick-images").focus();
-  }
-  attach.onclick = () => setMenu(menu.hidden);
+  bindMenu(attach, menu);
   for (const [button, input] of [
     ["pick-images", "image-picker"],
     ["pick-files", "file-picker"],
   ]) {
     id(button).onclick = () => {
-      setMenu(false);
-      attach.focus();
+      menu.open = false;
       id(input).click();
     };
   }
-  document.addEventListener("pointerdown", (e) => {
-    if (!menu.contains(e.target) && !attach.contains(e.target)) setMenu(false);
-  });
-  menu.onkeydown = (e) => {
-    if (e.key === "Escape") {
-      setMenu(false);
-      attach.focus();
-    }
-    if (["ArrowDown", "ArrowUp"].includes(e.key)) {
-      e.preventDefault();
-      (document.activeElement === id("pick-images")
-        ? id("pick-files")
-        : id("pick-images")
-      ).focus();
-    }
-  };
-  form.addEventListener("focusout", (e) => {
-    if (e.relatedTarget && !form.contains(e.relatedTarget)) setMenu(false);
-  });
   const hasFiles = (e) => e.dataTransfer?.types.includes("Files");
   const dropState = (on) => {
     id("drop-layer").hidden = !on;
@@ -292,7 +268,7 @@ function wireAttachments() {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropState(false);
-    setMenu(false);
+    menu.open = false;
     if (!id("compose-fields").inert && !pending && !importing)
       importFiles([...e.dataTransfer.files]);
   };

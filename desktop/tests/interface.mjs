@@ -58,8 +58,61 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
     4,
     "The light did not travel around all four quarters of the composer",
   );
-  await settings();
-  await change("language", "en");
+  async function pointerClick(rectExpression) {
+    const position = await evaluate(
+      "(()=>{const r=(" +
+        rectExpression +
+        ").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()",
+    );
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      ...position,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      ...position,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+  }
+  await pointerClick("id('attach')");
+  await wait(
+    "id('attach-menu').open && id('attach-menu').shadowRoot.querySelector(':popover-open') !== null",
+    "Attachment menu did not open above the composer",
+  );
+  await delay(280);
+  await screenshot("attachment-menu");
+  await evaluate("id('attach-menu').close()");
+  await pointerClick("id('menu')");
+  await wait("id('sidebar').opened", "Navigation drawer did not open");
+  await delay(280);
+  await screenshot("drawer");
+  await pointerClick("id('profile')");
+  await wait("id('settings').open", "Profile row did not open settings");
+  const language =
+    "document.querySelector('md-outlined-select[name=language]')";
+  await pointerClick(language);
+  await wait(language + ".open", "Language select did not expand");
+  const inset = await evaluate(
+    "(()=>{const field=" +
+      language +
+      ";return field.getBoundingClientRect().right-field.shadowRoot.querySelector('.trailing svg').getBoundingClientRect().right;})()",
+  );
+  assert(
+    inset >= 12 && inset <= 28,
+    "Unexpected dropdown arrow inset: " + inset,
+  );
+  await delay(280);
+  await screenshot("language-menu");
+  await pointerClick(language + ".querySelector('[value=en]')");
+  await wait(
+    "document.documentElement.lang==='en'",
+    "Pointer selection did not change language",
+  );
   assert.equal(await evaluate("document.documentElement.lang"), "en");
   assert.equal(
     await evaluate("id('save-settings').textContent.trim()"),
@@ -111,7 +164,54 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
     "!id('live-note').disabled && !id('camera-video').hidden",
     "Replay not ready",
   );
-  assert((await alignment("live-note")) < 1);
+  assert(
+    await evaluate(
+      "!id('live-note').textContent.trim() && !!id('live-note').querySelector('svg')",
+    ),
+  );
+  const bar = await evaluate(
+    "(()=>{const r=id('pane-divider').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,old:id('camera-panel').clientWidth};})()",
+  );
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: bar.x,
+    y: bar.y,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: bar.x - 42,
+    y: bar.y,
+    buttons: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: bar.x - 42,
+    y: bar.y,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  assert((await evaluate("id('camera-panel').clientWidth")) < bar.old - 25);
+  assert((await evaluate("loadLocal('cameraShare',null)")) > 0);
+  const beforeKey = await evaluate("id('camera-panel').clientWidth");
+  await evaluate("id('pane-divider').focus()");
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "ArrowRight",
+    code: "ArrowRight",
+    windowsVirtualKeyCode: 39,
+  });
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "ArrowRight",
+    code: "ArrowRight",
+    windowsVirtualKeyCode: 39,
+  });
+
+  assert((await evaluate("id('camera-panel').clientWidth")) > beforeKey);
   const bounds = await evaluate(
     "(()=>{const rect=s=>id(s).getBoundingClientRect();return {width:document.documentElement.scrollWidth,viewport:innerWidth,prompt:rect('prompt').width,composeRight:rect('compose').right,sendRight:rect('send').right};})()",
   );
@@ -170,7 +270,59 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
     ),
     "对话记录",
   );
+  // Older chats may have no timings. Adjacent replies must never share measurements.
+  await evaluate(
+    "current.messages.push({role:'assistant',text:'Earlier reply'},{role:'assistant',text:'Timed reply',timing:{caption:135,total:453}});renderMessages();",
+  );
+  for (const [index, expected] of [
+    [0, "No timing was recorded"],
+    [1, "453 ms"],
+  ]) {
+    const row = "document.querySelectorAll('.reply-actions')[" + index + "]";
+    await evaluate(row + ".scrollIntoView({block:'center'})");
+    await pointerClick(row + ".querySelector('md-icon-button')");
+    await wait(
+      row +
+        ".querySelector('md-menu').shadowRoot.querySelector(':popover-open') !== null",
+      "Reply menu is not visible",
+    );
+    await pointerClick(row + ".querySelector('md-menu-item')");
+    await wait(
+      "id('timing-dialog').open && id('timing-values').textContent.includes(" +
+        JSON.stringify(expected) +
+        ")",
+      "Timing did not match the chosen reply",
+    );
+    await pointerClick("id('close-timing')");
+    await wait("!id('timing-dialog').open", "Timing dialog did not close");
+  }
+  await pointerClick("id('menu')");
+  await wait("id('sidebar').opened", "History drawer did not open");
+  await delay(280);
+  await pointerClick("document.querySelector('.history-more')");
+  await wait(
+    "document.querySelector('.history-actions').shadowRoot.querySelector(':popover-open') !== null",
+    "History menu is not visible",
+  );
+  await screenshot("history-menu");
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  await cdp("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  assert(
+    await evaluate(
+      "id('sidebar').opened && !document.querySelector('.history-actions').open",
+    ),
+  );
   console.log(
-    "Verified a full idle orbit, reduced motion, both centered action icons, English/Chinese save and cancel, live states, and keyboard scrolling.",
+    "Verified the brand halo, Material drawer and popover selection, language and motion settings, icon controls, draggable and keyboard-adjustable panes, and message scrolling.",
   );
 }

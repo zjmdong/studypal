@@ -9,6 +9,11 @@ const iconPaths = {
     "m10 3-.5 2-2 .9-1.8-.7-2 3.4 1.5 1.4-.2 2 .2 2-1.5 1.4 2 3.4 1.8-.7 2 .9.5 2h4l.5-2 2-.9 1.8.7 2-3.4-1.5-1.4.2-2-.2-2 1.5-1.4-2-3.4-1.8.7-2-.9-.5-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   new: "M12 5H5v14h14v-7m-8 1 1-4 7-7 3 3-7 7Z",
   chevron: "m9 5 7 7-7 7",
+  "camera-off": "m3 3 18 18M3 7v11h12v-3m0-5V6H7m9 5 5-4v11l-3-2",
+  "mic-off":
+    "M3 3l18 18M9 9v1a3 3 0 0 0 5 2m1-4V6a3 3 0 0 0-5-2M6 12a6 6 0 0 0 10 4m2-4c0 1-.2 1.7-.6 2.4M12 18v3m-3 0h6",
+  time: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 6v6l4 2",
+  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15",
   camera: "M3 6h12v12H3zM15 10l6-4v12l-6-4",
   mic: "M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0Zm-3 2a6 6 0 0 0 12 0m-6 6v3m-3 0h6",
   live: "M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
@@ -39,6 +44,51 @@ function icon(name) {
   svg.append(path);
   return svg;
 }
-document
-  .querySelectorAll("[data-icon]")
-  .forEach((node) => node.replaceWith(icon(node.dataset.icon)));
+document.querySelectorAll("[data-icon]").forEach((node) => {
+  const svg = icon(node.dataset.icon);
+  if (node.slot) svg.slot = node.slot;
+  node.replaceWith(svg);
+});
+
+function materialOption(label, value) {
+  const option = document.createElement("md-select-option");
+  option.value = value;
+  const headline = document.createElement("span");
+  headline.slot = "headline";
+  headline.textContent = label;
+  option.append(headline);
+  return option;
+}
+function menuItem(name, glyph) {
+  const item = document.createElement("md-menu-item");
+  const label = document.createElement("span");
+  label.slot = "headline";
+  label.textContent = name;
+  const image = icon(glyph);
+  image.slot = "start";
+  item.append(image, label);
+  return item;
+}
+function bindMenu(trigger, menu) {
+  menu.quick = reduceMotion();
+  menu.anchorElement = trigger;
+  menu.positioning = "popover";
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.onclick = () => {
+    menu.open = !menu.open;
+  };
+  menu.addEventListener("opening", () =>
+    trigger.setAttribute("aria-expanded", "true"),
+  );
+  menu.addEventListener("closing", () =>
+    trigger.setAttribute("aria-expanded", "false"),
+  );
+}
+
+function reduceMotion() {
+  return (
+    document.documentElement.dataset.motion === "reduce" ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}

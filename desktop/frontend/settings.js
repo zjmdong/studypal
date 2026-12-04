@@ -87,9 +87,12 @@ function askName(title, initial, max, apply) {
     }
     dialog.close();
   };
-  dialog.showModal();
-  field.focus();
-  field.select();
+  dialog.show().then(() => {
+    if (dialog.open) {
+      field.focus();
+      field.select();
+    }
+  });
 }
 let deviceList, listingDevices;
 function fetchDevices() {
@@ -221,13 +224,23 @@ class PreferencesPanel {
       this.modelMode();
       const configOptions = this.controls.configName.options;
       for (const option of configOptions)
-        if (option.value === "小派老师") option.text = tr(option.value);
+        if (option.value === "小派老师")
+          option.querySelector("[slot=headline]").textContent = tr(
+            option.value,
+          );
       for (const [kind, label] of [
         ["camera", "系统默认摄像头"],
         ["microphone", "系统默认麦克风"],
       ]) {
         const first = this.controls[kind].options[0];
-        if (first && !first.value) first.text = tr(label);
+        if (first && !first.value)
+          first.querySelector("[slot=headline]").textContent = tr(label);
+      }
+      for (const select of Object.values(this.controls).filter(
+        (ctrl) => ctrl.localName === "md-outlined-select",
+      )) {
+        const option = select.options.find((o) => o.value === select.value);
+        if (option) select.displayText = option.textContent.trim();
       }
       id("reveal-key").setAttribute(
         "aria-label",
@@ -249,7 +262,7 @@ class PreferencesPanel {
       askName("新增辅导配置", "", 48, (name) => {
         if (this.configs.some((c) => c.name === name)) return "已有同名配置。";
         this.configs.push({ name, prompt: window.defaultTutorPrompt });
-        this.controls.configName.add(new Option(name, name));
+        this.controls.configName.append(materialOption(name, name));
         this.controls.configName.value = name;
         this.showConfig();
       });
@@ -258,6 +271,12 @@ class PreferencesPanel {
         (c) => c.name === this.controls.configName.value,
       ).prompt = id("config-prompt").value;
       this.updatePrompt();
+    };
+    const disclosure = id("show-effective-prompt");
+    disclosure.onclick = () => {
+      const field = id("effective-prompt");
+      field.hidden = !field.hidden;
+      disclosure.setAttribute("aria-expanded", String(!field.hidden));
     };
     this.controls.preferences.oninput = () => this.updatePrompt();
     id("api-key").oninput = () => {
@@ -288,24 +307,12 @@ class PreferencesPanel {
       this.request++;
       this.preview.stop();
     });
-    this.dialog.onclick = (e) => {
-      if (e.target === this.dialog) {
-        const r = this.dialog.getBoundingClientRect();
-        if (
-          e.clientX < r.left ||
-          e.clientX > r.right ||
-          e.clientY < r.top ||
-          e.clientY > r.bottom
-        )
-          this.dialog.close();
-      }
-    };
     this.form.onsubmit = (e) => {
       e.preventDefault();
       this.save();
     };
   }
-  open(tab = "general", profile = false) {
+  open(tab = "general") {
     if (this.dialog.open) {
       this.tab(tab);
       return;
@@ -316,14 +323,14 @@ class PreferencesPanel {
     this.draftKeys = { ...this.keys };
     this.configs = this.current.configs.map((c) => ({ ...c }));
     this.controls.configName.replaceChildren(
-      ...this.configs.map(
-        (c) => new Option(c.name === "小派老师" ? tr(c.name) : c.name, c.name),
+      ...this.configs.map((c) =>
+        materialOption(c.name === "小派老师" ? tr(c.name) : c.name, c.name),
       ),
     );
     this.api = "chat";
     id("api-service").value = this.api;
     for (const [key, ctrl] of Object.entries(this.controls)) {
-      if (key === "speak") ctrl.checked = this.current.speak;
+      if (key === "speak") ctrl.selected = this.current.speak;
       else if (!["camera", "microphone"].includes(key))
         ctrl.value = this.current[key];
     }
@@ -339,10 +346,10 @@ class PreferencesPanel {
     this.tab(tab);
     id("voice-feedback").textContent = "";
     id("save-note").textContent = "";
-    this.dialog.showModal();
+    for (const entry of document.querySelectorAll("[data-tab]"))
+      entry.toggleAttribute("autofocus", entry.dataset.tab === tab);
+    this.dialog.show();
     this.populateDevices(true);
-    if (profile) this.controls.nickname.focus();
-    else document.querySelector('[data-tab="' + tab + '"]').focus();
   }
   showConfig() {
     id("config-prompt").value = this.configs.find(
@@ -364,23 +371,23 @@ class PreferencesPanel {
   }
   tab(tab) {
     this.section = tab;
-    document
-      .querySelectorAll("[data-tab]")
-      .forEach((b) =>
-        b.setAttribute("aria-current", String(b.dataset.tab === tab)),
-      );
+    document.querySelectorAll("[data-tab]").forEach((b) => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle("selected", active);
+      b.setAttribute("aria-current", String(active));
+    });
     document
       .querySelectorAll("[data-page]")
       .forEach((p) => (p.hidden = p.dataset.page !== tab));
     this.form.scrollTop = 0;
   }
   fillOptions(select, options, selected, defaultLabel) {
-    select.replaceChildren(new Option(tr(defaultLabel), ""));
+    select.replaceChildren(materialOption(tr(defaultLabel), ""));
     for (const [value, label] of options)
-      if (value) select.add(new Option(label, value));
-    if (selected && ![...select.options].some((o) => o.value === selected))
-      select.add(
-        new Option(tr("{name}（已选）", { name: selected }), selected),
+      if (value) select.append(materialOption(label, value));
+    if (selected && !options.some(([, value]) => value === selected))
+      select.append(
+        materialOption(tr("{name}（已选）", { name: selected }), selected),
       );
     select.value = selected || "";
   }
@@ -460,7 +467,7 @@ class PreferencesPanel {
     }
     try {
       const list = initial && deviceList ? deviceList : await fetchDevices();
-      if (run !== this.deviceRun || !this.dialog.open) return;
+      if (run !== this.deviceRun) return;
       for (const [kind, label] of [
         ["camera", "摄像头"],
         ["microphone", "麦克风"],
@@ -557,9 +564,9 @@ class PreferencesPanel {
     const values = {};
     for (const [key, ctrl] of Object.entries(this.controls))
       values[key] =
-        ctrl.type === "checkbox"
-          ? ctrl.checked
-          : ctrl.type === "range"
+        key === "speak"
+          ? ctrl.selected
+          : ["rate", "volume"].includes(key)
             ? Number(ctrl.value)
             : ctrl.value.trim();
     values.nickname ||= "本地用户";

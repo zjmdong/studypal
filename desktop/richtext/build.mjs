@@ -10,11 +10,11 @@ const dest = "../frontend/vendor";
 await mkdir(dest + "/fonts", { recursive: true });
 const bundle = await build({
   metafile: true,
-  entryPoints: ["reader.js"],
+  entryPoints: ["reader.js", "material.js"],
   bundle: true,
   platform: "browser",
   minify: true,
-  outfile: dest + "/reader.js",
+  outdir: dest,
   alias: {
     "katex/contrib/mhchem": "./node_modules/katex/dist/contrib/mhchem.mjs",
     katex: "./node_modules/katex/dist/katex.mjs",
