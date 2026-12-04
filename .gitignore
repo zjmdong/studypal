@@ -1,0 +1,6 @@
+# Local camera captures, audio and replay fixtures
+/local-data/
+
+# Local service credentials
+.env
+.env.local
