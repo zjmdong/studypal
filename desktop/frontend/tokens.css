@@ -1,0 +1,100 @@
+/* StudyPal · desktop WebView */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("./fonts/BricolageGrotesque.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  font-display: swap;
+}
+:root {
+  --sp-font-latin: "Bricolage Grotesque", system-ui, sans-serif;
+  --sp-font-ui:
+    "Bricolage Grotesque", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI",
+    sans-serif;
+  --sp-font-editorial: var(--sp-font-ui);
+  --sp-font-math: "STIX Two Math", "Cambria Math", math, serif;
+  --sp-type-caption: 0.8125rem;
+  --sp-type-body: 1rem;
+  --sp-type-prompt: 1.25rem;
+  --sp-type-title: 1.75rem;
+  --sp-type-display: 3.5rem;
+  --sp-leading-body: 1.65;
+  --sp-space-1: 4px;
+  --sp-space-2: 8px;
+  --sp-space-3: 12px;
+  --sp-space-4: 16px;
+  --sp-space-6: 24px;
+  --sp-space-8: 32px;
+  --sp-radius-control: 12px;
+  --sp-radius-panel: 24px;
+  --sp-focus-width: 2px;
+  --sp-time-state: 180ms;
+  --sp-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --sp-blue: #398bff;
+  --sp-blue-light: #74d8ff;
+  --sp-orange: #ff873d;
+  --sp-orange-light: #ffc277;
+}
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --sp-bg: #ffffff;
+  --sp-surface: #f5f6f7;
+  --sp-ink: #191a1c;
+  --sp-secondary: #555960;
+  --sp-brand: #155ed0;
+  --sp-on-brand: #ffffff;
+  --sp-tint: #eceef0;
+  --sp-point: #ff873d;
+  --sp-target: #a13f0b;
+  --sp-divider: #dee0e3;
+  --sp-control-edge: #767b82;
+  --sp-ok: #21704c;
+  --sp-warn: #845512;
+  --sp-error: #a92f44;
+  --sp-focus: #155ed0;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --sp-bg: #171719;
+  --sp-surface: #232325;
+  --sp-ink: #f6f6f7;
+  --sp-secondary: #b9bbc0;
+  --sp-brand: #85b9ff;
+  --sp-on-brand: #101d2f;
+  --sp-tint: #2c2c2f;
+  --sp-point: #ff9957;
+  --sp-target: #ffad73;
+  --sp-divider: #39393d;
+  --sp-control-edge: #87888e;
+  --sp-ok: #81d5a4;
+  --sp-warn: #f5c581;
+  --sp-error: #ffa4ac;
+  --sp-focus: #85b9ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --sp-bg: #171719;
+    --sp-surface: #232325;
+    --sp-ink: #f6f6f7;
+    --sp-secondary: #b9bbc0;
+    --sp-brand: #85b9ff;
+    --sp-on-brand: #101d2f;
+    --sp-tint: #2c2c2f;
+    --sp-point: #ff9957;
+    --sp-target: #ffad73;
+    --sp-divider: #39393d;
+    --sp-control-edge: #87888e;
+    --sp-ok: #81d5a4;
+    --sp-warn: #f5c581;
+    --sp-error: #ffa4ac;
+    --sp-focus: #85b9ff;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --sp-time-state: 0ms;
+  }
+}

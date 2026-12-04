@@ -104,7 +104,7 @@ try {
     }
   };
   await until(
-    () => evaluate("Boolean(document.getElementById('start')?.onclick)"),
+    () => evaluate("Boolean(document.getElementById('start-live')?.onclick)"),
     8000,
     "Desktop UI did not initialize",
   );
@@ -117,11 +117,11 @@ try {
     if(e.kind==="scene"){o.page=!!e.data.page;o.roi=!!e.data.roi;}
     if(["error","fatal"].includes(e.kind))o.error=e.data.message;
     if(e.kind==="complete")o.completed=(o.completed||0)+1;
-  }).then(()=>document.getElementById("start").click())`);
+  }).then(()=>document.getElementById("start-live").click())`);
   const device = await until(
     async () => {
       const v = await evaluate(
-        "({error:observed.error,cam:device.textContent,microphone:mic.textContent,ready:!manual.disabled && observed.preview})",
+        "({error:observed.error,cam:document.getElementById('view-badge').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
       );
       if (v.error) throw new Error(v.error);
       return v.ready ? v : null;
@@ -143,7 +143,7 @@ try {
   const result = await until(
     async () => {
       const v = await evaluate(
-        "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.student span')].at(-1)?.textContent,reply:[...document.querySelectorAll('#log p:not(.student) span')].at(-1)?.textContent,timing:timing.textContent})",
+        "({...observed,status:document.getElementById('status').textContent,transcript:[...document.querySelectorAll('.message.user .bubble')].at(-1)?.textContent,reply:[...document.querySelectorAll('.message.assistant .bubble')].at(-1)?.textContent,timing:timing.textContent})",
       );
       if (v.error) throw new Error(v.error);
       if (v.status !== lastStatus) {
@@ -173,7 +173,7 @@ try {
   if (lang !== "hardware")
     assert(result.page && result.roi, "Missing pointed page or crop");
   console.log(JSON.stringify(result));
-  await evaluate('document.getElementById("start").click()');
+  await evaluate('document.getElementById("end-live").click()');
   await until(
     () =>
       evaluate('document.getElementById("status").textContent==="学习已结束"'),

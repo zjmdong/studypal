@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>StudyPal · 小派</title>
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="icons.js"></script>
+    <script defer src="audio.js"></script>
+    <script defer src="settings.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="topbar">
+        <div class="group">
+          <button
+            class="icon-btn"
+            id="menu"
+            aria-label="打开侧边栏"
+            aria-controls="sidebar"
+            aria-expanded="false"
+            title="对话记录"
+          >
+            <i data-icon="panel"></i>
+          </button>
+          <div class="brand">
+            <img
+              class="light-logo"
+              src="assets/logo-primary.svg"
+              alt="StudyPal"
+            /><img
+              class="dark-logo"
+              src="assets/logo-reverse.svg"
+              alt="StudyPal"
+            />
+          </div>
+        </div>
+        <div class="group head-end">
+          <span id="mode-label">聊天</span><span class="divider-v"></span
+          ><button
+            class="icon-btn"
+            id="top-settings"
+            aria-label="打开设置"
+            title="设置"
+          >
+            <i data-icon="settings"></i>
+          </button>
+        </div>
+      </header>
+      <div class="drawer-scrim" id="scrim" hidden></div>
+      <aside id="sidebar" class="sidebar" aria-label="侧边栏" hidden>
+        <div class="side-head">
+          <b>对话</b
+          ><button class="icon-btn" id="close-menu" aria-label="收起侧边栏">
+            <i data-icon="panel"></i>
+          </button>
+        </div>
+        <button id="new-chat" class="new-chat">
+          <i data-icon="new"></i>新对话
+        </button>
+        <h2>对话记录</h2>
+        <nav id="history" aria-label="历史对话"></nav>
+        <div class="side-bottom">
+          <button id="side-settings"><i data-icon="settings"></i>设置</button
+          ><button id="profile">
+            <span class="avatar" id="avatar">我</span
+            ><span
+              ><b id="profile-name">本地用户</b><small>本机档案</small></span
+            ><i data-icon="chevron"></i>
+          </button>
+        </div>
+      </aside>
+      <main id="workspace" class="workspace">
+        <section
+          class="camera-panel glass"
+          id="camera-panel"
+          aria-label="实时画面"
+          hidden
+        >
+          <div class="camera-head">
+            <h2><i data-icon="camera"></i>纸面画面</h2>
+            <span class="timer" id="elapsed">00:00</span>
+          </div>
+          <div class="viewfinder" id="viewfinder">
+            <img id="camera-video" alt="实时纸面和指尖定位" hidden />
+            <div class="sheet-demo" id="paper-demo" hidden>
+              <div class="exercise">
+                <div class="exercise-heading">数学练习 <span>代数</span></div>
+                <p>解方程</p>
+                <div class="formula">3(<em>x</em> + 2) = 15</div>
+                <div class="formula marked">3<em>x</em> + 6 = 15</div>
+                <div class="ruled"></div>
+              </div>
+              <span class="sample-tag">示例题面</span>
+            </div>
+            <div class="camera-empty" id="camera-empty">
+              <span class="camera-ring"><i data-icon="camera"></i></span
+              ><b id="camera-msg">等待摄像头</b>
+              <p id="camera-help"></p>
+              <button type="button" id="show-paper">查看示例题面</button>
+            </div>
+            <span class="view-badge" id="view-badge" hidden
+              ><i></i><span id="tracking">实时预览</span></span
+            >
+          </div>
+          <div class="audio-line">
+            <span class="mic-state"
+              ><i data-icon="mic"></i
+              ><span id="mic-state">麦克风未开启</span></span
+            ><meter
+              id="mic-meter"
+              aria-label="麦克风输入电平"
+              min="0"
+              max="1"
+              value="0"
+              hidden
+            ></meter>
+          </div>
+          <details id="scene-details" hidden>
+            <summary>本轮选图与耗时</summary>
+            <div class="scene-pair">
+              <img id="selected-page" alt="本轮整页" hidden /><img
+                id="selected-roi"
+                alt="本轮指尖局部"
+                hidden
+              />
+            </div>
+            <small id="timing"></small>
+          </details>
+          <div class="call-controls">
+            <button class="control" id="toggle-camera" aria-pressed="false">
+              <i data-icon="camera"></i><span>开启摄像头</span></button
+            ><button class="control" id="toggle-mic" aria-pressed="false">
+              <i data-icon="mic"></i><span>开启麦克风</span></button
+            ><button class="end-call" id="end-live" title="结束学习">
+              <i data-icon="end"></i><span>结束学习</span>
+            </button>
+          </div>
+        </section>
+        <section id="chat" class="chat" aria-label="与小派对话">
+          <div class="chat-top" id="conversation-head" hidden>
+            <h2 id="conversation-title">学习对话</h2>
+            <span id="chat-state"></span>
+          </div>
+          <div class="welcome" id="welcome">
+            <div class="hero-mark">
+              <img alt="" src="assets/ink-loop.webp" />
+            </div>
+            <h1>今天想一起弄懂什么？</h1>
+            <p>我是小派。直接问我，或打开摄像头，一起看纸上的题。</p>
+          </div>
+          <div
+            class="messages"
+            id="messages"
+            role="log"
+            aria-label="对话消息"
+            aria-live="polite"
+            hidden
+          ></div>
+          <div class="compose-area">
+            <form id="compose" class="composer glass">
+              <label class="sr-only" for="prompt">给小派发消息</label
+              ><textarea
+                id="prompt"
+                rows="2"
+                maxlength="5000"
+                placeholder="把你卡住的那一步告诉我…"
+                enterkeyhint="send"
+              ></textarea>
+              <div class="compose-tools">
+                <button id="start-live" class="start-live" type="button">
+                  <i data-icon="live"></i>开始学习</button
+                ><button type="button" class="start-live" id="live-note" hidden>
+                  <i data-icon="mic"></i>直接提问</button
+                ><button
+                  id="send"
+                  class="send"
+                  type="submit"
+                  title="发送消息"
+                  aria-label="发送消息"
+                  disabled
+                >
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </form>
+            <div class="suggestions" id="suggestions">
+              <button data-prompt="能陪我看看 3(x + 2) = 15 怎么展开吗？">
+                <i data-icon="book"></i>看一道例题</button
+              ><button data-prompt="遇到一道新题，该怎么理清思路？">
+                <i data-icon="path"></i>理清解题思路</button
+              ><button data-prompt="给我一道类似的练习题。">
+                <i data-icon="pen"></i>换一道练习
+              </button>
+            </div>
+            <p id="status" class="demo-note" role="status"></p>
+          </div>
+        </section>
+      </main>
+    </div>
+    <dialog id="settings" aria-labelledby="settings-title">
+      <div class="settings-shell">
+        <header class="settings-head">
+          <h2 id="settings-title">设置</h2>
+          <button id="close-settings" class="icon-btn" aria-label="关闭设置">
+            <i data-icon="close"></i>
+          </button>
+        </header>
+        <nav class="settings-nav" aria-label="设置板块">
+          <button data-tab="general"><i data-icon="sliders"></i>通用</button
+          ><button data-tab="chat"><i data-icon="chat"></i>对话</button
+          ><button data-tab="voice"><i data-icon="wave"></i>语音和音色</button
+          ><button data-tab="api"><i data-icon="key"></i>API 配置</button
+          ><button data-tab="about"><i data-icon="info"></i>关于</button>
+        </nav>
+        <form id="prefs-form" class="settings-body" autocomplete="off">
+          <section data-page="general">
+            <h3>通用</h3>
+            <p class="section-note">选择学习时使用的设备和界面外观。</p>
+            <label class="setting"
+              ><span>默认摄像头</span
+              ><select name="camera">
+                <option value="">系统默认摄像头</option>
+              </select></label
+            >
+            <label class="setting"
+              ><span>默认麦克风</span
+              ><select name="microphone">
+                <option value="">系统默认麦克风</option>
+              </select></label
+            >
+            <button type="button" class="text-btn" id="refresh-devices">
+              <i data-icon="refresh"></i>刷新设备列表
+            </button>
+            <p id="devices-note" class="field-note"></p>
+            <label class="setting"
+              ><span>外观</span
+              ><select name="theme">
+                <option value="system">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select></label
+            >
+            <label class="setting"
+              ><span>动态效果</span
+              ><select name="motion">
+                <option value="system">跟随系统偏好</option>
+                <option value="reduce">减少动效</option>
+              </select></label
+            >
+            <label class="setting"
+              ><span>本地昵称</span
+              ><input name="nickname" maxlength="24" placeholder="本地用户"
+            /></label>
+          </section>
+          <section data-page="chat" hidden>
+            <h3>对话</h3>
+            <p class="section-note">给小派选一种辅导方式，留下你的学习习惯。</p>
+            <label class="setting"
+              ><span>AI 人格</span
+              ><select name="persona">
+                <option>启发式老师</option>
+                <option>同桌学伴</option>
+                <option>严谨教练</option>
+              </select></label
+            >
+            <label class="setting"
+              ><span>交流性格</span
+              ><select name="tone">
+                <option>耐心温和</option>
+                <option>轻松活泼</option>
+                <option>简洁直接</option>
+              </select></label
+            >
+            <label class="stack"
+              ><span>系统提示词</span
+              ><textarea
+                name="systemPrompt"
+                rows="3"
+                maxlength="3000"
+                placeholder="先关注我指的那一步，每次给一个提示。"
+              ></textarea>
+            </label>
+            <label class="stack"
+              ><span>我的偏好</span
+              ><textarea
+                name="preferences"
+                rows="2"
+                maxlength="1600"
+                placeholder="例如：先举例，再给公式。"
+              ></textarea>
+            </label>
+          </section>
+          <section data-page="voice" hidden>
+            <h3>语音和音色</h3>
+            <p class="section-note">选择小派的声音，试听当前的语速和音量。</p>
+            <label class="setting"
+              ><span>中文唤醒词</span><input name="zh" required maxlength="12"
+            /></label>
+            <label class="setting"
+              ><span>英文唤醒词</span><input name="en" required maxlength="48"
+            /></label>
+            <label class="setting"
+              ><span>音色</span
+              ><input
+                name="voice"
+                list="voice-list"
+                maxlength="100"
+                placeholder="服务默认音色"
+              /><datalist id="voice-list">
+                <option value="stella">海星 · 女声</option>
+                <option value="tide">暗潮 · 男声</option>
+              </datalist></label
+            >
+            <label class="setting"
+              ><span>朗读语调</span
+              ><select name="emotion">
+                <option>自然</option>
+                <option>轻快</option>
+                <option>沉稳</option>
+              </select></label
+            >
+            <label class="slider"
+              ><span>语速 <output id="rate-value"></output></span
+              ><input name="rate" type="range" min="0.6" max="1.6" step="0.1"
+            /></label>
+            <label class="slider"
+              ><span>音量 <output id="volume-value"></output></span
+              ><input name="volume" type="range" min="0" max="100" step="5"
+            /></label>
+            <label class="check"
+              ><input name="speak" type="checkbox" />朗读文字聊天回复</label
+            >
+            <button type="button" class="secondary" id="listen-voice">
+              <i data-icon="volume"></i>试听音色
+            </button>
+            <p id="voice-feedback" class="field-note" role="status"></p>
+          </section>
+          <section data-page="api" hidden>
+            <h3>API 配置</h3>
+            <p class="section-note">
+              默认使用
+              DeepSeek。兼容服务可分别配置，手动输入的密钥仅在本次打开期间使用。
+            </p>
+            <label class="setting"
+              ><span>服务</span
+              ><select id="api-service">
+                <option value="chat">对话模型</option>
+                <option value="asr">语音识别</option>
+                <option value="tts">语音合成</option>
+              </select></label
+            >
+            <label class="stack"
+              ><span>Base URL</span
+              ><input
+                id="api-url"
+                type="url"
+                spellcheck="false"
+                placeholder="https://api.deepseek.com"
+            /></label>
+            <label class="stack"
+              ><span>模型名称</span
+              ><input
+                id="api-model"
+                maxlength="160"
+                spellcheck="false"
+                placeholder="服务提供商的模型标识"
+            /></label>
+            <label class="stack" for="api-key">API Key</label>
+            <div class="key-input">
+              <input
+                id="api-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="输入 API Key"
+              /><button
+                type="button"
+                class="icon-btn"
+                id="reveal-key"
+                aria-label="显示密钥"
+                aria-pressed="false"
+              >
+                <i data-icon="eye"></i>
+              </button>
+            </div>
+            <button type="button" class="text-btn" id="check-api">
+              <i data-icon="check"></i>测试连接
+            </button>
+            <p class="field-note" id="api-feedback" role="status"></p>
+          </section>
+          <section data-page="about" hidden>
+            <h3>关于</h3>
+            <div class="about-mark">
+              <img src="assets/ink-loop.webp" alt="" />
+            </div>
+            <h4>StudyPal · 小派</h4>
+            <p>陪你在纸上想清每一步的语音 AI 老师。</p>
+            <dl class="facts">
+              <div>
+                <dt>版本</dt>
+                <dd>Windows 桌面版 0.1.0</dd>
+              </div>
+              <div>
+                <dt>目标平台</dt>
+                <dd>Windows / macOS · Tauri 2</dd>
+              </div>
+              <div>
+                <dt>数据</dt>
+                <dd>
+                  对话记录和偏好保存在本机。提问时，所选服务接收本轮语音、题面及相关对话。
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </form>
+        <footer class="settings-foot">
+          <span id="save-note" role="status"></span
+          ><button class="secondary" id="cancel-settings">取消</button
+          ><button class="primary" id="save-settings">保存设置</button>
+        </footer>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

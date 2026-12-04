@@ -1,0 +1,37 @@
+"use strict";
+const iconPaths = {
+  panel: "M3 5h18v14H3zM9 5v14",
+  settings:
+    "m10 3-.5 2-2 .9-1.8-.7-2 3.4 1.5 1.4-.2 2 .2 2-1.5 1.4 2 3.4 1.8-.7 2 .9.5 2h4l.5-2 2-.9 1.8.7 2-3.4-1.5-1.4.2-2-.2-2 1.5-1.4-2-3.4-1.8.7-2-.9-.5-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  new: "M12 5H5v14h14v-7m-8 1 1-4 7-7 3 3-7 7Z",
+  chevron: "m9 5 7 7-7 7",
+  camera: "M3 7h11v11H3zM14 11l7-4v11l-7-4",
+  mic: "M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0Zm-3 2a6 6 0 0 0 12 0m-6 6v3m-3 0h6",
+  live: "M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
+  end: "M3 13q9-8 18 0l-2 4-4-1v-3q-3-1-6 0v3l-4 1Z",
+  up: "M12 19V5m-6 6 6-6 6 6",
+  book: "M12 6q-4-3-9-1v13q5-2 9 1 4-3 9-1V5q-5-2-9 1Zm0 0v13",
+  path: "M4 5h10a4 4 0 0 1 0 8H9a3 3 0 1 0 0 6h10m-3-3 3 3-3 3",
+  pen: "m4 16-1 5 5-1L20 8l-4-4Zm9-9 4 4",
+  close: "m6 6 12 12M18 6 6 18",
+  sliders: "M3 7h8m4 0h6M3 17h3m4 0h11M11 4v6M7 14v6",
+  chat: "M4 4h16v12H9l-5 5Z",
+  wave: "M3 10v4m4-7v10m5-14v18m5-16v14m4-9v4",
+  key: "M14 4a5 5 0 1 1-1 9l-7 7H3v-4l7-7a5 5 0 0 1 4-5Zm2 3h.01",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6m0-10h.01",
+  refresh:
+    "M20 7v5h-5M4 17v-5h5M5 9a7 7 0 0 1 12-4l3 4M4 15l3 4a7 7 0 0 0 12-4",
+  volume: "M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m2-9q6 6 0 12",
+  eye: "M2 12q10-14 20 0-10 14-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  check: "m4 12 5 5L20 6",
+};
+document.querySelectorAll("[data-icon]").forEach((node) => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", iconPaths[node.dataset.icon]);
+  svg.append(path);
+  node.replaceWith(svg);
+});

@@ -1,0 +1,725 @@
+"use strict";
+let prefs = readPrefs(),
+  live = false,
+  started = 0,
+  clockTimer,
+  pending = null,
+  toastTimer;
+let serial = 0,
+  session = 0,
+  turn = 0,
+  textJob = 0,
+  followTimer,
+  statusText = "",
+  operation = Promise.resolve();
+let endpoint = 0,
+  receipt = 0,
+  firstText = null,
+  firstAudio = true,
+  example = false;
+const player = new SpeechPlayer();
+const slots = { camera: { state: "off" }, microphone: { state: "off" } };
+function status(message) {
+  statusText = message;
+  id("status").textContent = message;
+}
+function setImage(name, url) {
+  const el = id(name);
+  el.hidden = !url;
+  if (url) el.src = url;
+  else el.removeAttribute("src");
+}
+function runInOrder(fn) {
+  const task = operation.then(fn);
+  operation = task.catch(() => {});
+  return task;
+}
+function pairs() {
+  const result = [];
+  let question;
+  for (const m of current.messages) {
+    if (m.role === "user") question = m.text;
+    if (m.role === "assistant" && question) {
+      result.push([question, m.text]);
+      question = null;
+    }
+  }
+  return result.slice(-8);
+}
+const chats = new Map(),
+  scheme = window.matchMedia("(prefers-color-scheme: dark)");
+const makeId = () =>
+  globalThis.crypto?.randomUUID?.() ||
+  String(Date.now()) + "-" + Math.random().toString(36).slice(2);
+function makeChat() {
+  return { id: makeId(), title: "新对话", updated: Date.now(), messages: [] };
+}
+function validChat(c) {
+  return (
+    c &&
+    typeof c.id === "string" &&
+    typeof c.title === "string" &&
+    Number.isFinite(c.updated) &&
+    Array.isArray(c.messages) &&
+    c.messages.every(
+      (m) =>
+        m &&
+        ["user", "assistant", "event"].includes(m.role) &&
+        typeof m.text === "string",
+    )
+  );
+}
+function storedChats() {
+  const list = loadLocal("history", []);
+  return Array.isArray(list) ? list.filter(validChat) : [];
+}
+function refreshHistory() {
+  for (const item of storedChats())
+    if (!chats.has(item.id) || chats.get(item.id).updated < item.updated)
+      chats.set(item.id, item);
+}
+refreshHistory();
+let current = makeChat();
+function toast(message) {
+  id("toast").textContent = message;
+  id("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (id("toast").hidden = true), 2600);
+}
+function persist() {
+  current.updated = Date.now();
+  chats.set(current.id, current);
+  refreshHistory();
+  const items = [...chats.values()].sort((a, b) => b.updated - a.updated);
+  if (!storeLocal("history", items))
+    toast("本机存储不可用，本次对话仍可查看。");
+  renderHistory();
+}
+function applyPrefs() {
+  document.documentElement.dataset.theme =
+    prefs.theme === "system"
+      ? scheme.matches
+        ? "dark"
+        : "light"
+      : prefs.theme;
+  document.documentElement.dataset.motion = prefs.motion;
+  id("profile-name").textContent = prefs.nickname;
+  id("avatar").textContent = Array.from(prefs.nickname)[0] || "我";
+}
+scheme.addEventListener("change", applyPrefs);
+applyPrefs();
+const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
+  prefs = next;
+  applyPrefs();
+  if (live) {
+    const cameraOff = slots.camera.state === "off",
+      micOff = slots.microphone.state === "off";
+    const cloudChanged =
+      JSON.stringify(cloudOptions(next, settings.keys)) !== activeConfig;
+    if (cloudChanged || next.zh !== previous.zh || next.en !== previous.en) {
+      restartLive(cameraOff, micOff);
+    } else {
+      if (!cameraOff && next.camera !== previous.camera)
+        setDevice("camera", true);
+      if (!micOff && next.microphone !== previous.microphone)
+        setDevice("microphone", true);
+    }
+  }
+  toast(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
+});
+let activeConfig = "";
+function control(action, value = "") {
+  return invoke("sensor_command", { id: session, turn, action, value });
+}
+function renderDevices() {
+  const camera = slots.camera,
+    mic = slots.microphone;
+  const hasPreview =
+    camera.state === "on" && id("camera-video").hasAttribute("src");
+  id("camera-video").hidden = !hasPreview;
+  id("view-badge").hidden = !hasPreview;
+  id("paper-demo").hidden = !example;
+  id("camera-empty").hidden = hasPreview || example;
+  id("camera-msg").textContent =
+    camera.state === "error"
+      ? "摄像头暂不可用"
+      : camera.state === "off"
+        ? "摄像头已关闭"
+        : "正在准备纸面画面…";
+  id("camera-help").textContent =
+    camera.error || "可以开启摄像头，或使用示例题面。";
+  id("view-badge").title = camera.name || "";
+  for (const [kind, label, key] of [
+    ["camera", "摄像头", "toggle-camera"],
+    ["microphone", "麦克风", "toggle-mic"],
+  ]) {
+    const s = slots[kind],
+      on = s.state === "on",
+      waiting = s.state === "opening" || s.state === "closing";
+    const b = id(key);
+    b.disabled = waiting;
+    b.setAttribute("aria-pressed", String(on));
+    b.querySelector("span").textContent = waiting
+      ? "正在切换" + label
+      : (on ? "关闭" : "开启") + label;
+  }
+  id("mic-state").textContent =
+    mic.state === "on"
+      ? "麦克风已开启 · " + mic.name
+      : mic.state === "error"
+        ? "麦克风不可用"
+        : mic.state === "opening"
+          ? "正在打开麦克风"
+          : "麦克风已关闭";
+  id("mic-state").title = mic.error || "";
+  id("mic-meter").hidden = mic.state !== "on";
+  id("live-note").disabled = mic.state !== "on";
+  id("app").classList.toggle("mic-active", live && mic.state === "on");
+}
+function setDevice(kind, on) {
+  const action = (kind === "camera" ? "camera" : "mic") + (on ? "_on" : "_off");
+  slots[kind] = { state: on ? "opening" : "closing" };
+  if (kind === "camera") {
+    example = false;
+    setImage("camera-video", null);
+  }
+  renderDevices();
+  const tag = session;
+  control(action, prefs[kind]).catch((err) => {
+    if (session === tag) {
+      slots[kind] = { state: "error", error: String(err) };
+      renderDevices();
+    }
+  });
+}
+function tick() {
+  const seconds = Math.floor((Date.now() - started) / 1000);
+  id("elapsed").textContent =
+    String(Math.floor(seconds / 60)).padStart(2, "0") +
+    ":" +
+    String(seconds % 60).padStart(2, "0");
+}
+function clearSelection() {
+  setImage("selected-page", null);
+  setImage("selected-roi", null);
+  id("timing").textContent = "";
+  id("scene-details").hidden = true;
+}
+function resetTurn() {
+  clearTimeout(followTimer);
+  player.stop();
+  pending = null;
+  firstText = null;
+  firstAudio = true;
+  clearSelection();
+}
+function cancelText() {
+  if (textJob) {
+    invoke("cancel_text", { id: textJob }).catch(() => {});
+    textJob = 0;
+  }
+  resetTurn();
+}
+function restartLive(cameraOff = false, micOff = false) {
+  cancelText();
+  const tag = (session = ++serial);
+  turn = 0;
+  example = false;
+  slots.camera = { state: cameraOff ? "off" : "opening" };
+  slots.microphone = { state: micOff ? "off" : "opening" };
+  setImage("camera-video", null);
+  id("mic-meter").value = 0;
+  const options = cloudOptions(prefs, settings.keys);
+  activeConfig = JSON.stringify(options);
+  const config = {
+    options,
+    history: pairs(),
+    camera: prefs.camera,
+    microphone: prefs.microphone,
+    camera_off: cameraOff,
+    mic_off: micOff,
+  };
+  layout();
+  renderMessages();
+  renderDevices();
+  status("正在连接学习设备…");
+  runInOrder(async () => {
+    if (session !== tag) return;
+    await invoke("start_session", {
+      id: tag,
+      zh: prefs.zh,
+      en: prefs.en,
+      config,
+    });
+  }).catch((err) => {
+    if (session === tag) {
+      endStudy(false);
+      status(String(err));
+    }
+  });
+}
+async function beginStudy() {
+  if (live) return;
+  await player.unlock();
+  if (live) return;
+  live = true;
+  started = Date.now();
+  tick();
+  clockTimer = setInterval(tick, 1000);
+  if (current.title === "新对话") current.title = "纸上学习";
+  persist();
+  restartLive();
+}
+function endStudy(record = true) {
+  if (!live) return;
+  live = false;
+  session = 0;
+  clearInterval(clockTimer);
+  cancelText();
+  runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err)));
+  slots.camera = { state: "off" };
+  slots.microphone = { state: "off" };
+  setImage("camera-video", null);
+  example = false;
+  if (record) {
+    current.messages.push({
+      role: "event",
+      text: "实时学习已结束 · " + id("elapsed").textContent,
+    });
+    persist();
+  }
+  status("学习已结束");
+  layout();
+  renderMessages();
+  renderDevices();
+}
+function closeSidebar(focus = true) {
+  id("sidebar").hidden = true;
+  id("scrim").hidden = true;
+  id("menu").setAttribute("aria-expanded", "false");
+  id("workspace").inert = false;
+  document.querySelector(".topbar").inert = false;
+  if (focus) id("menu").focus();
+}
+function openSidebar() {
+  refreshHistory();
+  renderHistory();
+  id("sidebar").hidden = false;
+  id("scrim").hidden = false;
+  id("menu").setAttribute("aria-expanded", "true");
+  id("workspace").inert = true;
+  document.querySelector(".topbar").inert = true;
+  id("close-menu").focus();
+}
+function renderHistory() {
+  const nav = id("history");
+  nav.replaceChildren();
+  const items = [...chats.values()].sort((a, b) => b.updated - a.updated);
+  if (!items.length) {
+    const p = document.createElement("p");
+    p.className = "history-empty";
+    p.textContent = "开始对话后，会在这里找到记录。";
+    nav.append(p);
+    return;
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  let group = "";
+  for (const item of items) {
+    const bucket =
+      item.updated >= today.getTime()
+        ? "今天"
+        : item.updated >= yesterday.getTime()
+          ? "昨天"
+          : "更早";
+    if (bucket !== group) {
+      const h = document.createElement("div");
+      h.className = "history-date";
+      h.textContent = bucket;
+      nav.append(h);
+      group = bucket;
+    }
+    const b = document.createElement("button");
+    b.className = "history-link";
+    b.textContent = item.title;
+    b.title = item.title;
+    b.setAttribute("aria-current", String(item.id === current.id));
+    b.onclick = () => switchChat(item.id);
+    nav.append(b);
+  }
+}
+function switchChat(nextId) {
+  if (nextId !== current.id) {
+    endStudy();
+    cancelText();
+    status("");
+    current = nextId ? chats.get(nextId) : makeChat();
+    id("prompt").value = "";
+  }
+  closeSidebar(false);
+  layout();
+  renderMessages();
+  id("prompt").focus();
+}
+function renderMessages() {
+  const log = id("messages");
+  log.replaceChildren();
+  if (live && !current.messages.length) {
+    const intro = document.createElement("div");
+    intro.className = "live-intro";
+    const mark = document.createElement("img");
+    mark.src = "assets/mark.svg";
+    mark.alt = "";
+    intro.append(
+      mark,
+      document.createTextNode(
+        "指着题目说「" + prefs.zh + "」，也可以在下方输入问题。",
+      ),
+    );
+    log.append(intro);
+  }
+  for (const message of current.messages) {
+    if (message.role === "event") {
+      const p = document.createElement("p");
+      p.className = "session-event";
+      p.textContent = message.text;
+      log.append(p);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "message " + message.role;
+    if (message.role === "assistant") {
+      const mark = document.createElement("img");
+      mark.src = "assets/mark.svg";
+      mark.alt = "小派";
+      row.append(mark);
+    }
+    const body = document.createElement("div");
+    body.className = "bubble";
+    body.textContent = message.text;
+    row.append(body);
+    log.append(row);
+  }
+  if (pending && !pending.message) {
+    const p = document.createElement("p");
+    p.className = "thinking-label";
+    p.textContent = "小派正在想…";
+    log.append(p);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function layout() {
+  const thread = current.messages.length > 0;
+  id("app").classList.toggle("in-live", live);
+  id("app").classList.toggle("with-messages", thread);
+  id("app").classList.toggle("thinking", !!pending);
+  id("mode-label").textContent = live ? "实时学习" : "聊天";
+  id("camera-panel").hidden = !live;
+  id("welcome").hidden = thread || live;
+  id("suggestions").hidden = thread || live;
+  id("messages").hidden = !thread && !live;
+  id("conversation-head").hidden = !thread && !live;
+  id("conversation-title").textContent = live ? "学习对话" : current.title;
+  id("chat-state").textContent = pending ? "思考中" : "";
+  id("start-live").hidden = live;
+  id("live-note").hidden = !live;
+  id("send").disabled = !id("prompt").value.trim() || !!pending;
+}
+function addUser(question) {
+  if (!current.messages.some((m) => m.role === "user"))
+    current.title = Array.from(question).slice(0, 24).join("");
+  current.messages.push({ role: "user", text: question });
+  pending = {};
+  persist();
+  layout();
+  renderMessages();
+}
+function answerEvent(kind, d) {
+  if (kind === "stage") {
+    status(d.text);
+    return;
+  }
+  if (kind === "answer") {
+    if (!pending) pending = {};
+    if (!pending.message) {
+      pending.message = { role: "assistant", text: "" };
+      current.messages.push(pending.message);
+    }
+    pending.message.text += d.text;
+    firstText ??= d.ms;
+    persist();
+    renderMessages();
+    return;
+  }
+  if (kind === "audio") {
+    const delay = player.play(d.data, prefs);
+    if (firstAudio) {
+      firstAudio = false;
+      status("小派正在讲解");
+      if (live) {
+        id("scene-details").hidden = false;
+        id("timing").textContent =
+          "句尾判定 " +
+          endpoint +
+          " ms · 首句字幕 " +
+          firstText +
+          " ms · 预计起声 " +
+          Math.round(
+            Math.max(d.ms, endpoint + performance.now() - receipt) + delay,
+          ) +
+          " ms";
+      }
+    }
+  }
+}
+function finishTurn() {
+  pending = null;
+  layout();
+  renderMessages();
+  const tag = session,
+    n = turn;
+  player.finished(() => {
+    if (
+      live &&
+      tag === session &&
+      n === turn &&
+      slots.microphone.state === "on"
+    ) {
+      followTimer = setTimeout(async () => {
+        if (session !== tag || turn !== n) return;
+        try {
+          await control("follow");
+        } catch {
+          return;
+        }
+        if (session !== tag || turn !== n) return;
+        status("可以直接追问，或继续做题。");
+        followTimer = setTimeout(() => {
+          if (session === tag && turn === n) status("正在等候唤醒");
+        }, 7000);
+      }, 350);
+    } else status(live ? "可以继续输入问题" : "");
+  });
+}
+function errorReply(error) {
+  player.stop();
+  pending = null;
+  status(String(error));
+  layout();
+  renderMessages();
+}
+async function submitChat(event) {
+  event?.preventDefault();
+  const question = id("prompt").value.trim();
+  if (!question || pending) return;
+  if (live) {
+    pending = {};
+    layout();
+    try {
+      await control("text", question);
+      id("prompt").value = "";
+    } catch (err) {
+      errorReply(err);
+    }
+    return;
+  }
+  const prior = pairs();
+  cancelText();
+  const job = (textJob = ++serial);
+  id("prompt").value = "";
+  addUser(question);
+  status("正在思考");
+  const events = new Channel();
+  events.onmessage = (e) => {
+    if (textJob === job) answerEvent(e.kind, e.data);
+  };
+  try {
+    if (prefs.speak) await player.unlock();
+    if (textJob !== job) return;
+    await invoke("ask_text", {
+      request: {
+        id: job,
+        question,
+        history: prior,
+        speak: prefs.speak,
+        options: cloudOptions(prefs, settings.keys),
+      },
+      events,
+    });
+    if (textJob === job) {
+      textJob = 0;
+      finishTurn();
+    }
+  } catch (err) {
+    if (textJob === job) {
+      textJob = 0;
+      errorReply(err);
+    }
+  }
+}
+function tutorEvent({ payload: e }) {
+  if (!live || e.session !== session) return;
+  const d = e.data;
+  switch (e.kind) {
+    case "fatal":
+      endStudy(false);
+      status(d.message);
+      return;
+    case "camera":
+      slots.camera = { state: "on", name: d.name };
+      example = false;
+      renderDevices();
+      return;
+    case "ready":
+      slots.microphone = { state: "on", name: d.name };
+      renderDevices();
+      status("正在等候唤醒");
+      return;
+    case "preview":
+      if (slots.camera.state !== "on") return;
+      setImage("camera-video", d.image);
+      id("tracking").textContent = d.point
+        ? "已定位指尖"
+        : d.page
+          ? "已找到纸面"
+          : "正在找纸面";
+      renderDevices();
+      return;
+    case "meter":
+      id("mic-meter").value = d.level;
+      return;
+    case "camera_error":
+    case "camera_off":
+    case "example":
+      slots.camera = { state: d.message ? "error" : "off", error: d.message };
+      example = e.kind === "example";
+      setImage("camera-video", null);
+      renderDevices();
+      return;
+    case "mic_error":
+    case "mic_off":
+      slots.microphone = {
+        state: d.message ? "error" : "off",
+        error: d.message,
+      };
+      id("mic-meter").value = 0;
+      if (e.turn > turn) {
+        turn = e.turn;
+        resetTurn();
+        layout();
+        renderMessages();
+      }
+      renderDevices();
+      status(d.message || "麦克风已关闭");
+      return;
+    case "listening":
+      if (e.turn < turn) return;
+      turn = e.turn;
+      resetTurn();
+      layout();
+      renderMessages();
+      status(d.wake === "text" ? "正在看题" : "正在听你的问题…");
+      return;
+  }
+  if (e.turn !== turn) return;
+  if (e.kind === "scene") {
+    endpoint = d.endpoint_ms;
+    receipt = performance.now();
+    setImage("selected-page", d.page);
+    setImage("selected-roi", d.roi);
+    id("scene-details").hidden = !d.page;
+    return;
+  }
+  if (e.kind === "transcript") {
+    if (d.text) addUser(d.text);
+    return;
+  }
+  if (e.kind === "empty") {
+    errorReply("没有听清问题，可以再叫我。");
+    return;
+  }
+  if (e.kind === "error") {
+    errorReply(d.message);
+    return;
+  }
+  if (e.kind === "complete") {
+    finishTurn();
+    return;
+  }
+  answerEvent(e.kind, d);
+}
+const tutorReady = listen("tutor", tutorEvent);
+id("menu").onclick = openSidebar;
+id("close-menu").onclick = id("scrim").onclick = () => closeSidebar();
+id("new-chat").onclick = () => switchChat(null);
+function openSettings(profile = false) {
+  if (!id("sidebar").hidden) closeSidebar();
+  settings.open("general", profile);
+}
+id("top-settings").onclick = id("side-settings").onclick = () => openSettings();
+id("profile").onclick = () => openSettings(true);
+id("start-live").onclick = () =>
+  tutorReady.then(beginStudy).catch((err) => status(String(err)));
+id("end-live").onclick = () => endStudy();
+id("show-paper").onclick = () =>
+  control("example").catch((err) => status(String(err)));
+id("live-note").onclick = () =>
+  control("ask").catch((err) => status(String(err)));
+id("toggle-camera").onclick = () =>
+  setDevice("camera", slots.camera.state !== "on");
+id("toggle-mic").onclick = () =>
+  setDevice("microphone", slots.microphone.state !== "on");
+id("compose").onsubmit = submitChat;
+id("prompt").oninput = layout;
+id("prompt").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault();
+    submitChat();
+  }
+};
+document.querySelectorAll("[data-prompt]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      id("prompt").value = b.dataset.prompt;
+      submitChat();
+      id("prompt").focus();
+    }),
+);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !id("sidebar").hidden) {
+    closeSidebar();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
+  if (e.key === "Tab" && !id("sidebar").hidden) {
+    const buttons = [...id("sidebar").querySelectorAll("button")],
+      first = buttons[0],
+      last = buttons[buttons.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+});
+window.addEventListener("pagehide", () => {
+  endStudy();
+  cancelText();
+});
+window.addEventListener("storage", (e) => {
+  if (e.key === "studypal.desktop.history") {
+    refreshHistory();
+    renderHistory();
+  }
+});
+layout();
+renderHistory();
+renderDevices();
