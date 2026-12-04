@@ -110,7 +110,17 @@ impl Cloud {
         history: &[(String, String)],
         tx: mpsc::Sender<Line>,
     ) -> Result<()> {
-        let mut messages = vec![json!({"role":"system","content":PROMPT})];
+        let language = if question
+            .chars()
+            .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
+        {
+            "本轮字幕和口播用中文。"
+        } else {
+            "Write both display and speech in English."
+        };
+        let teaching = "When asked WHY an operation is valid, explain just that principle, then stop before evaluating it. Example: for 3y = 18, asked why divide both sides by three, say that the same nonzero divisor preserves equality and removes the coefficient. Do not calculate y. Only write the result of the current operation when the student specifically wants the calculation or is stuck after a hint.";
+        let mut messages =
+            vec![json!({"role":"system","content":format!("{PROMPT}\n{teaching}\n{language}")})];
         for (q, a) in history {
             messages.push(json!({"role":"user", "content":q}));
             messages.push(json!({"role":"assistant", "content":a}));
@@ -205,8 +215,16 @@ impl Cloud {
         let mut answer = String::new();
         let consume = async {
             while let Some(line) = rx.recv().await {
-                event("answer", json!({"text":line.display,"ms":elapsed()}));
-                answer.push_str(&line.display);
+                let separator = if answer.ends_with(['.', '!', '?'])
+                    && line.display.starts_with(|c: char| c.is_ascii_alphabetic())
+                {
+                    " "
+                } else {
+                    ""
+                };
+                let caption = format!("{separator}{}", line.display);
+                event("answer", json!({"text":caption,"ms":elapsed()}));
+                answer.push_str(&caption);
                 self.speak(&line.speech, |bytes| {
                     event(
                         "audio",

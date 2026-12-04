@@ -14,6 +14,7 @@ import numpy as np
 from pypinyin import pinyin
 from pypinyin.contrib.tone_convert import to_finals_tone, to_initials
 import sherpa_onnx
+import webrtcvad
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
@@ -90,9 +91,11 @@ class WakeDetector:
 class Recorder:
     """One utterance, short pre-roll so a question can immediately follow a wake word."""
     def __init__(self):
-        self.history = deque(maxlen=35)
+        self.history = deque(maxlen=70)
         self.recording = None
         self.noise = .0015
+        self.vad = webrtcvad.Vad(2)
+        self.voiced_frames = deque(maxlen=3)
         self.follow_until = 0
         self.last_voice = None
 
@@ -105,13 +108,16 @@ class Recorder:
     def feed(self, block, now):
         self.history.append(block)
         energy = float(np.sqrt(np.mean(block ** 2)))
-        voiced = energy > max(.0028, self.noise * 3.2)
+        pcm = (np.clip(block, -1, 1) * 32767).astype("<i2")
+        speech = self.vad.is_speech(pcm.tobytes(), RATE)
+        voiced = speech and energy > max(.0017, self.noise * 1.55)
+        self.voiced_frames.append(voiced)
         if self.recording is None:
-            if now < self.follow_until and voiced:
+            if now < self.follow_until and voiced and sum(self.voiced_frames) >= 2:
                 self.arm(now)
                 self.last_voice = now
                 return "listening", None
-            if not voiced:
+            if not speech:
                 self.noise = .98 * self.noise + .02 * energy
             return None, None
         self.recording.append(block)
@@ -122,7 +128,7 @@ class Recorder:
                 return None, None
             self.recording = None
             return "empty", None
-        if now - self.last_voice < .46 and now - self.started < 28:
+        if now - self.last_voice < .38 and now - self.started < 28:
             return None, None
         samples = (np.clip(np.concatenate(self.recording), -1, 1) * 32767).astype("<i2")
         self.recording = None
