@@ -4,6 +4,51 @@ const { invoke, Channel } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const official = "https://api.deepseek.com";
 const apiTypes = ["chat", "asr", "tts"];
+const officialPaths = {
+  chat: "/chat/completions",
+  asr: "/v1/tools/asr",
+  tts: "/v1/tools/tts",
+};
+const builtins = {
+  persona: {
+    启发式老师:
+      "先找出学生正在使用的概念，用一个引导问题帮助学生推导当前步骤。",
+    同桌学伴: "以同桌的口吻一起检查草稿，用学生自己的记号讨论一步。",
+    严谨教练: "先核对运算前提、定义域与符号，指出当前推导所依据的规则。",
+  },
+  tone: {
+    耐心温和: "用温和短句，给学生留出思考的空间。",
+    轻松活泼: "用自然、轻快的课堂口语，必要时给一个具体类比。",
+    简洁直接: "开头直接说出要点，省去铺垫，用最短的表述说明理由。",
+  },
+};
+function savedProfiles(value) {
+  return Object.fromEntries(
+    Object.keys(builtins).map((group) => [
+      group,
+      {
+        ...builtins[group],
+        ...Object.fromEntries(
+          Object.entries(value?.[group] || {}).filter(
+            ([name, prompt]) =>
+              name.length > 0 &&
+              name.length <= 32 &&
+              typeof prompt === "string" &&
+              prompt.trim() &&
+              prompt.length <= 2400,
+          ),
+        ),
+      },
+    ]),
+  );
+}
+let deviceList, listingDevices;
+function fetchDevices() {
+  return (listingDevices ||= invoke("list_devices")
+    .then((list) => (deviceList = list))
+    .finally(() => (listingDevices = null)));
+}
+setTimeout(() => fetchDevices().catch(() => {}), 500);
 const defaultPrefs = {
   zh: localStorage.getItem("zh") || "小派",
   en: localStorage.getItem("en") || "Hey Pal",
@@ -50,10 +95,15 @@ function readPrefs() {
   for (const type of apiTypes) {
     const item = stored?.apis?.[type];
     prefs.apis[type] = {
-      url: item?.url || official,
+      url:
+        !item?.url ||
+        [official, official + "/", official + "/v1"].includes(item.url)
+          ? official + officialPaths[type]
+          : item.url,
       model: item?.model || (type === "chat" ? "deepseek-flash" : ""),
     };
   }
+  prefs.profiles = savedProfiles(stored?.profiles);
   return prefs;
 }
 function cloudOptions(prefs, keys = {}) {
@@ -64,7 +114,16 @@ function cloudOptions(prefs, keys = {}) {
       { ...prefs.apis[type], key: keys[type] || "" },
     ]),
   );
-  return { persona, tone, systemPrompt, preferences, voice, apis };
+  return {
+    persona,
+    tone,
+    personaPrompt: prefs.profiles.persona[persona],
+    tonePrompt: prefs.profiles.tone[tone],
+    systemPrompt,
+    preferences,
+    voice,
+    apis,
+  };
 }
 function isOfficial(value) {
   try {
@@ -83,6 +142,7 @@ class PreferencesPanel {
     this.request = 0;
     this.keys = {};
     this.section = "general";
+    this.keyVersion = this.promptVersion = 0;
     this.deviceRun = 0;
     this.controls = Object.fromEntries(
       Object.keys(defaultPrefs).map((k) => [
@@ -103,10 +163,46 @@ class PreferencesPanel {
     id("reveal-key").onclick = () =>
       this.showKey(id("api-key").type === "password");
     id("check-api").onclick = () => this.testService();
+    for (const group of Object.keys(builtins)) {
+      this.controls[group].onchange = () => this.showProfile(group);
+      id(group + "-prompt").oninput = () => {
+        this.profiles[group][this.controls[group].value] = id(
+          group + "-prompt",
+        ).value;
+        this.updatePrompt();
+      };
+      id("add-" + group).onclick = () => {
+        const name = id(group + "-name").value.trim();
+        if (
+          !name ||
+          Object.hasOwn(this.profiles[group], name) ||
+          name === "__proto__"
+        ) {
+          id("save-note").textContent = "请填写一个新的名称。";
+          return;
+        }
+        this.profiles[group][name] = "";
+        this.controls[group].add(new Option(name, name));
+        this.controls[group].value = name;
+        id(group + "-name").value = "";
+        this.showProfile(group);
+        id(group + "-prompt").focus();
+      };
+    }
+    this.controls.systemPrompt.oninput = this.controls.preferences.oninput =
+      () => this.updatePrompt();
+    id("api-key").oninput = () => {
+      this.inherited = false;
+      this.keyVersion++;
+    };
     id("api-url").oninput = () => {
       id("api-key").value = "";
       this.draftKeys[this.api] = "";
+      this.keyVersion++;
+      this.inherited = false;
+      this.showKey(false);
       this.modelMode();
+      this.fillKey();
     };
     id("refresh-devices").onclick = () => this.populateDevices();
     id("listen-voice").onclick = () => this.previewVoice();
@@ -115,6 +211,7 @@ class PreferencesPanel {
       this.dialog.close();
     this.dialog.addEventListener("close", () => {
       this.deviceRun++;
+      this.keyVersion++;
       this.draftKeys = {};
       id("api-key").value = "";
       this.request++;
@@ -146,6 +243,15 @@ class PreferencesPanel {
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
     this.draftKeys = { ...this.keys };
+    this.profiles = savedProfiles(this.current.profiles);
+    for (const group of Object.keys(builtins)) {
+      this.controls[group].replaceChildren(
+        ...Object.keys(this.profiles[group]).map(
+          (name) => new Option(name, name),
+        ),
+      );
+      id(group + "-name").value = "";
+    }
     this.api = "chat";
     id("api-service").value = this.api;
     for (const [key, ctrl] of Object.entries(this.controls)) {
@@ -153,6 +259,7 @@ class PreferencesPanel {
       else if (!["camera", "microphone"].includes(key))
         ctrl.value = this.current[key];
     }
+    for (const group of Object.keys(builtins)) this.showProfile(group);
     this.rangeLabels();
     this.showApi();
     this.tab(tab);
@@ -162,6 +269,23 @@ class PreferencesPanel {
     this.populateDevices(true);
     if (profile) this.controls.nickname.focus();
     else document.querySelector('[data-tab="' + tab + '"]').focus();
+  }
+  showProfile(group) {
+    id(group + "-prompt").value =
+      this.profiles[group][this.controls[group].value] || "";
+    this.updatePrompt();
+  }
+  async updatePrompt() {
+    const version = ++this.promptVersion;
+    try {
+      const text = await invoke("preview_instruction", {
+        options: cloudOptions(this.values()),
+      });
+      if (version === this.promptVersion) id("effective-prompt").value = text;
+    } catch {
+      if (version === this.promptVersion)
+        id("effective-prompt").value = "无法读取系统提示词";
+    }
   }
   tab(tab) {
     this.section = tab;
@@ -231,6 +355,11 @@ class PreferencesPanel {
   modelMode() {
     const native = this.api !== "chat" && isOfficial(id("api-url").value);
     id("api-model").disabled = native;
+    if (native)
+      id("api-model").value =
+        "DeepSeek " + this.api.toUpperCase() + "（服务内置）";
+    else if (id("api-model").value.endsWith("（服务内置）"))
+      id("api-model").value = "";
     id("api-model").placeholder = native
       ? "由 DeepSeek 语音服务提供"
       : "服务的模型标识";
@@ -252,7 +381,7 @@ class PreferencesPanel {
         );
     }
     try {
-      const list = await invoke("list_devices");
+      const list = initial && deviceList ? deviceList : await fetchDevices();
       if (run !== this.deviceRun || !this.dialog.open) return;
       for (const [kind, label] of [
         ["camera", "摄像头"],
@@ -277,7 +406,20 @@ class PreferencesPanel {
       }
     }
   }
+  async fillKey(reveal = false) {
+    const version = ++this.keyVersion;
+    if (this.draftKeys[this.api] || !isOfficial(id("api-url").value)) return;
+    const key = await invoke("project_key", { reveal }).catch(() => "");
+    if (version === this.keyVersion) {
+      this.inherited = !!key;
+      id("api-key").value = key;
+    }
+  }
   showKey(on) {
+    if (this.inherited) {
+      if (!on) id("api-key").value = "••••••••••••";
+      this.fillKey(on);
+    }
     id("api-key").type = on ? "text" : "password";
     id("reveal-key").setAttribute("aria-label", on ? "隐藏密钥" : "显示密钥");
     id("reveal-key").setAttribute("aria-pressed", String(on));
@@ -287,16 +429,18 @@ class PreferencesPanel {
     id("api-url").value = api.url;
     id("api-model").value = api.model;
     id("api-key").value = this.draftKeys[this.api] || "";
+    this.inherited = false;
     this.modelMode();
     this.showKey(false);
+    this.fillKey();
     id("api-feedback").textContent = "";
   }
   captureApi() {
     this.draftApis[this.api] = {
       url: id("api-url").value.trim(),
-      model: id("api-model").value.trim(),
+      model: id("api-model").disabled ? "" : id("api-model").value.trim(),
     };
-    this.draftKeys[this.api] = id("api-key").value.trim();
+    this.draftKeys[this.api] = this.inherited ? "" : id("api-key").value.trim();
   }
   problem(type, required) {
     const { url, model } = this.draftApis[type];
@@ -338,9 +482,21 @@ class PreferencesPanel {
             ? Number(ctrl.value)
             : ctrl.value.trim();
     values.nickname ||= "本地用户";
-    return { ...values, apis: this.draftApis };
+    return { ...values, profiles: this.profiles, apis: this.draftApis };
   }
   save() {
+    for (const group of Object.keys(builtins)) {
+      if (Object.values(this.profiles[group]).some((value) => !value.trim())) {
+        this.tab("chat");
+        this.controls[group].value = Object.keys(this.profiles[group]).find(
+          (name) => !this.profiles[group][name].trim(),
+        );
+        this.showProfile(group);
+        id(group + "-prompt").focus();
+        id("save-note").textContent = "请填写提示词。";
+        return;
+      }
+    }
     this.captureApi();
     if (
       !/^[\u4e00-\u9fff]{1,12}$/u.test(this.controls.zh.value.trim()) ||

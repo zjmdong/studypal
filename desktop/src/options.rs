@@ -24,6 +24,8 @@ pub struct Options {
     pub persona: String,
     pub tone: String,
     pub preferences: String,
+    pub persona_prompt: String,
+    pub tone_prompt: String,
     pub system_prompt: String,
     pub voice: String,
 }
@@ -81,7 +83,12 @@ impl Endpoint {
         } else {
             base
         };
-        let req = http.post(format!("{prefix}/{path}"));
+        let target = if base.ends_with(&format!("/{path}")) {
+            base.to_owned()
+        } else {
+            format!("{prefix}/{path}")
+        };
+        let req = http.post(target);
         let key = if self.key.is_empty() && official {
             fallback
         } else {
@@ -97,8 +104,8 @@ impl Endpoint {
 }
 impl Options {
     pub fn instruction(&self) -> String {
-        format!("以下是学生设置的辅导风格，沿用当前步骤和输出格式。角色：{}。风格：{}。补充提示：{}。学习偏好：{}。",
-            self.persona,self.tone,self.system_prompt,self.preferences)
+        format!("以下是学生设置的辅导风格，沿用当前步骤和输出格式。\n角色（{}）：{}\n性格（{}）：{}\n补充提示：{}\n学习偏好：{}",
+            self.persona,self.persona_prompt,self.tone,self.tone_prompt,self.system_prompt,self.preferences)
     }
 }
 #[cfg(test)]

@@ -18,6 +18,10 @@ fn main() {
             chat::ask_text,
             chat::cancel_text,
             chat::preview_voice,
+            chat::preview_instruction,
+            chat::project_key,
+            chat::pdf_pages,
+            chat::open_chat_link,
             chat::check_service
         ])
         .build(tauri::generate_context!())

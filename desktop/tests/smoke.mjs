@@ -13,9 +13,16 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const dir = resolve(root, "local-data/tutor-test");
 const lang = process.argv[2] || "zh";
 assert(
-  ["zh", "en", "follow", "hardware", "workspace", "text", "devices"].includes(
-    lang,
-  ),
+  [
+    "zh",
+    "en",
+    "follow",
+    "hardware",
+    "workspace",
+    "text",
+    "devices",
+    "fps",
+  ].includes(lang),
 );
 const socket = createServer().listen(0, "127.0.0.1");
 await once(socket, "listening");
@@ -26,7 +33,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (!["hardware", "devices", "text"].includes(lang))
+if (!["hardware", "devices", "text", "fps"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
@@ -48,6 +55,7 @@ const exited = once(app, "exit");
 let ws,
   id = 0;
 const waiters = new Map();
+let chimes = 0;
 async function cdp(method, params = {}) {
   const seq = ++id;
   const result = new Promise((resolve, reject) =>
@@ -108,6 +116,11 @@ try {
   await once(ws, "open");
   ws.onmessage = ({ data }) => {
     const msg = JSON.parse(data);
+    if (
+      msg.method === "WebAudio.audioNodeCreated" &&
+      msg.params.node.nodeType === "Oscillator"
+    )
+      chimes++;
     const p = waiters.get(msg.id);
     if (p) {
       waiters.delete(msg.id);
@@ -121,7 +134,30 @@ try {
     8000,
     "Desktop UI did not initialize",
   );
-  if (lang === "text") {
+  if (lang === "fps") {
+    await evaluate("id('start-live').click()");
+    await until(
+      () =>
+        evaluate(
+          "!id('camera-video').hidden && id('camera-video').naturalWidth",
+        ),
+      35000,
+      "Camera unavailable",
+    );
+    const result = await evaluate(`(async () => {
+      const img=id("camera-video");
+      let count=0;
+      const loaded=()=>count++;
+      img.addEventListener("load",loaded);
+      const start=performance.now();
+      await new Promise(r=>setTimeout(r,6000));
+      img.removeEventListener("load",loaded);
+      return {fps:count*1000/(performance.now()-start), frames:count, camera:slots.camera.name};
+    })()`);
+    console.log("WebView decoded preview", result);
+    if (result.fps < 15) throw Error("Slow preview: " + result.fps);
+    await evaluate("id('end-live').click()");
+  } else if (lang === "text") {
     await evaluate(
       `const box=document.getElementById("prompt");box.value="dv/dt 里的分母表示什么？";box.dispatchEvent(new Event("input"));document.getElementById("send").click();`,
     );
@@ -137,8 +173,16 @@ try {
     assert.equal(await evaluate("id('camera-panel').hidden"), true);
     console.log("DeepSeek text-only response:", reply);
     await evaluate(
-      "id('top-settings').click();document.querySelector('[data-tab=api]').click()",
+      "id('menu').click();id('profile').click();document.querySelector('[data-tab=api]').click()",
     );
+    await evaluate(
+      "id('close-settings').click(); id('menu').click(); id('profile').click()",
+    );
+    const deviceMs = await evaluate(
+      "performance.mark('devices-start');settings.populateDevices().then(()=>Math.round(performance.measure('devices','devices-start').duration))",
+    );
+    console.log("Manual hardware device refresh", deviceMs, "ms");
+    await evaluate("document.querySelector('[data-tab=api]').click()");
     for (const type of ["chat", "asr", "tts"]) {
       await evaluate(
         `id("api-service").value=${JSON.stringify(type)};id("api-service").dispatchEvent(new Event("change"));id("check-api").click()`,
@@ -153,6 +197,27 @@ try {
       );
       assert.match(status, /连接成功/);
     }
+    await evaluate(
+      "id('close-settings').click();id('menu').click();id('new-chat').click()",
+    );
+    await evaluate(`(async()=>{
+      const c=document.createElement('canvas'); c.width=420;c.height=160;
+      const ctx=c.getContext('2d'); ctx.fillStyle='white';ctx.fillRect(0,0,420,160);
+      ctx.strokeStyle='blue';ctx.lineWidth=4;ctx.strokeRect(10,10,400,140);
+      ctx.fillStyle='black';ctx.font='72px Arial';ctx.fillText('3842',100,105);
+      await importFiles([new File([await new Promise(r=>c.toBlob(r))],'练习卡.png',{type:'image/png'})]);
+      id('prompt').value='蓝色框里的四位数字是什么？'; id('prompt').dispatchEvent(new Event('input'));id('send').click();
+    })()`);
+    const readback = await until(
+      () =>
+        evaluate(
+          "!pending && current.messages.find(m=>m.role==='assistant')?.text",
+        ),
+      40000,
+      "Image answer missing",
+    );
+    assert.match(readback, /3842|3[，、, ]?8[，、, ]?4[，、, ]?2|三八四二/);
+    console.log("DeepSeek read the generated four-digit image.");
     console.log("DeepSeek chat, ASR and TTS connection checks passed.");
   } else if (lang === "devices") {
     await deviceChecks(evaluate, until);
@@ -165,6 +230,7 @@ try {
       );
     });
   } else {
+    await cdp("WebAudio.enable");
     await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
     const o=window.observed;
     if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}
@@ -178,7 +244,7 @@ try {
     const device = await until(
       async () => {
         const v = await evaluate(
-          "({error:observed.error,cam:document.getElementById('view-badge').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
+          "({error:observed.error,cam:document.getElementById('camera-video').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
         );
         if (v.error) throw new Error(v.error);
         return v.ready ? v : null;
@@ -218,6 +284,11 @@ try {
       80000,
       "No completed spoken turn; last status is logged above",
     );
+    assert.equal(
+      chimes,
+      1,
+      "Exactly one audible keyword feedback tone expected",
+    );
     assert.equal(result.wake, ["hardware", "zh"].includes(lang) ? "zh" : lang);
     if (lang === "follow") {
       assert.deepEqual(result.wakes, ["zh", "follow"]);
@@ -235,10 +306,7 @@ try {
     console.log(JSON.stringify(result));
     await evaluate('document.getElementById("end-live").click()');
     await until(
-      () =>
-        evaluate(
-          'document.getElementById("status").textContent==="学习已结束"',
-        ),
+      () => evaluate('document.getElementById("camera-panel").hidden'),
       7000,
       "Could not stop the session",
     );

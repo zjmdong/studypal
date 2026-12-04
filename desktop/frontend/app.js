@@ -21,7 +21,9 @@ const player = new SpeechPlayer();
 const slots = { camera: { state: "off" }, microphone: { state: "off" } };
 function status(message) {
   statusText = message;
+  id("app").classList.toggle("listening", live && message.includes("正在听"));
   id("status").textContent = message;
+  if (message && id("conversation-head").hidden) toast(message);
 }
 function setImage(name, url) {
   const el = id(name);
@@ -34,17 +36,35 @@ function runInOrder(fn) {
   operation = task.catch(() => {});
   return task;
 }
-function pairs() {
-  const result = [];
+async function pairs() {
+  const turns = [];
   let question;
-  for (const m of current.messages) {
-    if (m.role === "user") question = m.text;
-    if (m.role === "assistant" && question) {
-      result.push([question, m.text]);
+  for (const message of current.messages) {
+    if (message.role === "user") question = message;
+    if (message.role === "assistant" && question) {
+      turns.push([question, message.text]);
       question = null;
     }
   }
-  return result.slice(-8);
+  const recent = turns.slice(-8);
+  const lastFiles = recent.findLastIndex(
+    ([message]) => message.attachments?.length,
+  );
+  return Promise.all(
+    recent.map(async ([message, answer], index) => {
+      if (index !== lastFiles) return [message.text, answer];
+      const files = await Promise.all(
+        message.attachments.map((ref) => loadFile(ref.id)),
+      );
+      return [
+        message.text,
+        answer,
+        files
+          .filter(Boolean)
+          .map(({ name, text, images }) => ({ name, text, images })),
+      ];
+    }),
+  );
 }
 const chats = new Map(),
   scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -128,8 +148,14 @@ const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
   toast(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
 });
 let activeConfig = "";
-function control(action, value = "") {
-  return invoke("sensor_command", { id: session, turn, action, value });
+function control(action, value = "", attachments = []) {
+  return invoke("sensor_command", {
+    id: session,
+    turn,
+    action,
+    value,
+    attachments,
+  });
 }
 function renderDevices() {
   const camera = slots.camera,
@@ -137,7 +163,6 @@ function renderDevices() {
   const hasPreview =
     camera.state === "on" && id("camera-video").hasAttribute("src");
   id("camera-video").hidden = !hasPreview;
-  id("view-badge").hidden = !hasPreview;
   id("paper-demo").hidden = !example;
   id("camera-empty").hidden = hasPreview || example;
   id("camera-msg").textContent =
@@ -148,7 +173,7 @@ function renderDevices() {
         : "正在准备纸面画面…";
   id("camera-help").textContent =
     camera.error || "可以开启摄像头，或使用示例题面。";
-  id("view-badge").title = camera.name || "";
+  id("camera-video").title = camera.name || "";
   for (const [kind, label, key] of [
     ["camera", "摄像头", "toggle-camera"],
     ["microphone", "麦克风", "toggle-mic"],
@@ -199,7 +224,11 @@ function tick() {
     ":" +
     String(seconds % 60).padStart(2, "0");
 }
+let sceneFiles = [],
+  typedFiles = [],
+  typedQueue = [];
 function clearSelection() {
+  sceneFiles = [];
   setImage("selected-page", null);
   setImage("selected-roi", null);
   id("timing").textContent = "";
@@ -224,6 +253,8 @@ function restartLive(cameraOff = false, micOff = false) {
   cancelText();
   const tag = (session = ++serial);
   turn = 0;
+  typedFiles = [];
+  typedQueue = [];
   example = false;
   slots.camera = { state: cameraOff ? "off" : "opening" };
   slots.microphone = { state: micOff ? "off" : "opening" };
@@ -233,7 +264,7 @@ function restartLive(cameraOff = false, micOff = false) {
   activeConfig = JSON.stringify(options);
   const config = {
     options,
-    history: pairs(),
+    history: [],
     camera: prefs.camera,
     microphone: prefs.microphone,
     camera_off: cameraOff,
@@ -244,6 +275,8 @@ function restartLive(cameraOff = false, micOff = false) {
   renderDevices();
   status("正在连接学习设备…");
   runInOrder(async () => {
+    if (session !== tag) return;
+    config.history = await pairs();
     if (session !== tag) return;
     await invoke("start_session", {
       id: tag,
@@ -288,12 +321,13 @@ function endStudy(record = true) {
     });
     persist();
   }
-  status("学习已结束");
+  status("");
   layout();
   renderMessages();
   renderDevices();
 }
 function closeSidebar(focus = true) {
+  dismissHistoryMenus();
   id("sidebar").hidden = true;
   id("scrim").hidden = true;
   id("menu").setAttribute("aria-expanded", "false");
@@ -347,8 +381,63 @@ function renderHistory() {
     b.title = item.title;
     b.setAttribute("aria-current", String(item.id === current.id));
     b.onclick = () => switchChat(item.id);
-    nav.append(b);
+    const row = document.createElement("div");
+    row.className = "history-item";
+    const more = document.createElement("button");
+    more.className = "icon-btn history-more";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", item.title + "的操作");
+    more.setAttribute("aria-expanded", "false");
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+    actions.hidden = true;
+    const remove = document.createElement("button");
+    remove.textContent = "删除对话";
+    remove.onclick = () => deleteChat(item.id);
+    actions.append(remove);
+    more.onclick = () => {
+      const open = actions.hidden;
+      dismissHistoryMenus();
+      actions.hidden = !open;
+      more.setAttribute("aria-expanded", String(open));
+      if (open) remove.focus();
+    };
+    row.append(b, more, actions);
+    nav.append(row);
   }
+}
+function dismissHistoryMenus() {
+  document
+    .querySelectorAll(".history-actions")
+    .forEach((menu) => (menu.hidden = true));
+  document
+    .querySelectorAll(".history-more")
+    .forEach((button) => button.setAttribute("aria-expanded", "false"));
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".history-more,.history-actions"))
+    dismissHistoryMenus();
+});
+function deleteChat(chatId) {
+  const remaining = storedChats().filter((chat) => chat.id !== chatId);
+  if (!storeLocal("history", remaining)) {
+    toast("删除失败，请重试。");
+    return;
+  }
+  if (current.id === chatId) {
+    endStudy(false);
+    cancelText();
+    current = makeChat();
+    id("prompt").value = "";
+    clearDraft();
+    status("");
+    layout();
+    renderMessages();
+  }
+  chats.delete(chatId);
+  removeChatFiles(chatId).catch(() => toast("附件清理失败"));
+  renderHistory();
+  id("new-chat").focus();
 }
 function switchChat(nextId) {
   if (nextId !== current.id) {
@@ -357,6 +446,7 @@ function switchChat(nextId) {
     status("");
     current = nextId ? chats.get(nextId) : makeChat();
     id("prompt").value = "";
+    clearDraft();
   }
   closeSidebar(false);
   layout();
@@ -397,8 +487,9 @@ function renderMessages() {
       row.append(mark);
     }
     const body = document.createElement("div");
-    body.className = "bubble";
-    body.textContent = message.text;
+    body.className = "bubble rich-text";
+    renderRichText(body, message.text);
+    showMessageFiles(body, message.attachments);
     row.append(body);
     log.append(row);
   }
@@ -415,22 +506,28 @@ function layout() {
   id("app").classList.toggle("in-live", live);
   id("app").classList.toggle("with-messages", thread);
   id("app").classList.toggle("thinking", !!pending);
-  id("mode-label").textContent = live ? "实时学习" : "聊天";
   id("camera-panel").hidden = !live;
   id("welcome").hidden = thread || live;
   id("suggestions").hidden = thread || live;
   id("messages").hidden = !thread && !live;
   id("conversation-head").hidden = !thread && !live;
   id("conversation-title").textContent = live ? "学习对话" : current.title;
-  id("chat-state").textContent = pending ? "思考中" : "";
   id("start-live").hidden = live;
   id("live-note").hidden = !live;
-  id("send").disabled = !id("prompt").value.trim() || !!pending;
+  id("send").disabled =
+    (!id("prompt").value.trim() && !draftFiles.length) ||
+    !!pending ||
+    !!importing;
+  id("attach").disabled = !!pending || !!importing;
 }
-function addUser(question) {
+function addUser(question, files = []) {
   if (!current.messages.some((m) => m.role === "user"))
     current.title = Array.from(question).slice(0, 24).join("");
-  current.messages.push({ role: "user", text: question });
+  current.messages.push({
+    role: "user",
+    text: question,
+    attachments: rememberFiles(current.id, files),
+  });
   pending = {};
   persist();
   layout();
@@ -497,7 +594,7 @@ function finishTurn() {
         if (session !== tag || turn !== n) return;
         status("可以直接追问，或继续做题。");
         followTimer = setTimeout(() => {
-          if (session === tag && turn === n) status("正在等候唤醒");
+          if (session === tag && turn === n) status("");
         }, 7000);
       }, 350);
     } else status(live ? "可以继续输入问题" : "");
@@ -512,18 +609,32 @@ function errorReply(error) {
 }
 async function submitChat(event) {
   event?.preventDefault();
-  const question = id("prompt").value.trim();
-  if (!question || pending) return;
+  const input = id("prompt").value.trim(),
+    files = draftFiles.slice();
+  const question = input || (files.length ? "请看一下我上传的材料。" : "");
+  if (!question || pending || importing) return;
+  const attachments = files.map(({ name, images, text }) => ({
+    name,
+    images,
+    text,
+  }));
   if (live) {
     const tag = session;
     pending = {};
     layout();
     try {
-      await control("text", question);
-      if (session === tag && id("prompt").value.trim() === question)
+      typedQueue.push(files);
+      await control("text", question, attachments);
+      if (session === tag && id("prompt").value.trim() === input) {
         id("prompt").value = "";
+        clearDraft();
+        layout();
+      }
     } catch (err) {
-      if (session === tag) errorReply(err);
+      if (session === tag) {
+        typedQueue = typedQueue.filter((item) => item !== files);
+        errorReply(err);
+      }
     }
     return;
   }
@@ -531,7 +642,8 @@ async function submitChat(event) {
   cancelText();
   const job = (textJob = ++serial);
   id("prompt").value = "";
-  addUser(question);
+  clearDraft();
+  addUser(question, files);
   status("正在思考");
   const events = new Channel();
   events.onmessage = (e) => {
@@ -544,13 +656,15 @@ async function submitChat(event) {
     }
   };
   try {
+    const history = await prior;
     if (prefs.speak) await player.unlock();
     if (textJob !== job) return;
     await invoke("ask_text", {
       request: {
         id: job,
         question,
-        history: prior,
+        attachments,
+        history,
         speak: prefs.speak,
         options: cloudOptions(prefs, settings.keys),
       },
@@ -579,17 +693,12 @@ function tutorEvent({ payload: e }) {
     case "ready":
       slots.microphone = { state: "on", name: d.name };
       renderDevices();
-      status("正在等候唤醒");
+      status("");
       return;
     case "preview":
       if (slots.camera.state !== "on") return;
       setImage("camera-video", d.image);
-      id("tracking").textContent = d.point
-        ? "已定位指尖"
-        : d.page
-          ? "已找到纸面"
-          : "正在找纸面";
-      renderDevices();
+      if (id("camera-empty").hidden === false) renderDevices();
       return;
     case "meter":
       id("mic-meter").value = d.level;
@@ -624,11 +733,19 @@ function tutorEvent({ payload: e }) {
       resetTurn();
       layout();
       renderMessages();
+      typedFiles = d.wake === "text" ? typedQueue.shift() || [] : [];
+      if (["zh", "en"].includes(d.wake)) player.chime(prefs.volume);
       status(d.wake === "text" ? "正在看题" : "正在听你的问题…");
       return;
   }
   if (e.turn !== turn) return;
   if (e.kind === "scene") {
+    sceneFiles = [
+      [d.page, "本轮纸面.jpg"],
+      [d.roi, "指尖局部.jpg"],
+    ]
+      .filter(([url]) => url)
+      .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "" }));
     endpoint = d.endpoint_ms;
     receipt = performance.now();
     setImage("selected-page", d.page);
@@ -637,7 +754,9 @@ function tutorEvent({ payload: e }) {
     return;
   }
   if (e.kind === "transcript") {
-    if (d.text) addUser(d.text);
+    if (d.text) addUser(d.text, [...sceneFiles, ...typedFiles]);
+    sceneFiles = [];
+    typedFiles = [];
     return;
   }
   if (e.kind === "empty") {
@@ -665,7 +784,6 @@ function openSettings(profile = false) {
   if (!id("sidebar").hidden) closeSidebar();
   settings.open("general", profile);
 }
-id("top-settings").onclick = id("side-settings").onclick = () => openSettings();
 id("profile").onclick = () => openSettings(true);
 id("start-live").onclick = () =>
   tutorReady.then(beginStudy).catch((err) => status(String(err)));
@@ -679,7 +797,20 @@ id("toggle-camera").onclick = () =>
 id("toggle-mic").onclick = () =>
   setDevice("microphone", slots.microphone.state !== "on");
 id("compose").onsubmit = submitChat;
-id("prompt").oninput = layout;
+wireAttachments();
+document.addEventListener("click", (event) => {
+  const link = event.target.closest(".rich-text a");
+  if (!link) return;
+  event.preventDefault();
+  if (event.isTrusted)
+    invoke("open_chat_link", { href: link.href }).catch((err) =>
+      toast(String(err)),
+    );
+});
+id("prompt").oninput = () => {
+  paintDraft();
+  layout();
+};
 id("prompt").onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
@@ -696,6 +827,14 @@ document.querySelectorAll("[data-prompt]").forEach(
 );
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !id("sidebar").hidden) {
+    const openMenu = id("history").querySelector(
+      '.history-more[aria-expanded="true"]',
+    );
+    if (openMenu) {
+      dismissHistoryMenus();
+      openMenu.focus();
+      return;
+    }
     closeSidebar();
     return;
   }
@@ -723,6 +862,19 @@ window.addEventListener("pagehide", () => {
 });
 window.addEventListener("storage", (e) => {
   if (e.key === "studypal.desktop.history") {
+    if (
+      chats.has(current.id) &&
+      !storedChats().some((chat) => chat.id === current.id)
+    ) {
+      endStudy(false);
+      cancelText();
+      current = makeChat();
+      id("prompt").value = "";
+      clearDraft();
+      layout();
+      renderMessages();
+    }
+    chats.clear();
     refreshHistory();
     renderHistory();
   }

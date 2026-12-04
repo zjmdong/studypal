@@ -10,6 +10,25 @@ class SpeechPlayer {
     this.context ||= new AudioContext();
     if (this.context.state !== "running") await this.context.resume();
   }
+  chime(volume) {
+    const ctx = this.context;
+    if (!ctx || ctx.state !== "running" || !volume) return;
+    const osc = ctx.createOscillator(),
+      gain = ctx.createGain(),
+      t = ctx.currentTime;
+    osc.frequency.setValueAtTime(680, t);
+    osc.frequency.exponentialRampToValueAtTime(925, t + 0.08);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime((0.09 * volume) / 100, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.115);
+    osc.connect(gain).connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(t);
+    osc.stop(t + 0.12);
+  }
   stop() {
     this.onDrain = null;
     for (const source of this.sources) {

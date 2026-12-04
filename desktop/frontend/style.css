@@ -33,7 +33,7 @@ select:focus-visible {
   --glass-solid: #fafbfd;
   --shadow: 0 12px 38px -20px #1d4a772b;
   --line: rgba(90, 112, 139, 0.19);
-  --ambient: 0.76;
+
   --blue-wash: #e6f3ff;
   --orange-wash: #fff0e5;
   --danger: #a43531;
@@ -43,7 +43,7 @@ select:focus-visible {
   --glass-solid: #252527;
   --shadow: 0 10px 35px #0003;
   --line: rgba(183, 195, 210, 0.19);
-  --ambient: 0.25;
+
   --blue-wash: #213a52;
   --orange-wash: #433128;
   --danger: #ffaca1;
@@ -100,23 +100,6 @@ svg.ico {
   overflow: hidden;
   background: var(--sp-bg);
 }
-.app:before {
-  content: "";
-  z-index: -1;
-  position: absolute;
-  inset: 7% -9% -12%;
-  pointer-events: none;
-  opacity: var(--ambient);
-  background:
-    radial-gradient(ellipse at 36% 45%, #b8e5ff77, transparent 30%),
-    radial-gradient(ellipse at 59% 47%, #bdd7ff87, transparent 24%),
-    radial-gradient(ellipse at 67% 57%, #ffd3ab66, transparent 20%);
-  transition: opacity 0.35s;
-}
-.app.in-live:before,
-.app.with-messages:before {
-  opacity: calc(var(--ambient) * 0.34);
-}
 .topbar {
   display: flex;
   align-items: center;
@@ -127,7 +110,6 @@ svg.ico {
 }
 .group,
 .side-head,
-.head-end,
 .compose-tools,
 .start-live,
 .live-note,
@@ -177,16 +159,6 @@ svg.ico {
 }
 :root[data-theme="dark"] .brand .dark-logo {
   display: block;
-}
-.head-end {
-  gap: 13px;
-  font-size: 13px;
-  color: var(--sp-secondary);
-}
-.divider-v {
-  height: 15px;
-  width: 1px;
-  background: var(--sp-divider);
 }
 .workspace {
   min-height: 0;
@@ -249,51 +221,52 @@ svg.ico {
   backdrop-filter: blur(22px) saturate(125%);
   -webkit-backdrop-filter: blur(22px) saturate(125%);
 }
-.composer:before,
-.composer:after {
+@property --edge-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.composer {
+  box-shadow: 0 2px 8px #00000009;
+}
+.composer::before {
   content: "";
   position: absolute;
-  inset: -1px;
   pointer-events: none;
+  inset: -1px;
   border-radius: inherit;
-  z-index: -1;
-}
-.composer:before {
-  padding: 1px;
-  background: linear-gradient(
-    110deg,
-    #74d8ff88,
-    #398bff66 36%,
-    transparent 57%,
-    #ff873d88 93%
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--edge-angle),
+    transparent 12%,
+    #789ef9 35%,
+    #a79ae9 48%,
+    #db9ebd 60%,
+    transparent 80%
   );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
   mask:
     linear-gradient(#fff 0 0) content-box,
     linear-gradient(#fff 0 0);
   mask-composite: exclude;
-}
-.composer:after {
   opacity: 0;
-  transition: opacity 0.2s;
-  box-shadow:
-    -8px 6px 27px -12px #398bff80,
-    9px 5px 23px -15px #ff873da6;
+  transition: opacity 0.3s;
 }
-.composer:focus-within:after,
-.app.thinking .composer:after {
-  opacity: 1;
+.composer:focus-within::before {
+  opacity: 0.85;
 }
-.app.thinking .composer:before {
-  background-size: 250% 100%;
-  animation: flow 2.1s ease-in-out infinite alternate;
+@media (prefers-reduced-motion: no-preference) {
+  .composer:focus-within::before {
+    animation: edge-turn 1.2s ease-out;
+  }
+  .app.thinking .composer::before,
+  .app.listening .composer::before {
+    opacity: 1;
+    animation: edge-turn 3.2s linear infinite;
+  }
 }
-@keyframes flow {
+@keyframes edge-turn {
   to {
-    background-position: 100% 0;
+    --edge-angle: 360deg;
   }
 }
 .composer textarea {
@@ -377,12 +350,6 @@ svg.ico {
 }
 .suggestions button:last-child .ico {
   color: var(--sp-target);
-}
-.demo-note {
-  font-size: 12px;
-  text-align: center;
-  color: var(--sp-secondary);
-  margin-top: 10px;
 }
 .chat-top {
   justify-content: space-between;
@@ -560,13 +527,8 @@ svg.ico {
 .side-bottom button span:nth-child(2) {
   flex: 1;
 }
-.side-bottom b,
-.side-bottom small {
+.side-bottom b {
   display: block;
-}
-.side-bottom small {
-  font-size: 11px;
-  color: var(--sp-secondary);
 }
 .avatar {
   display: grid;
@@ -663,7 +625,6 @@ svg.ico {
   margin-top: 3px;
   font-size: 13px;
 }
-.view-badge,
 .sample-tag {
   position: absolute;
   top: 12px;
@@ -695,17 +656,8 @@ svg.ico {
   height: clamp(44px, 12vh, 110px);
   object-fit: contain;
 }
-#status:empty {
-  min-height: 1.3em;
-}
 #status {
   overflow-wrap: anywhere;
-}
-.view-badge i {
-  width: 7px;
-  height: 7px;
-  background: #77d6a2;
-  border-radius: 50%;
 }
 .sheet-demo {
   display: grid;
@@ -1125,9 +1077,6 @@ dialog::backdrop {
   .in-live .composer {
     padding: 6px 10px;
   }
-  .in-live .demo-note {
-    margin: 2px 0;
-  }
   .settings-shell {
     grid-template-columns: 1fr;
     grid-template-rows: 48px 42px minmax(0, 1fr) 54px;
@@ -1149,9 +1098,6 @@ dialog::backdrop {
   }
   .settings-body {
     padding: 14px;
-  }
-  .head-end {
-    gap: 6px;
   }
   .formula {
     font-size: 20px;
@@ -1202,18 +1148,6 @@ dialog::backdrop {
   .app:not(.with-messages):not(.in-live) .hero-mark img {
     animation: float-mark 7s ease-in-out infinite alternate;
   }
-  .app.mic-active .composer:before {
-    background: linear-gradient(
-      110deg,
-      #74d8ff88 10%,
-      #398bff8a 28%,
-      #74d8ff36 45%,
-      #ff873d88 64%,
-      #74d8ff88 90%
-    );
-    background-size: 220% 100%;
-    animation: flow 3.5s ease-in-out infinite alternate;
-  }
 }
 @keyframes float-mark {
   to {
@@ -1225,4 +1159,173 @@ dialog::backdrop {
 :root[data-motion="reduce"] *:after {
   animation: none !important;
   transition: none !important;
+}
+
+.compose-tools {
+  justify-content: flex-start;
+  gap: 6px;
+}
+#send {
+  margin-left: auto;
+}
+.preview-toggle {
+  margin-left: auto;
+  color: var(--sp-secondary);
+  font-size: 13px;
+}
+.preview-toggle:not([hidden]) + #send {
+  margin-left: 6px;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.history-item .history-link {
+  flex: 1;
+  min-width: 0;
+}
+.history-more {
+  width: 32px;
+  font-size: 20px;
+}
+.history-actions {
+  position: absolute;
+  z-index: 3;
+  right: 4px;
+  top: 85%;
+  background: var(--sp-bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px;
+}
+.history-actions button {
+  padding: 7px 14px;
+  color: var(--sp-ink);
+  white-space: nowrap;
+}
+#history {
+  padding-bottom: 42px;
+}
+#profile .ico {
+  margin-left: auto;
+}
+#status {
+  color: var(--sp-secondary);
+  font-size: 12px;
+  max-width: 60%;
+}
+
+.prompt-editor {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.prompt-editor input {
+  min-width: 0;
+  flex: 1;
+}
+#effective-prompt {
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.bubble.rich-text {
+  white-space: normal;
+  min-width: 0;
+}
+.rich-text
+  :is(p, ul, ol, pre, blockquote, table)
+  + :is(p, ul, ol, pre, blockquote, table) {
+  margin-top: 0.55em;
+}
+.rich-text ul,
+.rich-text ol {
+  padding-left: 1.55em;
+}
+.rich-text pre,
+.rich-text .katex-display {
+  overflow-x: auto;
+}
+.rich-text pre {
+  padding: 8px;
+  background: var(--sp-tint);
+  border-radius: 6px;
+}
+.rich-text table {
+  border-collapse: collapse;
+}
+.rich-text td,
+.rich-text th {
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+}
+#draft-preview {
+  max-height: 140px;
+  overflow: auto;
+  padding: 4px;
+}
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 0;
+  max-height: 155px;
+  overflow: auto;
+}
+.file-chip,
+.draft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.file-chip {
+  padding: 3px 8px 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: left;
+}
+.file-chip img {
+  height: 38px;
+  width: 46px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.file-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-chip > button:last-child {
+  padding: 4px;
+}
+#file-view {
+  overflow: auto;
+  max-width: min(90vw, 1000px);
+  max-height: 88vh;
+  margin: auto;
+  padding: 15px;
+  background: var(--sp-bg);
+  color: var(--sp-ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+#file-view header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  position: sticky;
+  top: 0;
+  background: var(--sp-bg);
+  padding: 4px;
+}
+#file-content img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+}
+#file-content pre {
+  white-space: pre-wrap;
 }

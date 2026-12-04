@@ -3,6 +3,31 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
+function worksheetPDF() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 120] /Contents 4 0 R >>",
+    "<< /Length 16 >>\nstream\n10 10 30 25 re f\nendstream",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const [i, obj] of objects.entries()) {
+    offsets.push(pdf.length);
+    pdf += i + 1 + " 0 obj\n" + obj + "\nendobj\n";
+  }
+  const start = pdf.length;
+  pdf += "xref\n0 5\n0000000000 65535 f \n";
+  for (const pos of offsets.slice(1))
+    pdf += String(pos).padStart(10, "0") + " 00000 n \n";
+  return (
+    pdf +
+    "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n" +
+    start +
+    "\n%%EOF\n"
+  );
+}
+
 // This test profile is isolated from the student's data. Exercise all three
 // user-configurable protocols locally, including the authenticated request bodies.
 export async function workspaceChecks(evaluate, until, screenshot) {
@@ -34,7 +59,12 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     if (JSON.stringify(input.messages.at(-1)).includes("延迟反馈"))
       await delay(1500);
     const reply = JSON.stringify({
-      sentences: [{ display: "先看等号左边。", speech: "先看等号左边。" }],
+      sentences: [
+        {
+          display: "先看**等号左边**。$\\frac{a}{b}$",
+          speech: "先看等号左边。",
+        },
+      ],
     });
     const delta = JSON.stringify({ choices: [{ delta: { content: reply } }] });
     res.setHeader("Content-Type", "text/event-stream");
@@ -57,11 +87,12 @@ export async function workspaceChecks(evaluate, until, screenshot) {
   try {
     await evaluate("localStorage.clear();location.reload()");
     await wait(
-      "Boolean(document.getElementById('top-settings')?.onclick)",
+      "Boolean(document.getElementById('profile')?.onclick)",
       "Workspace did not reload",
     );
     await screenshot("home");
-    await click("#top-settings");
+    await click("#menu");
+    await click("#profile");
     await wait(
       "document.querySelector('[name=camera]').options.length>1",
       "Actual cameras unavailable",
@@ -72,6 +103,17 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     await click("[data-tab=chat]");
     await set("[name=preferences]", "先看符号");
     await set("[name=tone]", "简洁直接");
+    await set("#persona-name", "实验老师");
+    await click("#add-persona");
+    await set("#persona-prompt", "要求学生先辨认已知条件。");
+    await set("#tone-name", "短句");
+    await click("#add-tone");
+    await set("#tone-prompt", "每句话仅讲一个理由。");
+    await wait(
+      "id('effective-prompt').value.includes('每句话仅讲一个理由。')",
+      "Prompt preview stale",
+    );
+    const exactPrompt = await evaluate("id('effective-prompt').value");
     await click("[data-tab=voice]");
     await set("[name=voice]", "fixture-voice");
     await set("[name=rate]", "1.2");
@@ -80,7 +122,28 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     await click("[data-tab=api]");
     for (const type of ["chat", "asr", "tts"]) {
       await set("#api-service", type);
+      assert.equal(
+        await evaluate("id('api-url').value"),
+        "https://api.deepseek.com" +
+          {
+            chat: "/chat/completions",
+            asr: "/v1/tools/asr",
+            tts: "/v1/tools/tts",
+          }[type],
+      );
+      await wait(
+        "id('api-key').value.startsWith('•')",
+        "Project key not masked",
+      );
+      if (type !== "chat")
+        assert(await evaluate("id('api-model').value.includes('服务内置')"));
+      await click("#reveal-key");
+      await wait(
+        "id('api-key').type==='text' && id('api-key').value.length>12 && !id('api-key').value.includes('•')",
+        "Project key not available on explicit reveal",
+      );
       await set("#api-url", url);
+      assert.equal(await evaluate("id('api-key').value.length"), 0);
       await set("#api-model", "fixture-" + type);
       await set("#api-key", "fixture-only");
       await click("#check-api");
@@ -110,7 +173,21 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       "document.querySelector('.message.assistant')?.textContent.includes('等号左边') && !pending",
       "Real text request did not reach conversation",
     );
-    await set("#prompt", "为什么？");
+    await evaluate(`(async () => {
+      const c=document.createElement("canvas"); c.width=20;c.height=20;
+      const blob=await new Promise(r=>c.toBlob(r));
+      const dt=new DataTransfer();dt.items.add(new File([blob],"作业.png",{type:"image/png"}));
+      dt.items.add(new File(["已知条件 alpha=2"],"题干.txt",{type:"text/plain"}));
+      dt.items.add(new File([${JSON.stringify(worksheetPDF())}],"扫描试卷.pdf",{type:"application/pdf"}));
+      id("file-picker").files=dt.files;id("file-picker").dispatchEvent(new Event("change"));
+    })()`);
+    await wait("draftFiles.length===3", "Attachments were not imported");
+    await set("#prompt", String.raw`**为什么** $\ce{H2O}$ 和 \(x^2\)？`);
+    await click("#toggle-preview");
+    assert.equal(
+      await evaluate("id('draft-preview').querySelectorAll('.katex').length"),
+      2,
+    );
     await click("#send");
     await wait(
       "document.querySelectorAll('.message.assistant').length===2 && !pending",
@@ -120,6 +197,23 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       calls.filter((c) => c.path.endsWith("completions")).at(-1).body,
     );
     assert.equal(last.model, "fixture-chat");
+    assert.equal(last.messages[0].content, exactPrompt);
+    assert.equal(
+      last.messages.at(-1).content.filter((p) => p.type === "image_url").length,
+      2,
+    );
+    assert(
+      last.messages
+        .at(-1)
+        .content.some((p) => p.text?.includes("已知条件 alpha=2")),
+    );
+    await wait(
+      "document.querySelectorAll('.message.user .file-chip').length===3 && document.querySelector('.message.assistant .katex')",
+      "Message math or attachment missing",
+    );
+    await click(".message.user .file-chip");
+    await wait("id('file-view').open", "Attachment viewer not available");
+    await click("#close-file");
     assert(last.messages[0].content.includes("先看符号"));
     assert(last.messages.some((m) => m.role === "assistant"));
     await click("#menu");
@@ -128,6 +222,21 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     await click(".history-link");
     assert.equal(
       await evaluate("document.querySelectorAll('.message.assistant').length"),
+      2,
+    );
+    await set("#prompt", "刚才那张图呢？");
+    await click("#send");
+    await wait(
+      "!pending && document.querySelectorAll('.message.assistant').length===3",
+      "Follow-up for upload missing",
+    );
+    const priorFileTurn = JSON.parse(
+      calls.filter((c) => c.path.endsWith("completions")).at(-1).body,
+    ).messages;
+    assert.equal(
+      priorFileTurn
+        .find((m) => m.role === "user" && Array.isArray(m.content))
+        ?.content.filter((p) => p.type === "image_url").length,
       2,
     );
     await set("#prompt", "延迟反馈");
@@ -154,6 +263,9 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       await evaluate("id('toggle-camera').getAttribute('aria-pressed')"),
       "true",
     );
+    await evaluate(
+      'importFiles([new File(["现场材料"],"补充.txt",{type:"text/plain"})])',
+    );
     await set("#prompt", "我指的这一行呢？");
     await click("#send");
     await wait(
@@ -167,6 +279,13 @@ export async function workspaceChecks(evaluate, until, screenshot) {
       vision.messages.at(-1).content.filter((p) => p.type === "image_url")
         .length,
       2,
+    );
+    assert(
+      vision.messages.at(-1).content.some((p) => p.text?.includes("现场材料")),
+    );
+    await wait(
+      "id('messages').querySelectorAll('.file-chip').length===3",
+      "Missing live attachments",
     );
     await click("#toggle-camera");
     await wait(
@@ -194,7 +313,7 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     await wait("!id('camera-video').hidden", "Camera did not reopen");
     await click("#end-live");
     await wait(
-      "id('camera-panel').hidden && id('status').textContent==='学习已结束'",
+      "id('camera-panel').hidden && id('status').textContent===''",
       "Live session did not stop",
     );
     await evaluate("location.reload()");
@@ -207,6 +326,21 @@ export async function workspaceChecks(evaluate, until, screenshot) {
     assert.equal(
       await evaluate("document.querySelectorAll('.message.assistant').length"),
       2,
+    );
+    await wait(
+      "id('messages').querySelectorAll('.file-chip').length===3",
+      "Attachments lost after restart",
+    );
+    await click("#menu");
+    await click(".history-more");
+    await click(".history-actions button");
+    assert.equal(await evaluate("storedChats().length"), 1);
+    assert.equal(await evaluate("current.messages.length"), 0);
+    await click("#profile");
+    await click("[data-tab=chat]");
+    assert.equal(
+      await evaluate("id('tone-prompt').value"),
+      "每句话仅讲一个理由。",
     );
     console.log(
       "Workspace verified: chat, cancellation, persistence, all settings, three API routes, native device controls, and live text with ROI.",
@@ -245,7 +379,7 @@ export async function deviceChecks(evaluate, until) {
     "!id('camera-video').hidden && !id('live-note').disabled",
     "Native devices did not open",
   );
-  const first = await evaluate("id('view-badge').title");
+  const first = await evaluate("id('camera-video').title");
   assert.match(first, /C920/);
   await click("toggle-mic");
   await wait(
@@ -253,7 +387,8 @@ export async function deviceChecks(evaluate, until) {
     "Microphone did not close",
   );
   async function changeCamera(pattern) {
-    await click("top-settings");
+    await click("menu");
+    await click("profile");
     await wait(
       "!document.querySelector('[name=camera]').disabled && document.querySelector('[name=camera]').options.length>1",
       "Could not enumerate cameras",
@@ -263,7 +398,7 @@ export async function deviceChecks(evaluate, until) {
     );
     assert(chosen, "Camera missing: " + pattern);
     await wait(
-      "id('view-badge').title===" +
+      "id('camera-video').title===" +
         JSON.stringify(chosen) +
         " && !id('camera-video').hidden",
       "Could not switch to " + chosen,
@@ -276,7 +411,7 @@ export async function deviceChecks(evaluate, until) {
   await wait("!id('live-note').disabled", "Microphone did not reopen");
   await click("end-live");
   await wait(
-    "id('camera-panel').hidden && id('status').textContent==='学习已结束'",
+    "id('camera-panel').hidden && id('status').textContent===''",
     "Devices did not stop",
   );
   console.log("Native device settings:", first, "→", second, "→", first);

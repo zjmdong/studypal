@@ -1,4 +1,4 @@
-use crate::cloud::{Cloud, Scene, Turn};
+use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene, Turn};
 use crate::{chat::root, options::Options};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -20,6 +20,8 @@ pub struct Sessions(Mutex<Option<Running>>);
 struct SensorCommand {
     action: String,
     value: String,
+    #[serde(skip)]
+    attachments: Vec<Attachment>,
     #[serde(skip)]
     turn: u32,
 }
@@ -56,7 +58,7 @@ pub struct LiveOptions {
     microphone: String,
     camera_off: bool,
     mic_off: bool,
-    history: Vec<(String, String)>,
+    history: Vec<Previous>,
 }
 
 pub(crate) fn worker(script: &str) -> Result<Command, String> {
@@ -178,6 +180,7 @@ pub async fn sensor_command(
     turn: u32,
     action: String,
     value: Option<String>,
+    attachments: Option<Vec<Attachment>>,
 ) -> Result<(), String> {
     if ![
         "ask",
@@ -196,7 +199,10 @@ pub async fn sensor_command(
     }
     let lock = state.0.lock().await;
     let running = lock.as_ref().filter(|r| r.id == id).ok_or("会话已结束")?;
+    let attachments = attachments.unwrap_or_default();
+    validate_attachments(&attachments).map_err(|e| e.to_string())?;
     let command = SensorCommand {
+        attachments,
         action,
         value: value.unwrap_or_default(),
         turn,
@@ -220,18 +226,19 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: ([String; 2], Vec<(String, String)>),
+    context: ([String; 2], Vec<Previous>),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
     let mut input = child.stdin.take().context("无法控制麦克风")?;
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
-    let mut jobs = JoinSet::new();
+    let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
     let (names, mut history) = context;
     history.drain(..history.len().saturating_sub(5));
     let mut page_id = 0;
     let mut typed_reply = false;
+    let mut typed_files = std::collections::VecDeque::new();
     let result:Result<()> = async {
         loop {
             tokio::select! {
@@ -241,6 +248,7 @@ async fn run(
                         let mut line=serde_json::to_vec(&command)?;
                         line.push(b'\n');
                         input.write_all(&line).await?;
+                        if command.action == "text" && !command.value.trim().is_empty() { typed_files.push_back(command.attachments); }
                     }
                 }
                 Some(result) = jobs.join_next(), if !jobs.is_empty() => {
@@ -248,6 +256,7 @@ async fn run(
                         if tag != turn { continue; }
                         match result {
                             Ok(Some(pair)) => {
+                                if !pair.2.is_empty() { for old in &mut history { old.2.clear(); } }
                                 history.push(pair);
                                 if history.len()>5 { history.remove(0); }
                                 notify(app,id,turn,"complete",json!({}));
@@ -272,7 +281,8 @@ async fn run(
                             jobs.abort_all();
                             turn+=1;
                             typed_reply=true;
-                            let scene:Scene=serde_json::from_value(data["scene"].clone())?;
+                            let mut scene:Scene=serde_json::from_value(data["scene"].clone())?;
+                            scene.attachments=typed_files.pop_front().unwrap_or_default();
                             if page_id!=0 && scene.page_id!=0 && page_id!=scene.page_id {history.clear();}
                             page_id=scene.page_id;
                             let question=data["text"].as_str().unwrap_or("").to_owned();
@@ -283,7 +293,7 @@ async fn run(
                             let tag=turn;
                             jobs.spawn(async move {
                                 let answer=client.reply(&question,&scene,&prior,true,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
-                                (tag,answer.map(|a| Some((question,a))))
+                                (tag,answer.map(|a| Some(Previous::with_scene(question, a, &scene))))
                             });
                         }
                         "mic_off" if !typed_reply => {

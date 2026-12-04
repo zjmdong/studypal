@@ -1,5 +1,5 @@
 use crate::{
-    cloud::{Cloud, Scene},
+    cloud::{Attachment, Cloud, Previous, Scene},
     options::Options,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -29,8 +29,10 @@ pub async fn cancel_text(state: State<'_, TextJobs>, id: u32) -> Result<(), Stri
 pub struct Question {
     pub id: u32,
     pub question: String,
-    pub history: Vec<(String, String)>,
+    pub history: Vec<Previous>,
     pub speak: bool,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     pub options: Options,
 }
 #[tauri::command]
@@ -50,7 +52,10 @@ pub async fn ask_text(
             old.cancel();
         }
     }
-    let scene = Scene::default();
+    let scene = Scene {
+        attachments: request.attachments,
+        ..Default::default()
+    };
     let history = &request.history[request.history.len().saturating_sub(10)..];
     let result = tokio::select! {
         _=token.cancelled()=>Ok(()),
@@ -84,4 +89,59 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
         .check(&service)
         .await
         .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn preview_instruction(options: Options) -> String {
+    crate::cloud::system_instruction(&options)
+}
+
+#[tauri::command]
+pub fn project_key(reveal: bool) -> String {
+    crate::cloud::key(root())
+        .map(|key| {
+            if reveal {
+                key
+            } else {
+                "••••••••••••".into()
+            }
+        })
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn pdf_pages(data: String) -> Result<Vec<String>, String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    if data.len() > 14 * 1024 * 1024 {
+        return Err("PDF 最大为 10 MB".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "文件内容无效")?;
+    let mut child = crate::session::worker("pdf_pages.py")?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| "无法启动 PDF 读取器")?;
+    let mut input = child.stdin.take().ok_or("无法读取附件")?;
+    input
+        .write_all(&bytes)
+        .await
+        .map_err(|_| "请运行 desktop/setup.ps1 安装 PDF 读取器")?;
+    drop(input);
+    let output = child.wait_with_output().await.map_err(|_| "无法解析 PDF")?;
+    let value: Value =
+        serde_json::from_slice(&output.stdout).map_err(|_| "无法解析 PDF，请检查本机 PDF 依赖")?;
+    if let Some(err) = value["error"].as_str() {
+        return Err(err.to_owned());
+    }
+    serde_json::from_value(value["pages"].clone()).map_err(|_| "PDF 页面无效".into())
+}
+
+#[tauri::command]
+pub fn open_chat_link(href: String) -> Result<(), String> {
+    let url = reqwest::Url::parse(&href).map_err(|_| "链接格式无效")?;
+    if !matches!(url.scheme(), "https" | "http") || url.host().is_none() {
+        return Err("仅支持网页链接".into());
+    }
+    open::that_detached(url.as_str()).map_err(|_| "无法打开系统浏览器".into())
 }

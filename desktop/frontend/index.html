@@ -7,6 +7,9 @@
     <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="vendor/reader.css" />
+    <script defer src="vendor/reader.js"></script>
+    <script defer src="attachments.js"></script>
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
     <script defer src="settings.js"></script>
@@ -15,39 +18,26 @@
   <body>
     <div id="app" class="app">
       <header class="topbar">
-        <div class="group">
-          <button
-            class="icon-btn"
-            id="menu"
-            aria-label="打开侧边栏"
-            aria-controls="sidebar"
-            aria-expanded="false"
-            title="对话记录"
-          >
-            <i data-icon="panel"></i>
-          </button>
-          <div class="brand">
-            <img
-              class="light-logo"
-              src="assets/logo-primary.svg"
-              alt="StudyPal"
-            /><img
-              class="dark-logo"
-              src="assets/logo-reverse.svg"
-              alt="StudyPal"
-            />
-          </div>
-        </div>
-        <div class="group head-end">
-          <span id="mode-label">聊天</span><span class="divider-v"></span
-          ><button
-            class="icon-btn"
-            id="top-settings"
-            aria-label="打开设置"
-            title="设置"
-          >
-            <i data-icon="settings"></i>
-          </button>
+        <button
+          class="icon-btn"
+          id="menu"
+          aria-label="打开侧边栏"
+          aria-controls="sidebar"
+          aria-expanded="false"
+          title="对话记录"
+        >
+          <i data-icon="panel"></i>
+        </button>
+        <div class="brand">
+          <img
+            class="light-logo"
+            src="assets/logo-primary.svg"
+            alt="StudyPal"
+          /><img
+            class="dark-logo"
+            src="assets/logo-reverse.svg"
+            alt="StudyPal"
+          />
         </div>
       </header>
       <div class="drawer-scrim" id="scrim" hidden></div>
@@ -64,12 +54,10 @@
         <h2>对话记录</h2>
         <nav id="history" aria-label="历史对话"></nav>
         <div class="side-bottom">
-          <button id="side-settings"><i data-icon="settings"></i>设置</button
-          ><button id="profile">
+          <button id="profile" aria-label="用户设置" title="设置">
             <span class="avatar" id="avatar">我</span
-            ><span
-              ><b id="profile-name">本地用户</b><small>本机档案</small></span
-            ><i data-icon="chevron"></i>
+            ><span><b id="profile-name">本地用户</b></span
+            ><i data-icon="settings"></i>
           </button>
         </div>
       </aside>
@@ -102,9 +90,6 @@
               <p id="camera-help"></p>
               <button type="button" id="show-paper">查看示例题面</button>
             </div>
-            <span class="view-badge" id="view-badge" hidden
-              ><i></i><span id="tracking">实时预览</span></span
-            >
           </div>
           <div class="audio-line">
             <span class="mic-state"
@@ -143,7 +128,7 @@
         <section id="chat" class="chat" aria-label="与小派对话">
           <div class="chat-top" id="conversation-head" hidden>
             <h2 id="conversation-title">学习对话</h2>
-            <span id="chat-state"></span>
+            <span id="status" role="status"></span>
           </div>
           <div class="welcome" id="welcome">
             <div class="hero-mark">
@@ -170,11 +155,36 @@
                 placeholder="把你卡住的那一步告诉我…"
                 enterkeyhint="send"
               ></textarea>
+              <div id="draft-preview" class="rich-text" hidden></div>
+              <div id="draft-files" class="attachments" hidden></div>
               <div class="compose-tools">
+                <input
+                  type="file"
+                  id="file-picker"
+                  accept="image/png,image/jpeg,image/webp,.txt,.md,.csv,.pdf"
+                  multiple
+                  hidden
+                />
+                <button
+                  type="button"
+                  class="icon-btn"
+                  id="attach"
+                  aria-label="添加图片或文件"
+                  title="添加图片、PDF 或文本文件"
+                >
+                  <i data-icon="plus"></i>
+                </button>
                 <button id="start-live" class="start-live" type="button">
-                  <i data-icon="live"></i>开始学习</button
+                  <i data-icon="camera"></i>开始学习</button
                 ><button type="button" class="start-live" id="live-note" hidden>
                   <i data-icon="mic"></i>直接提问</button
+                ><button
+                  id="toggle-preview"
+                  class="preview-toggle"
+                  type="button"
+                  hidden
+                >
+                  预览</button
                 ><button
                   id="send"
                   class="send"
@@ -196,7 +206,6 @@
                 <i data-icon="pen"></i>换一道练习
               </button>
             </div>
-            <p id="status" class="demo-note" role="status"></p>
           </div>
         </section>
       </main>
@@ -261,22 +270,48 @@
             <p class="section-note">给小派选一种辅导方式，留下你的学习习惯。</p>
             <label class="setting"
               ><span>AI 人格</span
-              ><select name="persona">
-                <option>启发式老师</option>
-                <option>同桌学伴</option>
-                <option>严谨教练</option>
-              </select></label
-            >
+              ><select name="persona"></select
+            ></label>
+            <div class="prompt-editor">
+              <input
+                id="persona-name"
+                maxlength="32"
+                placeholder="新人格名称"
+                aria-label="新人格名称"
+              />
+              <button class="secondary" type="button" id="add-persona">
+                新增人格
+              </button>
+            </div>
+            <label class="stack"
+              ><span>人格提示词</span
+              ><textarea
+                id="persona-prompt"
+                rows="2"
+                maxlength="2400"
+              ></textarea>
+            </label>
             <label class="setting"
               ><span>交流性格</span
-              ><select name="tone">
-                <option>耐心温和</option>
-                <option>轻松活泼</option>
-                <option>简洁直接</option>
-              </select></label
-            >
+              ><select name="tone"></select
+            ></label>
+            <div class="prompt-editor">
+              <input
+                id="tone-name"
+                maxlength="32"
+                placeholder="新性格名称"
+                aria-label="新性格名称"
+              />
+              <button class="secondary" type="button" id="add-tone">
+                新增性格
+              </button>
+            </div>
             <label class="stack"
-              ><span>系统提示词</span
+              ><span>性格提示词</span
+              ><textarea id="tone-prompt" rows="2" maxlength="2400"></textarea>
+            </label>
+            <label class="stack"
+              ><span>额外辅导要求</span
               ><textarea
                 name="systemPrompt"
                 rows="3"
@@ -292,6 +327,10 @@
                 maxlength="1600"
                 placeholder="例如：先举例，再给公式。"
               ></textarea>
+            </label>
+            <label class="stack"
+              ><span>实际发送的系统提示词</span
+              ><textarea id="effective-prompt" rows="8" readonly></textarea>
             </label>
           </section>
           <section data-page="voice" hidden>
@@ -354,7 +393,7 @@
               </select></label
             >
             <label class="stack"
-              ><span>Base URL</span
+              ><span>请求地址（也可填写 Base URL）</span
               ><input
                 id="api-url"
                 type="url"
@@ -423,6 +462,13 @@
           ><button class="primary" id="save-settings">保存设置</button>
         </footer>
       </div>
+    </dialog>
+    <dialog id="file-view" aria-labelledby="file-title">
+      <header>
+        <b id="file-title"></b
+        ><button type="button" id="close-file" aria-label="关闭附件">×</button>
+      </header>
+      <div id="file-content"></div>
     </dialog>
     <div id="toast" class="toast" role="status" hidden></div>
   </body>
