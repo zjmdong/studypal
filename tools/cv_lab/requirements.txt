@@ -1,0 +1,7 @@
+# Tested with 64-bit CPython 3.11 on Windows
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+onnxruntime==1.32.0
+cv2-enumerate-cameras==1.4.0
+Pillow==13.0.0
