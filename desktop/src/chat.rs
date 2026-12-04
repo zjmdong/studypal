@@ -10,7 +10,21 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 pub fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        static INSTALL_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        INSTALL_DIR.get_or_init(|| {
+            std::env::current_exe()
+                .expect("StudyPal executable path")
+                .parent()
+                .expect("StudyPal installation directory")
+                .to_owned()
+        })
+    }
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    {
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+    }
 }
 #[derive(Default)]
 pub struct TextJobs(Mutex<Option<(u32, CancellationToken)>>);

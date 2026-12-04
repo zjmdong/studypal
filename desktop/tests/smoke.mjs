@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
@@ -50,9 +50,10 @@ if (!["hardware", "devices", "text", "fps"].includes(lang))
   });
 if (lang === "follow")
   env.STUDYPAL_TEST_FOLLOW_WAV = resolve(dir, "follow.wav");
-const app = spawn(resolve(root, "desktop/target/debug/studypal.exe"), [], {
+const executable = process.env.STUDYPAL_TEST_EXE || resolve(root, "desktop/target/debug/studypal.exe");
+const app = spawn(executable, [], {
   env,
-  cwd: root,
+  cwd: process.env.STUDYPAL_TEST_EXE ? dirname(executable) : root,
   windowsHide: true,
   stdio: "ignore",
 });

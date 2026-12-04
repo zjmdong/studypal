@@ -246,6 +246,8 @@ const english = {
   "没有听清问题，可以再叫我。": "I didn’t catch that. You can call me again.",
   "请先按 desktop/README.md 安装本地采集依赖":
     "Install the capture dependencies following desktop/README.md.",
+  "安装包的采集组件缺失，请重新安装 StudyPal。":
+    "The capture runtime is missing. Reinstall StudyPal.",
   "无法枚举采集设备，请检查本地依赖":
     "Couldn’t list devices. Check the local dependencies.",
   设备列表格式无效: "Invalid device list.",

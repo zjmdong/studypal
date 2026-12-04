@@ -5,10 +5,10 @@ edition = "2021"
 default-run = "studypal"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = "2"
+tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["macros", "sync", "process", "io-util", "time", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 serde = { version = "1", features = ["derive"] }

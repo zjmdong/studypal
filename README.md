@@ -1,6 +1,14 @@
 # StudyPal
 
-Windows 桌面版提供文字聊天和实时纸上辅导。可以直接输入问题，或点「开始学习」，指着试卷说「小派，这一步怎么来的？」。左侧可查看摄像头和本轮选图，右侧显示对话。双击 [启动 StudyPal](desktop/start.cmd) 打开应用。首次安装、服务配置和复测命令见 [桌面开发说明](desktop/README.md)。
+Windows 桌面版支持文字聊天和实时纸上辅导。点击「开始学习」，指着试卷说「小派，这一步怎么来的？」即可提问。纸面和指尖局部图会作为附件保存在对应消息上方。
+
+## 安装 Windows 版
+
+从 [GitHub Releases](https://github.com/zjmdong/studypal/releases/latest) 下载 Windows x64 的 `-setup.exe`，双击后按向导安装。安装包包含采集运行时、纸面检测和双语唤醒模型。首次安装若缺少 Microsoft Edge WebView2，安装程序会联网补装。
+
+云端问答需要自己的 API Key。可在 Windows 用户环境变量中设置 `DEEPSEEK_API_KEY` 后重新启动 StudyPal，或在「设置 → API 配置」为相应服务填写密钥。运行时手动填写的密钥仅在当前窗口有效。
+
+从源码启动、构建安装包和运行回归测试的步骤见[桌面开发说明](desktop/README.md)。
 
 StudyPal 是陪学生在纸上做题的语音 AI 老师。学生低头写题，指着纸上的一处问“老师，这一步是怎么来的？”，音箱就针对眼前这一步给出提示。学生可以继续写、追问或打断，全程都能把注意力留在纸上。
 

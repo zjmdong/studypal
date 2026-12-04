@@ -62,18 +62,29 @@ pub struct LiveOptions {
 }
 
 pub(crate) fn worker(script: &str) -> Result<Command, String> {
-    let python = root().join(if cfg!(windows) {
+    let packaged = cfg!(all(windows, not(debug_assertions)));
+    let runtime = if packaged {
+        root().join("runtime")
+    } else {
+        root().to_owned()
+    };
+    let python = runtime.join(if packaged {
+        "python/studypal-sensors.exe"
+    } else if cfg!(windows) {
         ".venv/Scripts/python.exe"
     } else {
         ".venv/bin/python"
     });
     if !python.is_file() {
+        if packaged {
+            return Err("安装包的采集组件缺失，请重新安装 StudyPal。".into());
+        }
         return Err("请先按 desktop/README.md 安装本地采集依赖".into());
     }
     let mut cmd = Command::new(python);
-    cmd.arg("-u")
-        .arg(root().join("desktop/sensors").join(script))
-        .current_dir(root())
+    cmd.args(["-B", "-X", "utf8", "-u"])
+        .arg(runtime.join("desktop/sensors").join(script))
+        .current_dir(runtime)
         .env("PYTHONUTF8", "1")
         .env_remove("DEEPSEEK_API_KEY")
         .kill_on_drop(true);
