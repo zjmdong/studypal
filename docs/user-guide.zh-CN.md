@@ -17,7 +17,7 @@
 1. 从[最新版本](https://github.com/zjmdong/studypal/releases/latest)下载 `StudyPal_<版本>_x64-setup.exe`。
 2. 可选：用发布说明里的 SHA-256 校验文件：
    ```powershell
-   Get-FileHash .\StudyPal_0.1.9_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.10_x64-setup.exe -Algorithm SHA256
    ```
 3. 双击安装。安装程序需要管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时、纸面检测模型和双语唤醒模型，无需另外下载；只有极少数缺少 Microsoft Edge WebView2 的电脑会联网补装。
 
@@ -33,12 +33,16 @@ StudyPal 使用三项由你自己掌控的云端服务：
 | 服务 | 作用 | 默认 |
 | --- | --- | --- |
 | **对话模型** | 阅读问题和纸面图片，写出回答 | DeepSeek，`https://api.deepseek.com` |
-| **语音识别（ASR）** | 把你说的问题转成文字 | DeepSeek 语音工具 |
-| **语音合成（TTS）** | 把回答读出来 | DeepSeek 语音工具 |
+| **语音识别（ASR）** | 把你说的问题转成文字 | DeepSeek 语音工具，也可选智谱、硅基流动、阿里云百炼、火山引擎 / 豆包 |
+| **语音合成（TTS）** | 把回答读出来 | DeepSeek 语音工具，也可选以上任一服务商 |
 
 ### 使用 DeepSeek（最快）
 
 打开 **设置 → API 配置**，在对话模型的 **API Key** 中粘贴密钥，点击 **保存设置**。也可以设置名为 `DEEPSEEK_API_KEY` 的 Windows *用户*环境变量，然后重新启动 StudyPal。
+
+### 选择语音服务商
+
+在 **设置 → API 配置** 中，可以为 **语音识别** 和 **语音合成** 分别选择服务商。选择后会自动填入地址和默认模型，填写对应的密钥后点击 **测试连接**（识别会上传一段内置录音，合成会朗读一个短句）。**语音和音色** 中的试听使用当前选中的合成服务。各服务商的模型、音色和开通要求见[语音服务与选型记录](speech-providers.md)。
 
 ### 使用其他服务商或本地服务
 

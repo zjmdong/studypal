@@ -2,11 +2,12 @@
 
 All notable changes to StudyPal are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
-## [0.1.9] - 2026-12-04
+## [0.1.10] - 2026-12-05
 
 First open-source release under the Apache License 2.0.
 
 ### Added
+- Independent speech recognition and speech synthesis providers: DeepSeek, Zhipu, SiliconFlow, Alibaba Cloud Bailian, Volcano Engine / Doubao or any compatible service, with presets for URL and model, connection tests and voice preview.
 - Point-to-ask: hold a finger on the paper for 1.5 s to start a question without a wake word; a gesture button turns it on and off.
 - Custom Chinese or English wake word, plus hands-free five-sample calibration for any wake word, stored per wake word and microphone.
 - Illustrated example worksheets on the start screen.
@@ -40,5 +41,5 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[0.1.9]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.9
+[0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10
 [0.1.0]: https://github.com/zjmdong/studypal/releases/tag/v0.1.0

@@ -29,7 +29,7 @@ body:
     attributes:
       label: StudyPal version · 版本
       description: Settings → About · 设置 → 关于
-      placeholder: "0.1.9"
+      placeholder: "0.1.10"
     validations:
       required: true
   - type: input

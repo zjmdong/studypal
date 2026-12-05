@@ -17,7 +17,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.1.9_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.10_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -33,12 +33,16 @@ StudyPal uses three cloud services you control:
 | Service | What it does | Default |
 | --- | --- | --- |
 | **Chat model** | Reads your question and the page images, writes the answer | DeepSeek, `https://api.deepseek.com` |
-| **Speech recognition (ASR)** | Turns your spoken question into text | DeepSeek speech tools |
-| **Speech synthesis (TTS)** | Reads the answer aloud | DeepSeek speech tools |
+| **Speech recognition (ASR)** | Turns your spoken question into text | DeepSeek speech tools — or Zhipu, SiliconFlow, Alibaba Cloud Bailian, Volcano Engine / Doubao |
+| **Speech synthesis (TTS)** | Reads the answer aloud | DeepSeek speech tools — or any of the providers above |
 
 ### Use DeepSeek (quickest)
 
 Open **Settings → API**, paste your key into **API Key** for the chat model and click **Save**. Alternatively set a Windows *user* environment variable named `DEEPSEEK_API_KEY` and restart StudyPal.
+
+### Choose speech providers
+
+In **Settings → API**, pick a provider separately for **Speech recognition** and **Speech synthesis**. Choosing a provider fills in its URL and default model; add that provider's key and click **Test connection** (recognition uploads a built-in clip, synthesis says a short phrase). **Settings → Voice** previews the voices of the selected synthesis service. Provider-specific models, voices and account requirements are listed in [speech providers](speech-providers.md) (Chinese).
 
 ### Use another provider or a local server
 

@@ -170,7 +170,7 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Text and image/PDF tutoring with rendered math
 - [x] Live paper tracking with fingertip pointing and dwell-to-ask
 - [x] Offline bilingual wake words and custom wake-word calibration
-- [x] Configurable chat / ASR / TTS endpoints
+- [x] Configurable chat / ASR / TTS endpoints, with presets for DeepSeek, Zhipu, SiliconFlow, Bailian and Doubao speech
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition
