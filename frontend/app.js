@@ -227,6 +227,7 @@ function renderGesture() {
   button.classList.toggle("device-off", !gestureWake);
   button.setAttribute("aria-pressed", String(gestureWake));
   button.title = tr(gestureWake ? "关闭指尖停留唤醒" : "开启指尖停留唤醒（1.5 秒）");
+  button.replaceChildren(icon(gestureWake ? "pointing" : "pointing-off"));
 }
 function renderSpeaker() {
   const button = id("toggle-tts");

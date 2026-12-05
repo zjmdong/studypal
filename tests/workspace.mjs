@@ -293,6 +293,8 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       "Live capture not ready",
     );
     await wait("ringProgress>0.15 && ringProgress<1", "Missing partial dwell ring");
+    const gestureIcon = () => evaluate("id('toggle-gesture').querySelector('path').getAttribute('d')");
+    const pointing = await gestureIcon();
     await screenshot("live");
     await wait("id('toggle-gesture').getAttribute('aria-pressed')==='true' && id('status').textContent==='聆听中'", "Pointing did not wake the voice input");
     await wait(
@@ -304,6 +306,14 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     assert.deepEqual(await evaluate("gestureEvents"), ["gesture"]);
     await click("#toggle-gesture");
     assert.equal(await evaluate("id('toggle-gesture').getAttribute('aria-pressed')"), "false");
+    const pointingOff = await gestureIcon();
+    assert.notEqual(pointingOff, pointing);
+    assert.equal(pointingOff, await evaluate("iconPaths['pointing-off']"));
+    await wait("ringProgress===null", "The pointing ring stayed active after the gesture toggle was switched off");
+    await screenshot("gesture-off");
+    await click("#toggle-gesture");
+    assert.equal(await gestureIcon(), pointing);
+    await click("#toggle-gesture");
     await click("#toggle-mic");
     await wait(
       "!id('toggle-mic').disabled && id('live-note').disabled",
@@ -387,6 +397,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     );
     assert.equal(await evaluate("id('toggle-tts').getAttribute('aria-pressed')"), "false");
     assert.equal(await evaluate("id('toggle-gesture').getAttribute('aria-pressed')"), "false");
+    assert.equal(await gestureIcon(), pointingOff);
     await click("#menu");
     await click(".history-link");
     assert.equal(
