@@ -7,10 +7,9 @@
 
 ### 指着那一步，开口问，就讲这一步。
 
-会看纸面的语音 AI 学习伙伴，陪你在纸上做题。Windows 桌面版。
+会看纸面的无感多模态 AI 学习伙伴，陪你在纸上做题。
 
 [![Release](https://img.shields.io/github/v/release/zjmdong/studypal?style=flat-square&color=398BFF&label=release)](https://github.com/zjmdong/studypal/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/zjmdong/studypal/total?style=flat-square&color=FF873D)](https://github.com/zjmdong/studypal/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#-安装)
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github)](https://github.com/zjmdong/studypal/stargazers)
@@ -19,7 +18,6 @@
 [![Tauri](https://img.shields.io/badge/Tauri%202-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)](https://opencv.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
-[![DeepSeek](https://img.shields.io/badge/DeepSeek-4D6BFE?style=flat-square)](https://www.deepseek.com/)
 
 [English](README.md) · **简体中文**
 
@@ -56,7 +54,7 @@
 <td valign="top">
 
 ### 🧮 公式看得清，也听得懂
-回答用 KaTeX 渲染公式；语音播报会像老师一样读出分式、导数和链式法则。
+回答用 KaTeX 渲染公式；语音播报会像老师一样读出分式、导数和各类公式。
 
 </td>
 <td valign="top">
@@ -94,12 +92,12 @@
 <td align="center"><sub>针对照片或 PDF 提问，公式用 KaTeX 渲染</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/welcome-zh.png" alt="中文界面"></td>
+<td><img src="docs/assets/bilingual.png" alt="首页，一半中文一半英文"></td>
 <td><img src="docs/assets/settings.png" alt="设置窗口"></td>
 </tr>
 <tr>
-<td align="center"><sub>完整的中英文界面</sub></td>
-<td align="center"><sub>选择设备、音色、老师风格和 API 服务</sub></td>
+<td align="center"><sub>整个界面可在中文和英文之间切换</sub></td>
+<td align="center"><sub>设置语言、设备、外观、语音和 API 服务</sub></td>
 </tr>
 </table>
 
@@ -175,7 +173,10 @@ setup.ps1            一站式构建、测试和打包脚本
 - [x] 可配置的对话、ASR、TTS 服务
 - [ ] 跨多行的连续手写推导
 - [ ] 错题回顾和跨次学习记忆
+- [ ] 实时情绪和专注度识别
+- [ ] 学习统计：学习时长、全程专注度和情绪曲线，让学生看见自己的努力
 - [ ] 签名安装包和自动更新
+- [ ] 支持 macOS
 - [ ] 更多语言和学科
 
 有想法？欢迎[提交功能建议](https://github.com/zjmdong/studypal/issues/new/choose)。

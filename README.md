@@ -7,10 +7,9 @@
 
 ### Point at the step. Ask out loud. Get a hint for *that* step.
 
-A voice-first AI tutor for Windows that looks at the paper you are working on.
+A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 
 [![Release](https://img.shields.io/github/v/release/zjmdong/studypal?style=flat-square&color=398BFF&label=release)](https://github.com/zjmdong/studypal/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/zjmdong/studypal/total?style=flat-square&color=FF873D)](https://github.com/zjmdong/studypal/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#-installation)
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github)](https://github.com/zjmdong/studypal/stargazers)
@@ -19,7 +18,6 @@ A voice-first AI tutor for Windows that looks at the paper you are working on.
 [![Tauri](https://img.shields.io/badge/Tauri%202-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)](https://opencv.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
-[![DeepSeek](https://img.shields.io/badge/DeepSeek-4D6BFE?style=flat-square)](https://www.deepseek.com/)
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -56,7 +54,7 @@ Say **“小派”** or **“Hey Pal”** — or train your own wake word with f
 <td valign="top">
 
 ### 🧮 Math that reads well — and sounds right
-Answers render with KaTeX, and the speech engine reads fractions, derivatives and chain rules the way a teacher would say them.
+Answers render with KaTeX, and the speech engine reads fractions, derivatives and formulas the way a teacher would say them.
 
 </td>
 <td valign="top">
@@ -94,12 +92,12 @@ Camera and microphone are processed locally. Only the question and the relevant 
 <td align="center"><sub>Ask about a photo or PDF, get math rendered with KaTeX</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/welcome-en.png" alt="English interface"></td>
+<td><img src="docs/assets/bilingual.png" alt="Start screen, half in Chinese and half in English"></td>
 <td><img src="docs/assets/settings.png" alt="Settings dialog"></td>
 </tr>
 <tr>
-<td align="center"><sub>Full Chinese and English interface</sub></td>
-<td align="center"><sub>Pick devices, voice, tutor style and API endpoints</sub></td>
+<td align="center"><sub>Switch the whole interface between Chinese and English</sub></td>
+<td align="center"><sub>Settings for language, devices, appearance, voice and API services</sub></td>
 </tr>
 </table>
 
@@ -175,7 +173,10 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Configurable chat / ASR / TTS endpoints
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
+- [ ] Real-time emotion and focus recognition
+- [ ] Study statistics: time spent, focus over the session and mood curves, so students can see their own effort
 - [ ] Signed installer and automatic updates
+- [ ] macOS support
 - [ ] More languages and subjects
 
 Have an idea? [Open a feature request](https://github.com/zjmdong/studypal/issues/new/choose).
