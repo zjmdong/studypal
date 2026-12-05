@@ -165,6 +165,16 @@
             >
               <i data-icon="mic"></i>
             </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
+              aria-label="朗读回复"
+              aria-pressed="true"
+              class="control"
+              id="toggle-tts"
+              title="关闭回复朗读"
+              type="button"
+            >
+              <i data-icon="volume"></i>
+            </md-filled-tonal-icon-button>
             <md-filled-tonal-button
               class="end-call"
               id="end-live"
@@ -218,7 +228,6 @@
                   placeholder="把你卡住的那一步告诉我…"
                   rows="1"
                 ></textarea>
-                <div class="rich-text" hidden id="draft-preview"></div>
                 <div class="attachments" hidden id="draft-files"></div>
                 <div class="compose-tools">
                   <input
@@ -281,14 +290,6 @@
                   >
                     <i data-icon="mic"></i>
                   </md-filled-tonal-icon-button>
-                  <md-text-button
-                    class="preview-toggle"
-                    hidden
-                    id="toggle-preview"
-                    type="button"
-                  >
-                    预览
-                  </md-text-button>
                   <md-filled-icon-button
                     aria-label="发送消息"
                     class="send"

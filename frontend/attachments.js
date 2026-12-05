@@ -161,13 +161,11 @@ function showMessageFiles(node, refs) {
 }
 let draftFiles = [],
   draftGeneration = 0,
-  importing = 0,
-  previewDraft = false;
+  importing = 0;
 function clearDraft() {
   draftFiles = [];
   draftGeneration++;
   importing = 0;
-  previewDraft = false;
   paintDraft();
 }
 function paintDraft() {
@@ -193,13 +191,6 @@ function paintDraft() {
     list.append(wrapper);
   }
   list.hidden = !draftFiles.length;
-  const hasText = !!id("prompt").value.trim();
-  if (!hasText) previewDraft = false;
-  id("toggle-preview").hidden = !hasText;
-  id("toggle-preview").textContent = tr(previewDraft ? "编辑" : "预览");
-  id("prompt").hidden = previewDraft;
-  id("draft-preview").hidden = !previewDraft;
-  if (previewDraft) renderRichText(id("draft-preview"), id("prompt").value);
 }
 async function importFiles(files) {
   const generation = draftGeneration;
@@ -283,11 +274,6 @@ function wireAttachments() {
       importFiles(Array.from(e.clipboardData.files));
     }
   });
-  id("toggle-preview").onclick = () => {
-    previewDraft = !previewDraft;
-    paintDraft();
-    if (!previewDraft) id("prompt").focus();
-  };
   id("close-file").onclick = () => id("file-view").close();
   id("file-view").addEventListener("close", () =>
     id("file-content").replaceChildren(),

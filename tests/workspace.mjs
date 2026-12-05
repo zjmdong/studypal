@@ -32,6 +32,8 @@ function worksheetPDF() {
 // user-configurable protocols locally, including the authenticated request bodies.
 export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
   const calls = [];
+  const speechRequests = () => calls.filter(c => c.path === "/v1/audio/speech").length;
+  let holdSpeech = false, speechClosed = false;
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -48,6 +50,11 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     }
     if (req.url === "/v1/audio/speech") {
       res.setHeader("Content-Type", "audio/pcm");
+      if (holdSpeech) {
+        res.once("close", () => { speechClosed = true; });
+        res.write(Buffer.alloc(96000));
+        return;
+      }
       res.end(Buffer.alloc(9600));
       return;
     }
@@ -58,14 +65,14 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     const input = JSON.parse(body);
     if (JSON.stringify(input.messages.at(-1)).includes("延迟反馈"))
       await delay(1500);
-    const reply = JSON.stringify({
-      sentences: [
+    const sentences = [
         {
           display: "先看**等号左边**。$\\frac{a}{b}$",
           speech: "先看等号左边。",
         },
-      ],
-    });
+    ];
+    if (holdSpeech) sentences.push({ display: "再看右边。", speech: "再看右边。" });
+    const reply = JSON.stringify({ sentences });
     const delta = JSON.stringify({ choices: [{ delta: { content: reply } }] });
     res.setHeader("Content-Type", "text/event-stream");
     res.end("data: " + delta + "\n\ndata: [DONE]\n\n");
@@ -205,11 +212,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     })()`);
     await wait("draftFiles.length===3", "Attachments were not imported");
     await set("#prompt", String.raw`**为什么** $\ce{H2O}$ 和 \(x^2\)？`);
-    await click("#toggle-preview");
-    assert.equal(
-      await evaluate("id('draft-preview').querySelectorAll('.katex').length"),
-      2,
-    );
+    assert.ok(await evaluate("!id('toggle-preview') && !id('prompt').hidden"));
     await click("#send");
     await wait(
       "document.querySelectorAll('.message.assistant').length===2 && !pending",
@@ -219,6 +222,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       calls.filter((c) => c.path.endsWith("completions")).at(-1).body,
     );
     assert.equal(last.model, "fixture-chat");
+    assert.equal(await evaluate("[...document.querySelectorAll('.message.user')].at(-1).querySelectorAll('.katex').length"), 2);
     assert.equal(last.messages[0].content, exactPrompt);
     assert.equal(
       last.messages.at(-1).content.filter((p) => p.type === "image_url").length,
@@ -301,6 +305,9 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     await evaluate(
       'importFiles([new File(["现场材料"],"补充.txt",{type:"text/plain"})])',
     );
+    assert.equal(await evaluate("id('toggle-tts').getAttribute('aria-pressed')"), "true");
+    await click("#toggle-tts");
+    const mutedRequests = speechRequests();
     await set("#prompt", "我指的这一行呢？");
     await click("#send");
     await wait(
@@ -310,6 +317,8 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     const vision = JSON.parse(
       calls.filter((c) => c.path.endsWith("completions")).at(-1).body,
     );
+    assert.equal(speechRequests(), mutedRequests);
+    assert.equal(await evaluate("player.sources.size"), 0);
     assert.equal(
       vision.messages.at(-1).content.filter((p) => p.type === "image_url")
         .length,
@@ -329,12 +338,21 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     );
     await click("#show-paper");
     await wait("!id('paper-demo').hidden", "Missing sample");
+    await click("#toggle-tts");
+    holdSpeech = true;
     await set("#prompt", "示例上是什么？");
     await click("#send");
+    await wait("player.sources.size>0", "Spoken replies did not resume");
+    await click("#toggle-tts");
+    assert.equal(await evaluate("player.sources.size"), 0);
     await wait(
       "document.querySelectorAll('.message.assistant').length===2 && !pending",
       "No sample response",
     );
+    await until(() => speechClosed, 3000, "Muting did not cancel the active speech stream");
+    assert.equal(speechRequests(), mutedRequests + 1);
+    assert.ok(await evaluate("current.messages.at(-1).text.endsWith('再看右边。')"));
+    holdSpeech = false;
     assert(
       calls
         .filter((c) => c.path.endsWith("completions"))
@@ -356,6 +374,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       "Boolean(document.getElementById('menu')?.onclick)",
       "Reload failed",
     );
+    assert.equal(await evaluate("id('toggle-tts').getAttribute('aria-pressed')"), "false");
     await click("#menu");
     await click(".history-link");
     assert.equal(

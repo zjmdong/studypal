@@ -100,7 +100,7 @@ if ($Package) {
     $resources['licenses/']='licenses/'
     $config = @{ bundle=@{ active=$true; targets=@('nsis'); publisher='StudyPal'; resources=$resources;
         windows=@{ webviewInstallMode=@{type='downloadBootstrapper';silent=$true};
-        nsis=@{ installMode='currentUser';compression='lzma'; languages=@('SimpChinese','English');installerIcon='icons/icon.ico' } } } }
+        nsis=@{ compression='lzma'; languages=@('SimpChinese','English');installerIcon='icons/icon.ico' } } } }
     $overlay=Join-Path $cache 'installer.json'
     [IO.File]::WriteAllText($overlay,($config | ConvertTo-Json -Depth 8))
     Run pnpm.cmd @('dlx','@tauri-apps/cli@2.13.0','bundle','--config',$overlay,'--bundles','nsis')

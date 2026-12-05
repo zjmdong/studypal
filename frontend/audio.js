@@ -29,7 +29,8 @@ class SpeechPlayer {
     osc.start(t);
     osc.stop(t + 0.12);
   }
-  stop() {
+  stop(notifyDrained = false) {
+    const done = this.onDrain;
     this.onDrain = null;
     for (const source of this.sources) {
       source.onended = null;
@@ -39,6 +40,7 @@ class SpeechPlayer {
     this.sources.clear();
     this.tail = 0;
     this.carry = null;
+    if (notifyDrained) done?.();
   }
   finished(fn) {
     this.onDrain = fn;

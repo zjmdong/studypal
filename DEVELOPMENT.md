@@ -17,7 +17,7 @@
 
 ## 服务配置
 
-设置页可以分别填写对话、ASR 和 TTS 的地址、模型与密钥。选择「保存设置」后，Windows 凭据管理器按服务和来源地址保存密钥。远端使用 HTTPS，本地兼容服务支持 HTTP。官方 DeepSeek 也可以从当前用户的 `DEEPSEEK_API_KEY`、项目根目录的 `.env.local` 或 `API_KEY.txt` 读取。要让安装版使用已有的项目密钥文件，可以将该文件的绝对路径写入 `%APPDATA%\com.studypal.tutor\deepseek-key-path.txt`。
+设置页可以分别填写对话、ASR 和 TTS 的地址、模型与密钥。选择「保存设置」后，Windows 凭据管理器按服务和来源地址保存密钥。远端使用 HTTPS，本地兼容服务支持 HTTP。官方 DeepSeek 服务也支持用户环境变量 `DEEPSEEK_API_KEY`。仅 Debug 构建会在缺少有效环境变量时读取源码根目录的 `.env.local` 或 `API_KEY.txt`。Release 构建在编译时排除开发密钥文件的读取逻辑。
 
 ## 构建安装包
 

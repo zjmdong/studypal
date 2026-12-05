@@ -38,6 +38,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
+if (["settings", "workspace"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
 if (!["hardware", "devices", "text", "fps"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(

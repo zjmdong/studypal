@@ -42,8 +42,9 @@ const english = {
   "添加图片、PDF 或文本文件": "Attach images, PDFs, or text files",
   开始学习: "Start session",
   直接提问: "Ask aloud",
-  预览: "Preview",
-  编辑: "Edit",
+  朗读回复: "Read replies aloud",
+  关闭回复朗读: "Turn off spoken replies",
+  开启回复朗读: "Turn on spoken replies",
   发送消息: "Send message",
   松开以添加附件: "Drop to attach",
   "能陪我看看 3(x + 2) = 15 怎么展开吗？":
@@ -258,8 +259,6 @@ const english = {
   服务地址无效: "Invalid service endpoint.",
   "远程服务需要 HTTPS 地址": "Use HTTPS for remote services.",
   "请配置 DeepSeek API Key": "Set a DeepSeek API key.",
-  "请在项目的 API_KEY.txt 或 DEEPSEEK_API_KEY 配置密钥。":
-    "Set your key in API_KEY.txt or DEEPSEEK_API_KEY.",
   "PDF 最大为 10 MB": "PDFs can be up to 10 MB.",
   "无法启动 PDF 读取器": "Couldn’t start the PDF reader.",
   无法读取附件: "Couldn’t read the attachment.",

@@ -12,7 +12,7 @@ use opencv::{
 use serde_json::{json, Value};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -20,7 +20,7 @@ use std::{
     thread,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, AppHandle, State};
 #[derive(Default, Clone, Copy)]
 struct View {
     mode: u8,
@@ -48,13 +48,21 @@ impl Drop for Worker {
 pub fn enabled() -> bool {
     std::env::args().nth(1).as_deref() == Some("--cv-lab")
 }
-fn captures() -> PathBuf {
-    if cfg!(debug_assertions) {
-        if let Some(dir) = std::env::var_os("STUDYPAL_TEST_CAPTURES") {
-            return dir.into();
-        }
+fn captures(_app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(debug_assertions)]
+    {
+        Ok(std::env::var_os("STUDYPAL_TEST_CAPTURES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::chat::root().join("local-data/captures")))
     }
-    crate::chat::root().join("local-data/captures")
+    #[cfg(not(debug_assertions))]
+    {
+        use tauri::Manager;
+        _app.path()
+            .app_local_data_dir()
+            .map(|dir| dir.join("captures"))
+            .map_err(|e| e.to_string())
+    }
 }
 #[tauri::command]
 pub fn lab_view(
@@ -77,17 +85,18 @@ pub fn lab_view(
     Ok(())
 }
 #[tauri::command]
-pub fn lab_folder() -> Result<(), String> {
+pub fn lab_folder(app: AppHandle) -> Result<(), String> {
     if !enabled() {
         return Err("仅供视觉实验台使用".into());
     }
-    let p = captures();
+    let p = captures(&app)?;
     fs::create_dir_all(&p)
         .and_then(|_| open::that(p))
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub async fn lab_start(
+    app: AppHandle,
     state: State<'_, Lab>,
     camera: String,
     events: Channel<Value>,
@@ -95,13 +104,14 @@ pub async fn lab_start(
     if !enabled() {
         return Err("仅供视觉实验台使用".into());
     }
+    let directory = captures(&app)?;
     let mut guard = state.worker.lock().unwrap();
     drop(guard.take());
     let stop = Arc::new(AtomicBool::new(false));
     let done = stop.clone();
     let view = state.view.clone();
     let handle = thread::spawn(move || {
-        if let Err(e) = run(&camera, &done, &view, &events) {
+        if let Err(e) = run(&camera, &done, &view, &events, &directory) {
             let _ = events.send(json!({"error":format!("{e:#}")}));
         }
     });
@@ -168,12 +178,11 @@ fn png(mat: &Mat, path: PathBuf) -> Result<()> {
         .write_image_data(rgb.data_bytes()?)?;
     Ok(())
 }
-fn save(page: &LabPage, raw: Point2f, name: &str, time: f64) -> Result<String> {
-    let root = captures();
-    fs::create_dir_all(&root)?;
+fn save(root: &Path, page: &LabPage, raw: Point2f, name: &str, time: f64) -> Result<String> {
+    fs::create_dir_all(root)?;
     let stage = tempfile::Builder::new()
         .prefix(".pending-")
-        .tempdir_in(&root)?;
+        .tempdir_in(root)?;
     let crop = page.crop.as_ref().unwrap();
     let point = page.point.unwrap();
     png(&page.marked, stage.path().join("document.png"))?;
@@ -205,6 +214,7 @@ fn run(
     stop: &AtomicBool,
     view: &Mutex<View>,
     events: &Channel<Value>,
+    captures_dir: &Path,
 ) -> Result<()> {
     let video = std::env::var_os("STUDYPAL_TEST_VIDEO").map(PathBuf::from);
     let (mut cap, name) = camera::open(selected, &video)?;
@@ -283,7 +293,7 @@ fn run(
         // Recheck the view after inference so an in-flight frame cannot capture after leaving the tab.
         if v.mode == 4 && view.lock().unwrap().revision == revision && dwell.update(point, now) {
             if let (Some(p), Some(t)) = (page, tip) {
-                saved = Some(save(p, t, &name, now)?);
+                saved = Some(save(captures_dir, p, t, &name, now)?);
             }
         }
         let right = match v.mode {

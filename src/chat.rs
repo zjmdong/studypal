@@ -58,7 +58,7 @@ pub async fn ask_text(
     if request.question.trim().is_empty() || request.question.chars().count() > 5000 {
         return Err("请输入 1 至 5000 字的问题".into());
     }
-    let client = Cloud::new(root(), request.options).map_err(|e| e.to_string())?;
+    let client = Cloud::new(request.options).map_err(|e| e.to_string())?;
     let token = CancellationToken::new();
     {
         let mut lock = state.0.lock().await;
@@ -71,9 +71,10 @@ pub async fn ask_text(
         ..Default::default()
     };
     let history = &request.history[request.history.len().saturating_sub(10)..];
+    let speech = crate::cloud::speech_token(request.speak);
     let result = tokio::select! {
         _=token.cancelled()=>Ok(()),
-        result=client.reply(&request.question,&scene,history,request.speak,0,|kind,data|{let _=events.send(json!({"kind":kind,"data":data}));})=>result.map(|_|()).map_err(|e|format!("{e:#}")),
+        result=client.reply(&request.question,&scene,history,&speech,0,|kind,data|{let _=events.send(json!({"kind":kind,"data":data}));})=>result.map(|_|()).map_err(|e|format!("{e:#}")),
     };
     let mut lock = state.0.lock().await;
     if lock.as_ref().is_some_and(|(id, _)| *id == request.id) {
@@ -86,7 +87,7 @@ pub async fn ask_text(
 }
 #[tauri::command]
 pub async fn preview_voice(options: Options, language: Option<String>) -> Result<String, String> {
-    let client = Cloud::new(root(), options).map_err(|e| e.to_string())?;
+    let client = Cloud::new(options).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     let sample = if language.as_deref() == Some("en") {
         "Let's look at this step together. Start with the left side of the equation."
@@ -101,7 +102,7 @@ pub async fn preview_voice(options: Options, language: Option<String>) -> Result
 }
 #[tauri::command]
 pub async fn check_service(options: Options, service: String) -> Result<(), String> {
-    Cloud::new(root(), options)
+    Cloud::new(options)
         .map_err(|e| e.to_string())?
         .check(&service)
         .await
@@ -130,7 +131,7 @@ pub fn project_key(reveal: bool, service: String, url: String) -> Result<String,
             .official()
             .ok()
             .filter(|v| *v)
-            .and_then(|_| crate::cloud::key(root()).ok())
+            .and_then(|_| crate::cloud::deepseek_key())
     });
     Ok(key
         .map(|k| {

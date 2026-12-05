@@ -18,6 +18,8 @@ let endpoint = 0,
   firstAudio = true,
   example = false;
 const player = new SpeechPlayer();
+let liveReadAloud = loadLocal("liveReadAloud", true) !== false;
+let mutedTurn = -1;
 const composerMotion = new ComposerMotion();
 const slots = { camera: { state: "off" }, microphone: { state: "off" } };
 function status(message) {
@@ -216,7 +218,33 @@ function renderDevices() {
   id("mic-state").title = uiError(mic.error || "");
   id("mic-meter").hidden = mic.state !== "on";
   id("live-note").disabled = mic.state !== "on";
+  renderSpeaker();
   id("app").classList.toggle("mic-active", live && mic.state === "on");
+}
+function renderSpeaker() {
+  const button = id("toggle-tts");
+  button.classList.toggle("device-off", !liveReadAloud);
+  button.setAttribute("aria-pressed", String(liveReadAloud));
+  button.setAttribute("aria-label", tr("朗读回复"));
+  button.title = tr(liveReadAloud ? "关闭回复朗读" : "开启回复朗读");
+  button.replaceChildren(icon(liveReadAloud ? "volume" : "volume-off"));
+}
+function toggleSpeaker() {
+  if (!live) return;
+  const tag = session, enabled = !liveReadAloud;
+  liveReadAloud = enabled;
+  storeLocal("liveReadAloud", enabled);
+  if (!enabled) {
+    mutedTurn = turn;
+    player.stop(true);
+    if (statusText === "小派正在讲解") status("");
+  }
+  renderSpeaker();
+  runInOrder(() => {
+    if (session === tag) return control(enabled ? "tts_on" : "tts_off");
+  }).catch((err) => {
+    if (session === tag) status(String(err));
+  });
 }
 function setDevice(kind, on) {
   const action = (kind === "camera" ? "camera" : "mic") + (on ? "_on" : "_off");
@@ -268,6 +296,7 @@ function restartLive(cameraOff = false, micOff = false) {
   cancelText();
   const tag = (session = ++serial);
   turn = 0;
+  mutedTurn = -1;
   typedFiles = [];
   typedQueue = [];
   example = false;
@@ -284,6 +313,7 @@ function restartLive(cameraOff = false, micOff = false) {
     microphone: prefs.microphone,
     camera_off: cameraOff,
     mic_off: micOff,
+    tts_off: !liveReadAloud,
   };
   layout();
   renderMessages();
@@ -677,6 +707,7 @@ function answerEvent(kind, d) {
     return;
   }
   if (kind === "audio") {
+    if (live && (!liveReadAloud || mutedTurn === turn)) return;
     const delay = player.play(d.data, prefs);
     if (firstAudio) {
       firstAudio = false;
@@ -924,6 +955,7 @@ id("toggle-camera").onclick = () =>
   setDevice("camera", slots.camera.state !== "on");
 id("toggle-mic").onclick = () =>
   setDevice("microphone", slots.microphone.state !== "on");
+id("toggle-tts").onclick = toggleSpeaker;
 id("compose").onsubmit = submitChat;
 wireAttachments();
 document.addEventListener("click", (event) => {
@@ -936,7 +968,6 @@ document.addEventListener("click", (event) => {
     );
 });
 id("prompt").oninput = () => {
-  paintDraft();
   layout();
 };
 id("prompt").onkeydown = (e) => {

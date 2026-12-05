@@ -1,5 +1,5 @@
 use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene, Turn};
-use crate::{chat::root, options::Options};
+use crate::options::Options;
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,7 @@ pub struct LiveOptions {
     microphone: String,
     camera_off: bool,
     mic_off: bool,
+    tts_off: bool,
     history: Vec<Previous>,
 }
 
@@ -84,7 +85,7 @@ pub async fn start_session(
         let _ = old.job.await;
     }
     let config = config.unwrap_or_default();
-    let cloud = Cloud::new(root(), config.options).map_err(|e| e.to_string())?;
+    let cloud = Cloud::new(config.options).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     cmd.arg("--sensors")
         .kill_on_drop(true)
@@ -131,7 +132,11 @@ pub async fn start_session(
             id,
             child,
             cloud,
-            ([zh, en], config.history),
+            (
+                [zh, en],
+                config.history,
+                crate::cloud::speech_token(!config.tts_off),
+            ),
             rx,
             token,
         )
@@ -172,6 +177,8 @@ pub async fn sensor_command(
         "camera_on",
         "mic_off",
         "mic_on",
+        "tts_off",
+        "tts_on",
         "text",
         "example",
     ]
@@ -208,7 +215,7 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: ([String; 2], Vec<Previous>),
+    context: ([String; 2], Vec<Previous>, CancellationToken),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
@@ -216,7 +223,7 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
-    let (names, mut history) = context;
+    let (names, mut history, mut speech) = context;
     history.drain(..history.len().saturating_sub(5));
     let mut page_id = 0;
     let mut typed_reply = false;
@@ -226,6 +233,16 @@ async fn run(
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 Some(command) = commands.recv() => {
+                    if command.action == "tts_off" {
+                        speech.cancel();
+                        continue;
+                    }
+                    if command.action == "tts_on" {
+                        if speech.is_cancelled() {
+                            speech = CancellationToken::new();
+                        }
+                        continue;
+                    }
                     if command.action != "follow" || command.turn == turn {
                         let mut line=serde_json::to_vec(&command)?;
                         line.push(b'\n');
@@ -272,9 +289,10 @@ async fn run(
                             notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
                             notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
                             let (client,prior,handle)=(cloud.clone(),history.clone(),app.clone());
+                            let speech = speech.clone();
                             let tag=turn;
                             jobs.spawn(async move {
-                                let answer=client.reply(&question,&scene,&prior,true,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
+                                let answer=client.reply(&question,&scene,&prior,&speech,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
                                 (tag,answer.map(|a| Some(Previous::with_scene(question, a, &scene))))
                             });
                         }
@@ -290,9 +308,10 @@ async fn run(
                             notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
                             let wav = STANDARD.decode(&clip.wav)?;
                             let (client, names, prior, handle) = (cloud.clone(),names.clone(),history.clone(),app.clone());
+                            let speech = speech.clone();
                             let tag = turn;
                             jobs.spawn(async move {
-                                let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names};
+                                let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names,speech:&speech};
                                 (tag, client.turn(input, |kind,data| notify(&handle,id,tag,kind,data)).await)
                             });
                         }

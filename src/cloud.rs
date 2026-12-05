@@ -6,14 +6,19 @@ use futures_util::StreamExt;
 use reqwest::{multipart, Client, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 pub const DEFAULT_TUTOR: &str = include_str!("default_tutor.txt");
+
+pub fn speech_token(enabled: bool) -> CancellationToken {
+    let token = CancellationToken::new();
+    if !enabled {
+        token.cancel();
+    }
+    token
+}
 const OUTPUT_FORMAT: &str = r#"每次回答一至三句。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句放在一个对象内。display 用 Markdown，数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -138,36 +143,42 @@ pub fn system_instruction(options: &Options) -> String {
     format!("{result}\n\n{OUTPUT_FORMAT}")
 }
 
-pub(crate) fn key(root: &Path) -> Result<String> {
-    let env_key = std::env::var("DEEPSEEK_API_KEY").ok();
-    let local = fs::read_to_string(root.join(".env.local")).ok();
-    let assignment = local.as_deref().and_then(|s| {
-        s.trim_start_matches('\u{feff}')
-            .lines()
-            .filter_map(|s| s.trim().split_once('='))
-            .find(|(name, _)| name.trim() == "DEEPSEEK_API_KEY")
-            .map(|(_, val)| val.to_owned())
-    });
-    let file = fs::read_to_string(root.join("API_KEY.txt")).ok();
-    // An installed copy can share the user's development key file without
-    // embedding a machine-specific path or a secret in the installer.
-    let linked_file = std::env::var_os("APPDATA")
-        .and_then(|dir| {
-            fs::read_to_string(Path::new(&dir).join("com.studypal.tutor/deepseek-key-path.txt"))
-                .ok()
-        })
-        .and_then(|path| fs::read_to_string(path.trim()).ok());
-    [env_key, assignment, file, linked_file]
-        .into_iter()
-        .flatten()
-        .map(|s| {
-            s.trim()
+fn clean_key(value: &str) -> Option<String> {
+    let key = value
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .trim_matches(['"', '\'']);
+    (!key.is_empty() && !key.contains(char::is_whitespace)).then(|| key.to_owned())
+}
+
+pub(crate) fn deepseek_key() -> Option<String> {
+    let key = std::env::var("DEEPSEEK_API_KEY")
+        .ok()
+        .as_deref()
+        .and_then(clean_key);
+    #[cfg(debug_assertions)]
+    let key = key.or_else(|| development_key(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))));
+    key
+}
+
+#[cfg(debug_assertions)]
+fn development_key(root: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(root.join(".env.local"))
+        .ok()
+        .and_then(|contents| {
+            contents
                 .trim_start_matches('\u{feff}')
-                .trim_matches(['"', '\''])
-                .to_owned()
+                .lines()
+                .filter_map(|s| s.trim().split_once('='))
+                .find(|(name, _)| name.trim() == "DEEPSEEK_API_KEY")
+                .and_then(|(_, value)| clean_key(value))
         })
-        .find(|s| !s.is_empty() && !s.contains(char::is_whitespace))
-        .context("请在项目的 API_KEY.txt 或 DEEPSEEK_API_KEY 配置密钥。")
+        .or_else(|| {
+            std::fs::read_to_string(root.join("API_KEY.txt"))
+                .ok()
+                .as_deref()
+                .and_then(clean_key)
+        })
 }
 
 async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
@@ -184,7 +195,7 @@ async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
 }
 
 impl Cloud {
-    pub fn new(root: &Path, mut options: Options) -> Result<Self> {
+    pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
             ("chat", &mut options.apis.chat),
             ("asr", &mut options.apis.asr),
@@ -195,7 +206,7 @@ impl Cloud {
             }
         }
         Ok(Self {
-            key: key(root).unwrap_or_default(),
+            key: deepseek_key().unwrap_or_default(),
             options,
             http: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -406,7 +417,7 @@ impl Cloud {
                 question,
                 input.scene,
                 input.history,
-                true,
+                input.speech,
                 input.endpoint_ms + clock.elapsed().as_millis() as u64,
                 event,
             )
@@ -423,7 +434,7 @@ impl Cloud {
         question: &str,
         scene: &Scene,
         history: &[Previous],
-        speak: bool,
+        speech: &CancellationToken,
         offset: u64,
         event: impl Fn(&str, Value),
     ) -> Result<String> {
@@ -444,17 +455,21 @@ impl Cloud {
                 let caption = format!("{separator}{}", line.display);
                 event("answer", json!({"text":caption,"ms":elapsed()}));
                 answer.push_str(&caption);
-                if !speak {
+                if speech.is_cancelled() {
                     continue;
                 }
                 let spoken = crate::math_speech::render(&line.display, &line.speech);
-                self.speak(&spoken, |bytes| {
+                let tts = self.speak(&spoken, |bytes| {
                     event(
                         "audio",
                         json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
                     )
-                })
-                .await?;
+                });
+                tokio::select! {
+                    biased;
+                    _ = speech.cancelled() => {}
+                    result = tts => result?,
+                }
             }
             Ok::<(), anyhow::Error>(())
         };
@@ -464,6 +479,7 @@ impl Cloud {
 }
 
 pub struct Turn<'a> {
+    pub speech: &'a CancellationToken,
     pub wav: Vec<u8>,
     pub scene: &'a Scene,
     pub endpoint_ms: u64,
@@ -520,14 +536,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "Uses the real DeepSeek TTS and ASR with the project credential"]
     async fn live_derivative_roundtrip() -> Result<()> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let client = Cloud::new(
-            root,
-            Options {
-                voice: "tide".into(),
-                ..Default::default()
-            },
-        )?;
+        let client = Cloud::new(Options {
+            voice: "tide".into(),
+            ..Default::default()
+        })?;
         let derivative = regex::Regex::new(r"(?i)d\s*v\s*over\s*d\s*t")?;
         for (display, speech) in [
             (

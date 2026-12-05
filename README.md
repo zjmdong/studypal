@@ -4,9 +4,11 @@ Windows 桌面版支持文字聊天和实时纸上辅导。点击「开始学习
 
 ## 安装 Windows 版
 
-从 [GitHub Releases](https://github.com/zjmdong/studypal/releases/latest) 下载 Windows x64 的 `-setup.exe`，双击后按向导安装。安装包包含采集运行时、纸面检测和双语唤醒模型。首次安装若缺少 Microsoft Edge WebView2，安装程序会联网补装。
+从 [GitHub Releases](https://github.com/zjmdong/studypal/releases/latest) 下载 Windows x64 的 `-setup.exe`，双击后按向导安装。从 0.1.2 起，安装程序请求管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包包含采集运行时、纸面检测和双语唤醒模型。首次安装若缺少 Microsoft Edge WebView2，安装程序会联网补装。
 
-云端问答需要自己的 API Key。可在 Windows 用户环境变量中设置 `DEEPSEEK_API_KEY` 后重新启动 StudyPal，或在「设置 → API 配置」为相应服务填写密钥。开发版保存设置后，手动填写的密钥按服务及地址保存在当前用户的 Windows 凭据管理器中。
+如果已经安装 0.1.0 或 0.1.1，请先退出 StudyPal，在 Windows「设置 → 应用 → 已安装的应用」卸载旧版，保留应用数据（让「删除应用数据」保持未勾选），再安装 0.1.2。这次迁移后，同一安装范围内的后续版本可直接运行新安装包升级。
+
+云端问答需要自己的 API Key。在「设置 → API 配置」为相应服务填写密钥并保存，密钥按服务和地址保存在当前用户的 Windows 凭据管理器中。官方 DeepSeek 服务也支持 Windows 用户环境变量 `DEEPSEEK_API_KEY`，设置后重新启动 StudyPal 即可生效。
 
 从源码启动、构建安装包和运行回归测试的步骤见[桌面开发说明](DEVELOPMENT.md)。
 
