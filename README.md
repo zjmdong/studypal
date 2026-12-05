@@ -1,59 +1,206 @@
-# StudyPal
+<div align="center">
 
-Windows 桌面版支持文字聊天和实时纸上辅导。点击输入框的摄像头图标开始学习。在摄像头和麦克风开启时，用食指指住纸面一处 1.5 秒，等指尖进度圈变绿、听到提示音，就可以直接说问题。麦克风旁的手势按钮可以开关这项功能。也可以直接说「小派，这一步怎么来的？」。纸面和指尖局部图会作为附件保存在对应消息上方。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="frontend/assets/logo-reverse.svg">
+  <img src="frontend/assets/logo-primary.svg" alt="StudyPal" height="72">
+</picture>
 
-从 0.1.5 起，在「设置 → 语音和音色」可以添加一个中文或英文唤醒词，也可以选择「开始训练」校准任一唤醒词。0.1.6 起，训练页会自动聆听。按屏幕提示说五次，第五次验证通过后自动返回「语音和音色」，点击「保存设置」应用校准。校准参数保存在本机，按唤醒词和麦克风分别应用，录音在本次校验后释放。
+### Point at the step. Ask out loud. Get a hint for *that* step.
 
-## 安装 Windows 版
+A voice-first AI tutor for Windows that looks at the paper you are working on.
 
-从 [GitHub Releases](https://github.com/zjmdong/studypal/releases/latest) 下载 Windows x64 的 `-setup.exe`，双击后按向导安装。从 0.1.2 起，安装程序请求管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包包含采集运行时、纸面检测和双语唤醒模型。首次安装若缺少 Microsoft Edge WebView2，安装程序会联网补装。
+[![Release](https://img.shields.io/github/v/release/zjmdong/studypal?style=flat-square&color=398BFF&label=release)](https://github.com/zjmdong/studypal/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/zjmdong/studypal/total?style=flat-square&color=FF873D)](https://github.com/zjmdong/studypal/releases)
+[![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#-installation)
+[![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github)](https://github.com/zjmdong/studypal/stargazers)
 
-如果已经安装 0.1.0 或 0.1.1，请先退出 StudyPal，在 Windows「设置 → 应用 → 已安装的应用」卸载旧版，保留应用数据（让「删除应用数据」保持未勾选），再安装 0.1.2。这次迁移后，同一安装范围内的后续版本可直接运行新安装包升级。
+[![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Tauri](https://img.shields.io/badge/Tauri%202-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
+[![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)](https://opencv.org/)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
+[![DeepSeek](https://img.shields.io/badge/DeepSeek-4D6BFE?style=flat-square)](https://www.deepseek.com/)
 
-云端问答需要自己的 API Key。在「设置 → API 配置」为相应服务填写密钥并保存，密钥按服务和地址保存在当前用户的 Windows 凭据管理器中。官方 DeepSeek 服务也支持 Windows 用户环境变量 `DEEPSEEK_API_KEY`，设置后重新启动 StudyPal 即可生效。
+**English** · [简体中文](README.zh-CN.md)
 
-从 0.1.10 起，语音识别和语音合成可以分别选择 DeepSeek、智谱、硅基流动、阿里云百炼、火山引擎 / 豆包或自定义兼容服务。选择提供商会填入地址和模型，在「语音和音色」可以试听该服务的音色。模型、凭据和本地服务的要求见[语音服务与选型记录](docs/speech-providers.md)。
+[Download](https://github.com/zjmdong/studypal/releases/latest) · [User guide](docs/user-guide.md) · [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Report a bug](https://github.com/zjmdong/studypal/issues/new/choose)
 
-从源码启动、构建安装包和运行回归测试的步骤见[桌面开发说明](DEVELOPMENT.md)。
+<br>
 
-StudyPal 是陪学生在纸上做题的语音 AI 老师。学生低头写题，指着纸上的一处问“老师，这一步是怎么来的？”，音箱就针对眼前这一步给出提示。学生可以继续写、追问或打断，全程都能把注意力留在纸上。
+<img src="docs/assets/demo.gif" alt="StudyPal demo: asking about a worksheet photo, then pointing at a graph on paper and asking out loud" width="880">
 
-项目处于产品与测试台验证阶段。首轮用现有的 Logitech C920 和数学试卷验证交互，IMX766 模组到货后，在预计的 0.6–0.7 米安装高度复测。
+</div>
 
-## 一次理想的辅导
+<br>
 
-学生指着第二行等式问“这里为什么能约掉？”，说到“约掉”时手已经移开。老师仍能对应到刚才那一行，连同前一行一起看，再说“先看分子和分母里相同的那个因子。你觉得它什么时候会等于零？”学生指向下一行问“那这里呢？”，老师随之切换位置。如果手指落在两行之间，老师只问一个能消除歧义的问题，例如“你指的是约分这行，还是下面代入这行？”
+## ✨ Why StudyPal?
 
-## 首版要做的事
+Most AI homework helpers want you to type the whole problem or photograph the page and wait for a full solution. StudyPal works the way a tutor sitting next to you does: **you keep writing on paper, point at the line you're stuck on, and ask.** It sees what your finger is on, hears the question, and replies with a short spoken hint about *that* step — not the whole answer.
 
-| 学生的动作 | 产品的响应 | 实现时要抓住的细节 |
-| --- | --- | --- |
-| 放好卷子，开始写 | 指示摄像头和麦克风已开启，安静等候 | 用 OpenCV 找纸面边界、校正旋转和透视，保留可读的原图。用低分辨率副本跟踪纸张移动和手部位置。 |
-| 指向某个符号或某一行 | 记住指尖停在哪里、停在什么时候 | 将指尖和朝向映射到纸页坐标。短时保留带时间戳的指向轨迹，以及同一页最近的清晰画面。手挡住数字时，可回看遮挡前的画面。翻页时清除旧页引用，刚写的新笔迹要等露出后再读。 |
-| 开口说“老师，这一步……” | 边听边准备所指内容 | 用同一时钟对齐音频和画面，结合提问前后的停留位置。把题干、目标行和相邻推导一起交给老师，避免只看到一个孤立公式。 |
-| 等一句提示，或继续追问 | 先解释当前卡点，根据追问决定讲多深 | 保留当前题与已讲步骤。学生重新指向时更新目标。看不清符号或无法区分相邻行时，具体询问哪一处。 |
-| 在老师说话时插话，或暂停学习 | 停止播报，听学生的新问题。暂停时明确显示状态 | 处理音箱回声，避免老师听到自己后触发提问。建议默认在本机内存中短时缓存，保存整段录像由学生主动开启。若使用云端推理，只发送当次解题需要的内容。 |
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## “不到一秒”怎样验证
+### ☝️ Point-and-ask on real paper
+A webcam finds the sheet, flattens its perspective and tracks your fingertip. Hold a finger on a spot for 1.5 s, the ring turns green, and you can just talk.
 
-从**学生最后一个音节结束**计时，到**音箱播出第一句包含题目内容的语音的起点**为止。目标是常见提问少于一秒。另记识别错行、答错和需要澄清的次数。提示音和“好的，让我看看”不算达标。
+</td>
+<td width="50%" valign="top">
 
-学生写题时，系统可预先定位页面并缓存清晰帧。学生开口后，语音识别与目标裁剪可以并行。一旦有足够信息，就开始生成和播放第一句简短提示。记录说完、判定话音结束、目标图像就绪、模型首段有效文本和扬声器起声的时刻，分别看常见耗时（P50）和较慢情况（P95），并区分首次冷启动与连续追问。答复是否正确需要人工对照纸面判断。
+### 🎙️ Hands-free voice
+Say **“小派”** or **“Hey Pal”** — or train your own wake word with five recordings. Wake-word detection and end-of-speech detection run offline on your PC.
 
-## 测试台的第一轮实验
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-Windows 本地视觉实验台已提供 C920 实时预览、文档拉平、指尖映射、ROI 标注和两秒自动抓拍。[运行视觉实验台](tools/cv_lab/README.md)
+### 🧮 Math that reads well — and sounds right
+Answers render with KaTeX, and the speech engine reads fractions, derivatives and chain rules the way a teacher would say them.
 
-1. **先测纸面可读性。** 在预期高度放一张写有分式、负号、上下标和铅笔字的试卷。记录实际采集分辨率、纸张在原始画面中的像素宽度，在画面中心和边缘各截一块按原始大小查看。同步检查全桌覆盖范围、台灯反光、手部阴影以及手伸入时焦点是否跳动。C920 标称最高 1080p/30fps。[罗技 C920 规格](https://www.logitech.com/en-gb/shop/p/c920-pro-hd-webcam)
-2. **再测能否找对行。** 先只做调试预览，标出识别到的目标行，并排显示送给老师的原图裁剪。准备一批预先标好目标的提问，覆盖先指后说、边指边说、移开手、相邻两行、遮挡后出现新笔迹和移动或更换纸页。分别记录直接命中、主动澄清与自信地选错，尤其关注最后一种。
-3. **最后接通语音辅导。** 用同一批题验证“指一下 → 问一句 → 听到针对这一步的提示 → 继续追问”。记录端到端延迟，也试听第一句是否正确、有用，学生能否中途打断。用一段经本人同意保存的测试素材回放，可以在调整参数后复现同一个错误。
-4. **换模组时保持条件一致。** 在相同高度、构图和光照下复拍同一页，对比真实输出中的最小可读符号、移动后的清晰度和取帧延迟。模组的镜头、对焦和实际输出模式都要在到货后确认。
+</td>
+<td valign="top">
 
-首轮以“印刷数学题、纸上已有的推导、学生用手指提问”为范围。能稳定找到目标并讲对这一步后，再扩展到连续手写推导、错题回顾和跨次学习记忆。
+### 🧑‍🏫 Hints, not answer dumps
+The default tutor prompt nudges the next step and asks one clarifying question when your finger lands between two lines.
 
-## 开发约定
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-- `dev` 承载日常开发和实验。
-- `main` 作为稳定分支，从初始化基线开始，仅纳入已确认可用的版本。
-- 远端为 [zjmdong/studypal](https://github.com/zjmdong/studypal)。只有在仓库所有者明确要求时才推送。
-- 本人同意保存的本地测试图像、音视频和回放素材放在 `local-data/`，该目录由 Git 忽略。
+### 📎 Photos and PDFs too
+No camera? Drop in a photo or a PDF worksheet and ask in text. Each PDF page becomes an image the tutor can read.
+
+</td>
+<td valign="top">
+
+### 🔐 Local first, your own keys
+Camera and microphone are processed locally. Only the question and the relevant crops are sent to the model service *you* configure. Keys live in Windows Credential Manager.
+
+</td>
+</tr>
+</table>
+
+## 📸 Screenshots
+
+<table>
+<tr>
+<td><img src="docs/assets/live-tutoring.png" alt="Live tutoring: paper view with fingertip ring and answer"></td>
+<td><img src="docs/assets/chat.png" alt="Text chat with an attached worksheet and rendered math"></td>
+</tr>
+<tr>
+<td align="center"><sub>Live tutoring — the paper, your fingertip and the answer side by side</sub></td>
+<td align="center"><sub>Ask about a photo or PDF, get math rendered with KaTeX</sub></td>
+</tr>
+<tr>
+<td><img src="docs/assets/welcome-en.png" alt="English interface"></td>
+<td><img src="docs/assets/settings.png" alt="Settings dialog"></td>
+</tr>
+<tr>
+<td align="center"><sub>Full Chinese and English interface</sub></td>
+<td align="center"><sub>Pick devices, voice, tutor style and API endpoints</sub></td>
+</tr>
+</table>
+
+## 🧠 How it works
+
+```mermaid
+flowchart LR
+    subgraph PC["Your Windows PC (offline)"]
+        CAM["📷 Webcam<br/>Media Foundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
+        DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
+        HAND --> ROI["Page + fingertip crops"]
+        MIC["🎙️ Microphone<br/>WASAPI"] --> KWS["Wake word<br/>sherpa-onnx"]
+        KWS --> VAD["End of speech<br/>WebRTC VAD"]
+    end
+    subgraph Cloud["Model service you configure"]
+        ASR["Speech → text"] --> LLM["Vision chat model"]
+        LLM --> TTS["Text → speech"]
+    end
+    VAD --> ASR
+    ROI --> LLM
+    TTS --> SPK["🔊 Spoken hint"]
+    LLM --> UI["💬 Answer with KaTeX"]
+```
+
+Capture and inference run in a separate native process of the same Rust binary, so a camera or driver hiccup never freezes the window. The cloud side is pluggable: DeepSeek works out of the box, and any OpenAI-compatible chat / transcription / speech endpoint (including one on `localhost`) can be used instead.
+
+## 📦 Installation
+
+1. Download the latest **`StudyPal_x.y.z_x64-setup.exe`** from [Releases](https://github.com/zjmdong/studypal/releases/latest).
+2. Run it. The installer asks for administrator rights and installs to `%ProgramFiles%\StudyPal` for all users. It bundles the capture runtime and all offline models; WebView2 is downloaded automatically if it's missing.
+3. Open **Settings → API** and enter your API key (or set the `DEEPSEEK_API_KEY` user environment variable), then click **Save**.
+4. Click the camera icon in the input box and start studying.
+
+> [!NOTE]
+> The installer isn't code-signed yet, so Windows SmartScreen may show *“Windows protected your PC”*. Click **More info → Run anyway**. You can verify the download against the SHA-256 published with each release.
+
+> [!TIP]
+> Upgrading from 0.1.0 or 0.1.1? Uninstall it first (keep app data), then install the new version. Later versions upgrade in place.
+
+**Requirements:** Windows 10 or 11 (x64) · a webcam (a 1080p USB camera like the Logitech C920 works well) · a microphone · speakers · an API key for a supported model service.
+
+See the [user guide](docs/user-guide.md) for wake-word training, gesture control, service configuration and troubleshooting.
+
+## 🛠️ Build from source
+
+```powershell
+git clone https://github.com/zjmdong/studypal.git
+cd studypal
+.\setup.ps1          # fetch & verify models, build a trimmed OpenCV, build the app
+.\start.cmd          # run the debug build
+.\setup.ps1 -Package # build the NSIS installer into target\release\bundle\nsis\
+```
+
+You'll need the Rust MSVC toolchain, Visual Studio 2022 C++ Build Tools with the Windows SDK, CMake, LLVM/Clang 19+, Git and Node.js with pnpm. Full details, the vision workbench and the regression suite are in the [development guide](docs/development.md).
+
+## 🗂️ Project layout
+
+```text
+src/                 Rust backend (Tauri commands, cloud client, credentials)
+src/sensors/         Native capture process: camera, audio, vision, hands, wake words
+frontend/            WebView UI (vanilla JS + Material Web), no build step
+richtext/            Source for the bundled Markdown/KaTeX/Material vendor files
+tests/               End-to-end regression suite driving the real app
+licenses/            Notices for bundled third-party components and models
+setup.ps1            One-stop build, test and packaging script
+```
+
+## 🗺️ Roadmap
+
+- [x] Text and image/PDF tutoring with rendered math
+- [x] Live paper tracking with fingertip pointing and dwell-to-ask
+- [x] Offline bilingual wake words and custom wake-word calibration
+- [x] Configurable chat / ASR / TTS endpoints
+- [ ] Continuous handwritten derivations across several lines
+- [ ] Mistake review and memory across study sessions
+- [ ] Signed installer and automatic updates
+- [ ] More languages and subjects
+
+Have an idea? [Open a feature request](https://github.com/zjmdong/studypal/issues/new/choose).
+
+## 🤝 Contributing
+
+Contributions of all kinds are welcome — bug reports, docs, translations and code. Read the [contributing guide](CONTRIBUTING.md) to get started, and please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## 🙏 Acknowledgements
+
+StudyPal stands on the shoulders of [Tauri](https://tauri.app/), [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (MediaPipe hand models), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai/), the [7R+ page-scan YOLO model](https://huggingface.co/7rplus/pagescan-weights), [KaTeX](https://katex.org/), [markdown-it](https://github.com/markdown-it/markdown-it), [Material Web](https://github.com/material-components/material-web) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage). Full notices are in [`licenses/`](licenses/SOURCES.txt).
+
+## ⭐ Star history
+
+<a href="https://star-history.com/#zjmdong/studypal&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zjmdong/studypal&type=Date&theme=dark">
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=zjmdong/studypal&type=Date" width="600">
+  </picture>
+</a>
+
+## 📄 License
+
+StudyPal is released under the [Apache License 2.0](LICENSE). Bundled third-party components keep their own licenses; see [`licenses/`](licenses/SOURCES.txt) and [`frontend/vendor/LICENSES.txt`](frontend/vendor/LICENSES.txt).
+
+<div align="center">
+<sub>Made for students who learn best with a pencil in hand. ✏️</sub>
+</div>

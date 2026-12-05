@@ -1,0 +1,21 @@
+name: ✨ Feature request · 功能建议
+description: Suggest an idea for StudyPal. · 为 StudyPal 提出新想法。
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What study situation is this for? · 这能帮助哪种学习场景？
+      description: Describe the problem before the solution. · 先描述问题，再描述方案。
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to happen? · 你希望怎样实现？
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered · 考虑过的其他方案

@@ -1,0 +1,133 @@
+# StudyPal User Guide
+
+**English** · [简体中文](user-guide.zh-CN.md)
+
+- [Install](#install)
+- [Connect a model service](#connect-a-model-service)
+- [Ask in text, with photos or PDFs](#ask-in-text-with-photos-or-pdfs)
+- [Study on paper with the camera](#study-on-paper-with-the-camera)
+- [Wake words and voice](#wake-words-and-voice)
+- [Settings reference](#settings-reference)
+- [Privacy and your data](#privacy-and-your-data)
+- [Troubleshooting](#troubleshooting)
+- [Uninstall](#uninstall)
+
+## Install
+
+1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
+2. Optional: check the file against the SHA-256 shown in the release notes:
+   ```powershell
+   Get-FileHash .\StudyPal_0.1.9_x64-setup.exe -Algorithm SHA256
+   ```
+3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
+
+> [!NOTE]
+> The installer isn't code-signed yet. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
+
+**Upgrading from 0.1.0 or 0.1.1:** quit StudyPal, uninstall it from **Settings → Apps → Installed apps** while leaving *Delete app data* unchecked, then install the new version. From 0.1.2 on, newer installers upgrade in place.
+
+## Connect a model service
+
+StudyPal uses three cloud services you control:
+
+| Service | What it does | Default |
+| --- | --- | --- |
+| **Chat model** | Reads your question and the page images, writes the answer | DeepSeek, `https://api.deepseek.com` |
+| **Speech recognition (ASR)** | Turns your spoken question into text | DeepSeek speech tools |
+| **Speech synthesis (TTS)** | Reads the answer aloud | DeepSeek speech tools |
+
+### Use DeepSeek (quickest)
+
+Open **Settings → API**, paste your key into **API Key** for the chat model and click **Save**. Alternatively set a Windows *user* environment variable named `DEEPSEEK_API_KEY` and restart StudyPal.
+
+### Use another provider or a local server
+
+For each service you can set a **Request URL** (a full endpoint or a base URL), a **Model name** and an **API key**. Any OpenAI-compatible API works:
+
+- chat → `…/chat/completions`
+- ASR → `…/audio/transcriptions`
+- TTS → `…/audio/speech`
+
+Remote services must use **HTTPS**. Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`, which makes self-hosted models easy to try. URLs can't contain credentials, query strings or fragments. Use **Test connection** to check a service before saving.
+
+Keys are stored per service and per server origin in **Windows Credential Manager** for your Windows account — never in plain-text files. Clearing the field and saving removes the stored key.
+
+## Ask in text, with photos or PDFs
+
+- Type into **Message StudyPal** and press Enter.
+- Click **+** (or drag files onto the window) to attach images or PDFs. Every page of a PDF is converted into an image the tutor can read.
+- The three chips on the start screen — **Try an example**, **Find a starting point** and **Practice another** — load a sample worksheet so you can see how it works without a camera.
+- Turn on **Settings → Voice → Read text replies aloud** if you'd like typed answers spoken too.
+- Your conversations appear in the sidebar (☰) so you can return to them later.
+
+## Study on paper with the camera
+
+1. Click the **camera icon** in the input box. The paper view opens on the left and the conversation on the right.
+2. Place your worksheet under the camera. When the sheet is found you'll see its outline. Mount the camera above the desk looking down; about 0.6–0.7 m above the paper works well for a 1080p webcam.
+3. **Point and ask.** Hold your index finger still on a spot for **1.5 seconds**. A ring fills around your fingertip, turns green and you hear a chime — now just ask your question, e.g. *“Why can these cancel?”*.
+4. **Or use a wake word.** Say *“小派，这一步怎么来的？”* or *“Hey Pal, why is this step true?”*.
+5. When the answer has finished, you can ask a follow-up straight away without pointing or saying the wake word again.
+
+The full page and the fingertip crop are attached above your question in the conversation, so you can always see what the tutor looked at.
+
+**Controls under the paper view**
+
+| Button | Action |
+| --- | --- |
+| 📷 Camera | Turn the camera on/off for this session |
+| 🎙️ Microphone | Turn the microphone on/off |
+| ✋ Gesture | Enable/disable point-to-ask (a slashed hand means off) |
+| 🔊 Speaker | Read answers aloud or keep them silent |
+| **End session** | Stop the camera and microphone |
+
+No camera yet? Click **View sample page** in the empty paper view to try the flow with a built-in worksheet.
+
+**Camera orientation.** If your camera is mounted sideways the image can be rotated. The default rotation is 90° (for a C920 mounted horizontally). Advanced users can set the environment variable `STUDYPAL_CAMERA_ROTATION` to `0`, `90`, `180` or `270`.
+
+## Wake words and voice
+
+The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They're detected offline by an on-device keyword-spotting model.
+
+**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*.
+
+**Calibrate a wake word.** Click **Start training** next to any wake word. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply the calibration. Calibration is stored on this PC per wake word and per microphone, and the recordings are discarded after verification.
+
+**Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
+
+## Settings reference
+
+| Page | Options |
+| --- | --- |
+| **General** | Interface language (简体中文 / English), default camera and microphone, appearance (system / light / dark), motion (system / reduced), local nickname |
+| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model |
+| **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
+| **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
+| **About** | Version information |
+
+## Privacy and your data
+
+- **Camera and microphone are processed on your PC.** Paper detection, hand tracking, wake words and end-of-speech detection all run locally.
+- **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, your attachments, recent conversation turns and your tutor settings to the services *you* configured. Nothing is sent to the StudyPal authors.
+- **Stored locally:** conversations and preferences live in the app's WebView storage under `%LOCALAPPDATA%\com.studypal.tutor`. API keys are kept in Windows Credential Manager.
+- Wake-word training recordings are released right after verification.
+
+Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
+
+## Troubleshooting
+
+| Problem | What to try |
+| --- | --- |
+| *“Please configure a DeepSeek API key”* | Add a key in **Settings → API** or set `DEEPSEEK_API_KEY`, then restart |
+| Remote service rejected | Make sure the URL starts with `https://` (only localhost may use `http://`) |
+| Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* |
+| Paper isn't detected | Use even lighting, avoid glare, keep the whole sheet in view and contrast it against the desk |
+| Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
+| Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
+| No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
+| Installer blocked | SmartScreen → **More info → Run anyway** |
+
+Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your Windows version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
+
+## Uninstall
+
+Uninstall StudyPal from **Windows Settings → Apps → Installed apps**. Tick *Delete app data* to also remove conversations and settings. Stored keys can be removed in **Credential Manager → Windows Credentials** (entries start with `StudyPal/`).

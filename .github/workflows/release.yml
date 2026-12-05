@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows x64 installer
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version matches tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "Cargo.toml version $version does not match tag ${{ github.ref_name }}" }
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "19.1.7"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install pnpm
+        run: npm install --global pnpm@9
+
+      - name: Cache models and OpenCV
+        uses: actions/cache@v4
+        with:
+          path: |
+            local-data/models
+            local-data/native-build/sdk-small
+          key: native-${{ runner.os }}-${{ hashFiles('setup.ps1') }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $env:LIBCLANG_PATH = Join-Path $env:LLVM_PATH 'bin'
+          .\setup.ps1 -Package
+
+      - name: Collect installer
+        id: collect
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $installer) { throw 'Installer not found' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $installer.FullName dist/
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer.Name)" | Out-File -Encoding ascii "dist/$($installer.Name).sha256"
+          "name=$($installer.Name)" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyPal-windows-x64
+          path: dist/*
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "docs/releases/${{ github.ref_name }}.md"
+          $body = if (Test-Path $notes) { Get-Content -Raw $notes } else { "StudyPal ${{ github.ref_name }}" }
+          $fence = '```'
+          $lines = @($body.TrimEnd(), '', '---', '', 'SHA-256 (${{ steps.collect.outputs.name }}):', '', $fence, '${{ steps.collect.outputs.sha256 }}', $fence)
+          $lines -join "`n" | Out-File -Encoding utf8 release-notes.md
+          gh release create "${{ github.ref_name }}" dist/* --title "StudyPal ${{ github.ref_name }}" --notes-file release-notes.md --verify-tag

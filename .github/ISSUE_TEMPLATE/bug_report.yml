@@ -1,0 +1,60 @@
+name: 🐞 Bug report · 问题反馈
+description: Something doesn't work as expected. · 功能没有按预期工作。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please **don't include API keys, photos of real students or other personal data**.
+        感谢反馈！请**不要附上 API Key、真实学生的照片或其他个人信息**。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? · 发生了什么？
+      description: Also tell us what you expected. · 也请说明你期望的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · 复现步骤
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: StudyPal version · 版本
+      description: Settings → About · 设置 → 关于
+      placeholder: "0.1.9"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version · Windows 版本
+      placeholder: Windows 11 23H2
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Camera / microphone · 摄像头 / 麦克风
+      placeholder: Logitech C920, USB microphone
+  - type: dropdown
+    id: service
+    attributes:
+      label: Model service · 模型服务
+      options:
+        - DeepSeek (official)
+        - Other OpenAI-compatible service · 其他兼容服务
+        - Local server · 本地服务
+        - Not related · 无关
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs · 截图或日志
+      description: Remove anything private first. · 请先去除隐私信息。
