@@ -1,0 +1,421 @@
+use super::{emit, models};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use cpal::{
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+    Device, Stream, StreamConfig,
+};
+use pinyin::ToPinyin;
+use serde_json::json;
+use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineStream};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    io::Cursor,
+    path::Path,
+    sync::mpsc::{self, Receiver, SyncSender},
+    time::{Duration, Instant},
+};
+use webrtc_vad::{SampleRate, Vad, VadMode};
+pub const BLOCK: usize = 320;
+const RATE: u32 = 16000;
+pub const MODEL: &str = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20";
+pub type Samples = [f32; BLOCK];
+
+pub fn microphones() -> Result<Vec<String>> {
+    Ok(cpal::default_host()
+        .input_devices()?
+        .filter_map(|d| d.name().ok())
+        .collect())
+}
+
+fn capture<T: cpal::SizedSample + Copy + 'static>(
+    device: &Device,
+    cfg: &StreamConfig,
+    send: SyncSender<Samples>,
+    convert: fn(T) -> f32,
+) -> Result<Stream> {
+    let mut phase = 0u64;
+    let mut sum = 0.;
+    let mut count = 0;
+    let mut block = [0.; BLOCK];
+    let mut pos = 0;
+    let rate = cfg.sample_rate.0 as u64;
+    let channels = cfg.channels as usize;
+    // Integrate input frames over each 16 kHz interval. Carry phase across callbacks.
+    let stream = device.build_input_stream(
+        cfg,
+        move |data: &[T], _| {
+            for f in data.chunks_exact(channels) {
+                let v = f.iter().map(|&s| convert(s)).sum::<f32>() / channels as f32;
+                sum += v;
+                count += 1;
+                phase += RATE as u64;
+                while phase >= rate {
+                    block[pos] = if count > 0 { sum / count as f32 } else { v };
+                    pos += 1;
+                    if pos == BLOCK {
+                        let _ = send.try_send(block);
+                        pos = 0
+                    }
+                    phase -= rate;
+                    sum = 0.;
+                    count = 0;
+                }
+            }
+        },
+        |e| emit("mic_error", json!({"message":e.to_string()})),
+        None,
+    )?;
+    stream.play()?;
+    Ok(stream)
+}
+
+enum Source {
+    Mic {
+        _stream: Stream,
+        rx: Receiver<Samples>,
+    },
+    Replay {
+        samples: Vec<f32>,
+        offset: usize,
+        next: Instant,
+    },
+}
+fn wav(path: &Path, leading: f32) -> Result<Vec<f32>> {
+    let mut r = hound::WavReader::open(path)?;
+    let spec = r.spec();
+    ensure!(
+        spec.channels == 1 && spec.sample_rate == RATE && spec.bits_per_sample == 16,
+        "需要 16 kHz 单声道 PCM16"
+    );
+    let mut data = vec![0.; (RATE as f32 * leading) as usize];
+    for s in r.samples::<i16>() {
+        data.push(s? as f32 / 32768.)
+    }
+    Ok(data)
+}
+pub struct Input {
+    source: Source,
+    follow: Option<Vec<f32>>,
+    pub name: String,
+}
+impl Input {
+    pub fn open(selected: &str, replay: Option<&Path>, follow: Option<&Path>) -> Result<Self> {
+        if let Some(path) = replay {
+            return Ok(Self {
+                source: Source::Replay {
+                    samples: wav(path, 2.)?,
+                    offset: 0,
+                    next: Instant::now(),
+                },
+                follow: follow.map(|p| wav(p, 0.25)).transpose()?,
+                name: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+            });
+        }
+        let host = cpal::default_host();
+        let device = if selected.is_empty() {
+            host.default_input_device()
+        } else {
+            // Older MME profiles can contain a friendly name truncated to 31 characters.
+            let devices: Vec<_> = host
+                .input_devices()?
+                .filter_map(|d| Some((d.name().ok()?, d)))
+                .collect();
+            let mut matches = devices.into_iter().filter(|(name, _)| {
+                name == selected || (selected.chars().count() >= 30 && name.starts_with(selected))
+            });
+            let first = matches.next().map(|(_, d)| d);
+            ensure!(matches.next().is_none(), "麦克风名称不明确，请重新选择");
+            first
+        }
+        .context("找不到所选麦克风")?;
+        let cfg = device.default_input_config()?;
+        let (tx, rx) = mpsc::sync_channel(150);
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => capture(&device, &cfg.config(), tx, |s: f32| s)?,
+            cpal::SampleFormat::I16 => {
+                capture(&device, &cfg.config(), tx, |s: i16| s as f32 / 32768.)?
+            }
+            cpal::SampleFormat::U16 => capture(&device, &cfg.config(), tx, |s: u16| {
+                (s as f32 - 32768.) / 32768.
+            })?,
+            cpal::SampleFormat::I32 => {
+                capture(&device, &cfg.config(), tx, |s: i32| s as f32 / 2147483648.)?
+            }
+            fmt => bail!("不支持的音频格式 {fmt:?}"),
+        };
+        Ok(Self {
+            source: Source::Mic {
+                _stream: stream,
+                rx,
+            },
+            follow: None,
+            name: device.name()?,
+        })
+    }
+    pub fn read(&mut self) -> Option<Samples> {
+        match &mut self.source {
+            Source::Mic { rx, .. } => rx.recv_timeout(Duration::from_millis(25)).ok(),
+            Source::Replay {
+                samples,
+                offset,
+                next,
+            } => {
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                *next += Duration::from_millis(20);
+                let mut block = [0.; BLOCK];
+                let len = BLOCK.min(samples.len().saturating_sub(*offset));
+                block[..len].copy_from_slice(&samples[*offset..*offset + len]);
+                *offset += len;
+                Some(block)
+            }
+        }
+    }
+    pub fn follow(&mut self) {
+        if let (
+            Some(data),
+            Source::Replay {
+                samples, offset, ..
+            },
+        ) = (self.follow.take(), &mut self.source)
+        {
+            *samples = data;
+            *offset = 0;
+        }
+    }
+}
+
+pub struct Wake {
+    model: KeywordSpotter,
+    raw: OnlineStream,
+    loud: OnlineStream,
+    peak: f32,
+}
+impl Wake {
+    pub fn new(zh: &str, en: &str) -> Result<Self> {
+        ensure!(
+            (1..=12).contains(&zh.chars().count())
+                && zh.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+            "中文唤醒词需要 1 至 12 个汉字"
+        );
+        ensure!(
+            en.len() <= 48
+                && (1..=5).contains(&en.split(' ').count())
+                && en
+                    .split(' ')
+                    .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphabetic())),
+            "英文唤醒词需要 1 至 5 个英文单词"
+        );
+        let path = models().join(MODEL);
+        let dict = fs::read_to_string(path.join("en.phone"))?;
+        let words: HashMap<_, _> = dict.lines().filter_map(|l| l.split_once(' ')).collect();
+        let mut cn = Vec::new();
+        for c in zh.chars() {
+            let p = c.to_pinyin().context("唤醒词包含未知读音")?.with_tone();
+            let n = [
+                "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q",
+                "x", "r", "z", "c", "s", "y", "w",
+            ]
+            .into_iter()
+            .find(|i| p.starts_with(i))
+            .unwrap_or("");
+            if !n.is_empty() {
+                cn.push(n)
+            }
+            let v = &p[n.len()..];
+            if !v.is_empty() {
+                cn.push(v)
+            }
+        }
+        let english = en
+            .split_whitespace()
+            .map(|w| {
+                words
+                    .get(w.to_uppercase().as_str())
+                    .copied()
+                    .ok_or_else(|| anyhow!("唤醒模型词典中没有 {w}"))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join(" ");
+        let tokens = fs::read_to_string(path.join("tokens.txt"))?;
+        let allowed: HashSet<_> = tokens
+            .lines()
+            .filter_map(|s| s.split_whitespace().next())
+            .collect();
+        ensure!(
+            cn.iter()
+                .copied()
+                .chain(english.split_whitespace())
+                .all(|p| allowed.contains(p)),
+            "该唤醒词含有模型无法识别的读音"
+        );
+        let kws = format!(
+            "{} :2.5 #0.16 @zh\n{} :3.2 #0.07 @en\n",
+            cn.join(" "),
+            english
+        );
+        let mut cfg = KeywordSpotterConfig {
+            keywords_buf: Some(kws),
+            max_active_paths: 8,
+            ..Default::default()
+        };
+        let model_file = |name: &str| {
+            Some(
+                path.join(format!("{name}-epoch-13-avg-2-chunk-8-left-64.onnx"))
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        cfg.model_config.transducer.encoder = model_file("encoder");
+        cfg.model_config.transducer.decoder = model_file("decoder");
+        cfg.model_config.transducer.joiner = model_file("joiner");
+        cfg.model_config.tokens = Some(path.join("tokens.txt").to_string_lossy().into());
+        cfg.model_config.num_threads = 1;
+        let model = KeywordSpotter::create(&cfg).context("无法加载唤醒模型")?;
+        let raw = model.create_stream();
+        let loud = model.create_stream();
+        Ok(Self {
+            model,
+            raw,
+            loud,
+            peak: 0.08,
+        })
+    }
+    pub fn reset(&mut self) {
+        self.raw = self.model.create_stream();
+        self.loud = self.model.create_stream();
+        self.peak = 0.08
+    }
+    pub fn feed(&mut self, block: &Samples) -> Option<String> {
+        self.peak = block
+            .iter()
+            .fold((self.peak * 0.95).max(0.025), |a, v| a.max(v.abs()));
+        let gain = (0.65 / self.peak).min(7.);
+        let loud = block.map(|v| v * gain);
+        for (stream, samples) in [(&self.raw, block), (&self.loud, &loud)] {
+            stream.accept_waveform(RATE as i32, samples);
+            while self.model.is_ready(stream) {
+                self.model.decode(stream);
+                if let Some(r) = self.model.get_result(stream) {
+                    if !r.keyword.is_empty() {
+                        let name = r.keyword;
+                        return Some(name);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+pub enum Event {
+    Listening,
+    Empty,
+    Utterance(Vec<u8>, u64),
+}
+pub fn energy(block: &Samples) -> f32 {
+    (block.iter().map(|v| v * v).sum::<f32>() / BLOCK as f32).sqrt()
+}
+pub struct Recorder {
+    history: VecDeque<Samples>,
+    clip: Option<Vec<Samples>>,
+    pub started: f64,
+    after: f64,
+    last: Option<f64>,
+    pub follow_until: f64,
+    noise: f32,
+    voices: u8,
+    vad: Vad,
+}
+impl Recorder {
+    pub fn new() -> Self {
+        Self {
+            history: VecDeque::new(),
+            clip: None,
+            started: 0.,
+            after: 0.,
+            last: None,
+            follow_until: 0.,
+            noise: 0.0015,
+            voices: 0,
+            vad: Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::Aggressive),
+        }
+    }
+    pub fn recording(&self) -> bool {
+        self.clip.is_some()
+    }
+    pub fn arm(&mut self, now: f64, keyword: bool) {
+        self.clip = Some(self.history.iter().copied().collect());
+        self.started = now;
+        self.after = now + if keyword { 0.25 } else { 0. };
+        self.last = None;
+        self.follow_until = 0.;
+    }
+    pub fn feed(&mut self, block: Samples, now: f64) -> Result<Option<Event>> {
+        if self.history.len() == 70 {
+            self.history.pop_front();
+        }
+        self.history.push_back(block);
+        let e = energy(&block);
+        let speech = self
+            .vad
+            .is_voice_segment(&block.map(|v| ((2. * v).clamp(-1., 1.) * 32767.) as i16))
+            .unwrap_or(false);
+        let voiced = speech
+            && e > if self.recording() {
+                0.0012f32.max(self.noise * 0.85)
+            } else {
+                0.0017f32.max(self.noise * 1.55)
+            };
+        self.voices = ((self.voices << 1) | voiced as u8) & 7;
+        let Some(clip) = &mut self.clip else {
+            if now < self.follow_until && voiced && self.voices.count_ones() >= 2 {
+                self.arm(now, false);
+                self.last = Some(now);
+                return Ok(Some(Event::Listening));
+            }
+            if !speech {
+                self.noise = 0.98 * self.noise + 0.02 * e
+            }
+            return Ok(None);
+        };
+        clip.push(block);
+        if voiced && now >= self.after {
+            self.last = Some(now)
+        }
+        let Some(last) = self.last else {
+            if now - self.started >= 6. {
+                self.clip = None;
+                return Ok(Some(Event::Empty));
+            }
+            return Ok(None);
+        };
+        if now - last < 0.56 && now - self.started < 28. {
+            return Ok(None);
+        }
+        let mut out = Cursor::new(Vec::new());
+        let mut w = hound::WavWriter::new(
+            &mut out,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: RATE,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for block in self.clip.take().unwrap() {
+            for sample in block {
+                w.write_sample((sample.clamp(-1., 1.) * 32767.) as i16)?
+            }
+        }
+        w.finalize()?;
+        Ok(Some(Event::Utterance(
+            out.into_inner(),
+            ((now - last) * 1000.).round() as u64,
+        )))
+    }
+}

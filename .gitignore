@@ -5,10 +5,10 @@
 .env
 .env.local
 /API_KEY.txt
-/desktop/target/
-/desktop/gen/
+/target/
+/gen/
 
 /.venv/
 __pycache__/
 
-/desktop/richtext/node_modules/
+/richtext/node_modules/

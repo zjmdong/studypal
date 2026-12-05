@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+
+// Uses the smoke runner's isolated WebView profile. Never return a key from the WebView.
+export async function settingsChecks(evaluate, until) {
+  const wait = (expression) => until(() => evaluate(expression), 12000, expression);
+  const ready = "Boolean(document.getElementById('profile')?.onclick)";
+  const open = async () => {
+    await evaluate("settings.open()");
+    await wait("id('settings').open && !id('refresh-devices').disabled");
+  };
+  const labels = () => evaluate(`['camera','microphone','configName'].map(k => {
+    const s=settings.controls[k]; const o=s.options.find(o=>o.value===s.value);
+    return [s.displayText,s.shadowRoot.querySelector('.display-text')?.textContent.trim() || s.shadowRoot.querySelector('#label')?.textContent.trim(),o?.textContent.trim()];
+  })`);
+  const visible = async () => {
+    for(const [display, rendered, expected] of await labels()) {
+      assert.ok(expected);
+      assert.equal(display, expected);
+      assert.equal(rendered, expected);
+    }
+  };
+  await evaluate("localStorage.clear();location.reload()");
+  await wait(ready);
+  await open();
+  await visible();
+  await evaluate("settings.controls.language.value='en';settings.controls.language.onchange()");
+  await visible();
+  await evaluate("settings.populateDevices()");
+  await visible();
+  await evaluate("for(const k of ['camera','microphone']) {const s=settings.controls[k]; if(s.options.length>1)s.value=s.options[1].value}");
+  const devices = await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)");
+  await evaluate("settings.configs.push({name:'Regression profile',prompt:'Test'});settings.fillConfigs('Regression profile');settings.showConfig()");
+  await evaluate("settings.save()");
+  await wait("!id('settings').open");
+  await evaluate("location.reload()");
+  await wait(ready);
+  await open();
+  await visible();
+  assert.deepEqual(await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)"), devices);
+  assert.equal(await evaluate("settings.controls.configName.displayText"),"Regression profile");
+  await evaluate("settings.tab('api')");
+  await wait("id('api-key').value.startsWith('•')");
+  await evaluate("id('reveal-key').click()");
+  await wait("id('api-key').type==='text' && id('api-key').value.length>8 && !id('api-key').value.includes('•')");
+  await evaluate("id('reveal-key').click()");
+  await wait("id('api-key').type==='password' && id('api-key').value.startsWith('•')");
+  const url = "https://studypal-regression.invalid";
+  try {
+    await evaluate(`id('api-url').value='${url}'; id('api-url').oninput(); id('api-model').value='fixture'; id('api-key').value='fixture-only'; id('api-key').oninput(); settings.save()`);
+    await wait("!id('settings').open");
+    await evaluate("location.reload()");
+    await wait(ready);
+    await open();
+    await wait("id('api-key').value.startsWith('•')");
+    await evaluate("id('reveal-key').click()");
+    assert.ok(await wait("id('api-key').value==='fixture-only'"));
+    await evaluate("id('api-service').value='asr';id('api-service').onchange();id('api-url').value='https://studypal-regression.invalid';id('api-url').oninput()");
+    assert.equal(await evaluate("invoke('project_key',{service:'asr',url:'https://studypal-regression.invalid',reveal:false}).then(key => key.length)"), 0);
+  } finally {
+    await evaluate(`invoke('save_service_key',{service:'chat',url:'${url}',key:''})`);
+  }
+  console.log("Settings labels, translation, saved choices, masked/revealed keys and service isolation passed.");
+}

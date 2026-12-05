@@ -1,0 +1,17 @@
+StudyPal native dependencies and model sources
+
+OpenCV 4.12.0 and OpenCV Zoo MediaPipe models are distributed under Apache-2.0.
+https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e
+https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
+The OpenCV build uses libjpeg-turbo, SoftFloat and zlib. Their notices are included.
+
+YOLO document model, 7R+ GmbH, Apache-2.0
+https://huggingface.co/7rplus/pagescan-weights/tree/045db66468235bebc541a2ba3b78d201e3ec6252
+
+sherpa-onnx 2.0.3 and bilingual streaming keyword spotter
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
+ONNX Runtime, Microsoft, MIT license. Speech and vision share the CPU runtime.
+https://github.com/microsoft/onnxruntime
+
+Frontend distribution notices are included in frontend/vendor/LICENSES.txt and frontend/fonts/OFL-BricolageGrotesque.txt in the source repository.

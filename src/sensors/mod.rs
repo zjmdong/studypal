@@ -1,0 +1,223 @@
+mod audio;
+mod camera;
+mod hands;
+pub mod lab;
+#[cfg(test)]
+mod tests;
+mod vision;
+use anyhow::{Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{BufRead, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+pub struct Apartment(bool);
+impl Apartment {
+    pub fn new() -> Result<Self> {
+        match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+            Ok(()) => Ok(Self(true)),
+            Err(e) if e.code().0 as u32 == 0x80010106 => Ok(Self(false)), // RPC_E_CHANGED_MODE
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { RoUninitialize() }
+        }
+    }
+}
+fn models() -> PathBuf {
+    if cfg!(debug_assertions) {
+        crate::chat::root().join("local-data/models")
+    } else {
+        crate::chat::root().join("models")
+    }
+}
+pub fn devices() -> Result<Value> {
+    Ok(json!({"camera":camera::names()?,"microphone":audio::microphones()?}))
+}
+pub fn emit(kind: &str, mut body: Value) {
+    body["kind"] = kind.into();
+    let mut out = std::io::stdout().lock();
+    if serde_json::to_writer(&mut out, &body).is_err()
+        || out.write_all(b"\n").and_then(|_| out.flush()).is_err()
+    {
+        std::process::exit(0)
+    }
+}
+pub fn run() -> Result<()> {
+    // Set before OpenCV starts Media Foundation or launches capture threads.
+    std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
+    opencv::core::set_num_threads(3)?;
+    let mut args = std::env::args().skip(2);
+    let mut opts = HashMap::new();
+    while let Some(flag) = args.next() {
+        let value = if flag.ends_with("-off") {
+            String::new()
+        } else {
+            args.next().context("缺少采集参数")?
+        };
+        opts.insert(flag, value);
+    }
+    let arg = |f: &str| opts.get(f).map(String::as_str).unwrap_or("");
+    let path = |f: &str| opts.get(f).map(Path::new);
+    let origin = Instant::now();
+    let clock = || origin.elapsed().as_secs_f64();
+    let (tx, rx) = mpsc::channel();
+    let eof = Arc::new(AtomicBool::new(false));
+    let done = eof.clone();
+    thread::spawn(move || {
+        for l in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Ok(msg) = serde_json::from_str::<Value>(&l) {
+                if tx.send(msg).is_err() {
+                    break;
+                }
+            }
+        }
+        done.store(true, Ordering::Release);
+    });
+    let mut camera = None;
+    let mut example = false;
+    let start_camera = |name: &str| {
+        camera::Camera::start(
+            name.to_owned(),
+            path("--video").map(Path::to_owned),
+            arg("--rotation").parse().unwrap_or(90),
+            origin,
+        )
+    };
+    if !opts.contains_key("--camera-off") {
+        camera = Some(start_camera(arg("--camera")))
+    } else {
+        emit("camera_off", json!({}));
+    }
+    let start_mic = |selected: &str| -> Option<(audio::Input, audio::Wake)> {
+        let create = || -> Result<_> {
+            let w = audio::Wake::new(arg("--zh"), arg("--en"))?;
+            let i = audio::Input::open(selected, path("--wav"), path("--follow-wav"))?;
+            Ok((i, w))
+        };
+        match create() {
+            Ok((i, w)) => {
+                emit("ready", json!({"name":i.name}));
+                Some((i, w))
+            }
+            Err(e) => {
+                emit("mic_error", json!({"message":format!("{e:#}")}));
+                None
+            }
+        }
+    };
+    let mut mic = if !opts.contains_key("--mic-off") {
+        start_mic(arg("--microphone"))
+    } else {
+        emit("mic_off", json!({}));
+        None
+    };
+    let mut recorder = audio::Recorder::new();
+    let mut next_meter = 0.;
+    let scene = |cam: &Option<camera::Camera>, t: f64, ex: bool| {
+        let mut s = cam
+            .as_ref()
+            .map(|c| c.scene(t, clock()))
+            .unwrap_or_else(|| json!({"page":null,"roi":null,"page_id":0}));
+        s["example"] = ex.into();
+        s
+    };
+    while !eof.load(Ordering::Acquire) {
+        for msg in rx.try_iter() {
+            let cmd = msg["action"].as_str().unwrap_or("");
+            let value = msg["value"].as_str().unwrap_or("");
+            let now = clock();
+            match cmd {
+                "ask" => {
+                    if let Some((_, w)) = &mut mic {
+                        recorder.arm(now, false);
+                        w.reset();
+                        emit("listening", json!({"wake":"manual"}));
+                    }
+                }
+                "follow" => {
+                    if let Some((i, _)) = &mut mic {
+                        recorder.follow_until = now + 7.;
+                        i.follow();
+                    }
+                }
+                "idle" => recorder.follow_until = 0.,
+                "camera_on" | "camera_off" | "example" => {
+                    drop(camera.take());
+                    example = cmd == "example";
+                    if cmd == "camera_on" {
+                        camera = Some(start_camera(value))
+                    } else {
+                        emit("camera_off", json!({}));
+                        if example {
+                            emit("example", json!({}));
+                        }
+                    }
+                }
+                "mic_on" | "mic_off" => {
+                    drop(mic.take());
+                    recorder = audio::Recorder::new();
+                    if cmd == "mic_on" {
+                        mic = start_mic(value)
+                    } else {
+                        emit("mic_off", json!({}));
+                    }
+                }
+                "text" if !value.trim().is_empty() => {
+                    recorder = audio::Recorder::new();
+                    if let Some((_, w)) = &mut mic {
+                        w.reset()
+                    }
+                    emit(
+                        "typed",
+                        json!({"text":value.chars().take(5000).collect::<String>(),"scene":scene(&camera,now,example)}),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let Some((input, wake)) = &mut mic else {
+            thread::sleep(Duration::from_millis(15));
+            continue;
+        };
+        let Some(block) = input.read() else { continue };
+        let now = clock();
+        if now >= next_meter {
+            emit("meter", json!({"level":(audio::energy(&block)*5.).min(1.)}));
+            next_meter = now + if recorder.recording() { 0.04 } else { 0.12 };
+        }
+        if !recorder.recording() {
+            if let Some(word) = wake.feed(&block) {
+                wake.reset();
+                recorder.arm(now, true);
+                emit("listening", json!({"wake":word}));
+            }
+        }
+        match recorder.feed(block, now)? {
+            Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
+            Some(audio::Event::Empty) => emit("empty", json!({})),
+            Some(audio::Event::Utterance(data, ms)) => {
+                emit(
+                    "utterance",
+                    json!({"wav":STANDARD.encode(data),"scene":scene(&camera,recorder.started,example),"endpoint_ms":ms}),
+                );
+                wake.reset();
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,315 @@
+use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene, Turn};
+use crate::{chat::root, options::Options};
+use anyhow::{Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::process::Stdio;
+use tauri::{AppHandle, Emitter, State};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    sync::{mpsc, Mutex},
+    task::{JoinHandle, JoinSet},
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+pub struct Sessions(Mutex<Option<Running>>);
+#[derive(Serialize)]
+struct SensorCommand {
+    action: String,
+    value: String,
+    #[serde(skip)]
+    attachments: Vec<Attachment>,
+    #[serde(skip)]
+    turn: u32,
+}
+struct Running {
+    id: u32,
+    cancel: CancellationToken,
+    commands: mpsc::Sender<SensorCommand>,
+    job: JoinHandle<()>,
+}
+
+impl Sessions {
+    pub async fn close(&self) {
+        let mut lock = self.0.lock().await;
+        if let Some(old) = lock.take() {
+            old.cancel.cancel();
+            let _ = old.job.await;
+        }
+    }
+}
+
+fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
+    let _ = app.emit_to(
+        "main",
+        "tutor",
+        json!({"session":id,"turn":turn,"kind":kind,"data":data}),
+    );
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct LiveOptions {
+    options: Options,
+    camera: String,
+    microphone: String,
+    camera_off: bool,
+    mic_off: bool,
+    history: Vec<Previous>,
+}
+
+#[tauri::command]
+pub async fn list_devices() -> Result<Value, String> {
+    tokio::task::spawn_blocking(crate::sensors::devices)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn start_session(
+    app: AppHandle,
+    state: State<'_, Sessions>,
+    id: u32,
+    zh: String,
+    en: String,
+    config: Option<LiveOptions>,
+) -> Result<(), String> {
+    let mut lock = state.0.lock().await;
+    if let Some(old) = lock.take() {
+        old.cancel.cancel();
+        let _ = old.job.await;
+    }
+    let config = config.unwrap_or_default();
+    let cloud = Cloud::new(root(), config.options).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    cmd.arg("--sensors")
+        .kill_on_drop(true)
+        .env_remove("DEEPSEEK_API_KEY")
+        .env("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    cmd.args([
+        "--zh",
+        &zh,
+        "--en",
+        &en,
+        "--camera",
+        &config.camera,
+        "--microphone",
+        &config.microphone,
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit());
+    if config.camera_off {
+        cmd.arg("--camera-off");
+    }
+    if config.mic_off {
+        cmd.arg("--mic-off");
+    }
+    for (env, flag) in [
+        ("STUDYPAL_TEST_WAV", "--wav"),
+        ("STUDYPAL_TEST_FOLLOW_WAV", "--follow-wav"),
+        ("STUDYPAL_TEST_VIDEO", "--video"),
+        ("STUDYPAL_CAMERA_ROTATION", "--rotation"),
+    ] {
+        if let Some(value) = std::env::var_os(env) {
+            cmd.arg(flag).arg(value);
+        }
+    }
+    let child = cmd.spawn().map_err(|e| format!("采集进程启动失败：{e}"))?;
+    let (commands, rx) = mpsc::channel(16);
+    let cancel = CancellationToken::new();
+    let token = cancel.clone();
+    let job = tokio::spawn(async move {
+        if let Err(e) = run(
+            &app,
+            id,
+            child,
+            cloud,
+            ([zh, en], config.history),
+            rx,
+            token,
+        )
+        .await
+        {
+            notify(&app, id, 0, "fatal", json!({"message":e.to_string()}));
+        }
+    });
+    *lock = Some(Running {
+        id,
+        cancel,
+        commands,
+        job,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_session(state: State<'_, Sessions>) -> Result<(), String> {
+    state.close().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sensor_command(
+    state: State<'_, Sessions>,
+    id: u32,
+    turn: u32,
+    action: String,
+    value: Option<String>,
+    attachments: Option<Vec<Attachment>>,
+) -> Result<(), String> {
+    if ![
+        "ask",
+        "follow",
+        "idle",
+        "camera_off",
+        "camera_on",
+        "mic_off",
+        "mic_on",
+        "text",
+        "example",
+    ]
+    .contains(&action.as_str())
+    {
+        return Err("未知采集命令".into());
+    }
+    let lock = state.0.lock().await;
+    let running = lock.as_ref().filter(|r| r.id == id).ok_or("会话已结束")?;
+    let attachments = attachments.unwrap_or_default();
+    validate_attachments(&attachments).map_err(|e| e.to_string())?;
+    let command = SensorCommand {
+        attachments,
+        action,
+        value: value.unwrap_or_default(),
+        turn,
+    };
+    running
+        .commands
+        .send(command)
+        .await
+        .map_err(|_| "采集进程已退出".into())
+}
+
+#[derive(Deserialize)]
+struct Utterance {
+    wav: String,
+    scene: Scene,
+    endpoint_ms: u64,
+}
+
+async fn run(
+    app: &AppHandle,
+    id: u32,
+    mut child: tokio::process::Child,
+    cloud: Cloud,
+    context: ([String; 2], Vec<Previous>),
+    mut commands: mpsc::Receiver<SensorCommand>,
+    cancel: CancellationToken,
+) -> Result<()> {
+    let mut input = child.stdin.take().context("无法控制麦克风")?;
+    let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
+    let mut turn = 0;
+    let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
+    let (names, mut history) = context;
+    history.drain(..history.len().saturating_sub(5));
+    let mut page_id = 0;
+    let mut typed_reply = false;
+    let mut typed_files = std::collections::VecDeque::new();
+    let result:Result<()> = async {
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => break,
+                Some(command) = commands.recv() => {
+                    if command.action != "follow" || command.turn == turn {
+                        let mut line=serde_json::to_vec(&command)?;
+                        line.push(b'\n');
+                        input.write_all(&line).await?;
+                        if command.action == "text" && !command.value.trim().is_empty() { typed_files.push_back(command.attachments); }
+                    }
+                }
+                Some(result) = jobs.join_next(), if !jobs.is_empty() => {
+                    if let Ok((tag, result)) = result {
+                        if tag != turn { continue; }
+                        match result {
+                            Ok(Some(pair)) => {
+                                if !pair.2.is_empty() { for old in &mut history { old.2.clear(); } }
+                                history.push(pair);
+                                if history.len()>5 { history.remove(0); }
+                                notify(app,id,turn,"complete",json!({}));
+                            }
+                            Ok(None) => {}
+                            Err(e) => notify(app,id,turn,"error",json!({"message":format!("{e:#}")})),
+                        }
+                    }
+                }
+                line = lines.next_line() => {
+                    let line = line?.context("采集进程已退出")?;
+                    let data:Value = serde_json::from_str(&line).context("无法读取采集事件")?;
+                    match data["kind"].as_str().unwrap_or("") {
+                        "error" => anyhow::bail!("{}",data["message"].as_str().unwrap_or("采集失败")),
+                        "listening" => {
+                            typed_reply=false;
+                            jobs.abort_all();
+                            turn += 1;
+                            notify(app,id,turn,"listening",data);
+                        }
+                        "typed" => {
+                            jobs.abort_all();
+                            turn+=1;
+                            typed_reply=true;
+                            let mut scene:Scene=serde_json::from_value(data["scene"].clone())?;
+                            scene.attachments=typed_files.pop_front().unwrap_or_default();
+                            if page_id!=0 && scene.page_id!=0 && page_id!=scene.page_id {history.clear();}
+                            page_id=scene.page_id;
+                            let question=data["text"].as_str().unwrap_or("").to_owned();
+                            notify(app,id,turn,"listening",json!({"wake":"text"}));
+                            notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
+                            notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
+                            let (client,prior,handle)=(cloud.clone(),history.clone(),app.clone());
+                            let tag=turn;
+                            jobs.spawn(async move {
+                                let answer=client.reply(&question,&scene,&prior,true,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
+                                (tag,answer.map(|a| Some(Previous::with_scene(question, a, &scene))))
+                            });
+                        }
+                        "mic_off" if !typed_reply => {
+                            jobs.abort_all();
+                            turn+=1;
+                            notify(app,id,turn,"mic_off",data);
+                        }
+                        "utterance" => {
+                            let clip:Utterance = serde_json::from_value(data)?;
+                            if page_id != 0 && clip.scene.page_id!=0 && page_id != clip.scene.page_id { history.clear(); }
+                            page_id = clip.scene.page_id;
+                            notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
+                            let wav = STANDARD.decode(&clip.wav)?;
+                            let (client, names, prior, handle) = (cloud.clone(),names.clone(),history.clone(),app.clone());
+                            let tag = turn;
+                            jobs.spawn(async move {
+                                let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names};
+                                (tag, client.turn(input, |kind,data| notify(&handle,id,tag,kind,data)).await)
+                            });
+                        }
+                        kind => notify(app,id,turn,kind,data.clone()),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }.await;
+    jobs.abort_all();
+    drop(input);
+    if tokio::time::timeout(std::time::Duration::from_secs(3), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+    }
+    result
+}

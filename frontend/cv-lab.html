@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>StudyPal · 桌面视觉实验台</title>
+<link rel="stylesheet" href="cv-lab.css">
+<header><strong>StudyPal　/　桌面视觉实验台</strong><label>摄像头 <select id="camera"></select></label></header>
+<nav aria-label="功能"><button>文档与透视</button><button>手部与指尖</button><button>坐标与 ROI</button><button>ROI 标注</button><button>自动抓拍</button></nav>
+<main><section><h2>摄像头与检测叠层</h2><img id="left" alt="实时摄像头"></section>
+<section><h2 id="caption"></h2><img id="right" alt="视觉处理结果" hidden><p id="empty">等待画面</p></section></main>
+<footer><label><input type="checkbox" id="edges"> 查看纸张边缘</label><button id="rotate">纸面旋转 90°</button><progress max="2" value="0" id="dwell"></progress><output id="status"></output><button id="folder">打开抓拍目录</button></footer>
+<script src="cv-lab.js"></script></html>
