@@ -12,3 +12,11 @@
 __pycache__/
 
 /richtext/node_modules/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
