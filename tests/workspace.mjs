@@ -171,9 +171,10 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     );
     await click("#save-settings");
     await wait(
-      "!id('settings').open && document.documentElement.dataset.theme==='light'",
+      "id('settings').open && id('save-note').textContent===tr('设置已保存') && document.documentElement.dataset.theme==='light'",
       "Preferences did not apply",
     );
+    await click("#close-settings");
     assert.equal(
       await evaluate("JSON.stringify(localStorage).includes('fixture-only')"),
       false,
@@ -281,18 +282,28 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       await evaluate("document.querySelectorAll('.message').length"),
       0,
     );
+    await evaluate(`window.gestureEvents=[];window.ringProgress=null;
+        window.__TAURI__.event.listen("tutor",({payload:e})=>{
+          if(e.kind==="preview") window.ringProgress=e.data.gesture_progress;
+          if(e.kind==="listening") window.gestureEvents.push(e.data.wake);
+        })`);
     await click("#start-live");
     await wait(
       "id('toggle-camera').getAttribute('aria-pressed')==='true' && !id('camera-video').hidden && !id('live-note').disabled",
       "Live capture not ready",
     );
+    await wait("ringProgress>0.15 && ringProgress<1", "Missing partial dwell ring");
     await screenshot("live");
-    await click("#live-note");
+    await wait("id('toggle-gesture').getAttribute('aria-pressed')==='true' && id('status').textContent==='聆听中'", "Pointing did not wake the voice input");
     await wait(
       "id('status').textContent==='聆听中' && !id('listen-layer').hidden && id('compose-fields').inert",
       "Missing listening state",
     );
     await screenshot("listening");
+    await wait("!pending && current.messages.some(m=>m.role==='assistant') && current.messages.some(m=>m.role==='user' && m.text==='测试语音' && m.attachments?.length===2)", "Gesture question did not produce a reply with the pointed page and crop");
+    assert.deepEqual(await evaluate("gestureEvents"), ["gesture"]);
+    await click("#toggle-gesture");
+    assert.equal(await evaluate("id('toggle-gesture').getAttribute('aria-pressed')"), "false");
     await click("#toggle-mic");
     await wait(
       "!id('toggle-mic').disabled && id('live-note').disabled",
@@ -311,7 +322,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     await set("#prompt", "我指的这一行呢？");
     await click("#send");
     await wait(
-      "document.querySelector('.message.assistant') && !pending && current.messages.find(m=>m.role==='user')?.attachments?.some(a=>a.name.includes('局部'))",
+      "document.querySelectorAll('.message.assistant').length===2 && !pending && current.messages.filter(m=>m.role==='user').at(-1)?.attachments?.some(a=>a.name.includes('局部'))",
       "Live text has no selected crop",
     );
     const vision = JSON.parse(
@@ -328,7 +339,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       vision.messages.at(-1).content.some((p) => p.text?.includes("现场材料")),
     );
     await wait(
-      "id('messages').querySelectorAll('.file-chip').length===3",
+      "id('messages').querySelectorAll('.file-chip').length===5",
       "Missing live attachments",
     );
     await click("#toggle-camera");
@@ -346,7 +357,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     await click("#toggle-tts");
     assert.equal(await evaluate("player.sources.size"), 0);
     await wait(
-      "document.querySelectorAll('.message.assistant').length===2 && !pending",
+      "document.querySelectorAll('.message.assistant').length===3 && !pending",
       "No sample response",
     );
     await until(() => speechClosed, 3000, "Muting did not cancel the active speech stream");
@@ -375,14 +386,15 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       "Reload failed",
     );
     assert.equal(await evaluate("id('toggle-tts').getAttribute('aria-pressed')"), "false");
+    assert.equal(await evaluate("id('toggle-gesture').getAttribute('aria-pressed')"), "false");
     await click("#menu");
     await click(".history-link");
     assert.equal(
       await evaluate("document.querySelectorAll('.message.assistant').length"),
-      2,
+      3,
     );
     await wait(
-      "id('messages').querySelectorAll('.file-chip').length===3",
+      "id('messages').querySelectorAll('.file-chip').length===5",
       "Attachments lost after restart",
     );
     await click(".reply-actions md-icon-button");
@@ -476,6 +488,7 @@ export async function deviceChecks(evaluate, until) {
       `(()=>{const s=document.querySelector("[name=camera]");const item=[...s.options].find(o=>o.value.includes(${JSON.stringify(pattern)}));if(!item)return null;s.value=item.value;id("save-settings").click();return item.value;})()`,
     );
     assert(chosen, "Camera missing: " + pattern);
+    await click("close-settings");
     await wait(
       "id('camera-video').title===" +
         JSON.stringify(chosen) +

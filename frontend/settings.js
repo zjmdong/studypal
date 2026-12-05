@@ -218,6 +218,14 @@ class PreferencesPanel {
     };
     id("reveal-key").onclick = () =>
       this.showKey(id("api-key").type === "password");
+    // WebView2 adds its own reveal button inside the Material field's shadow root.
+    const keyField = id("api-key");
+    customElements.whenDefined(keyField.localName).then(async () => {
+      await keyField.updateComplete;
+      const style = new CSSStyleSheet();
+      style.replaceSync("input::-ms-reveal { display: none; }");
+      keyField.shadowRoot.adoptedStyleSheets = [...keyField.shadowRoot.adoptedStyleSheets, style];
+    });
     id("check-api").onclick = () => this.testService();
     this.controls.language.onchange = () => {
       setLanguage(this.controls.language.value);
@@ -576,6 +584,9 @@ class PreferencesPanel {
     return { ...values, configs: this.configs, apis: this.draftApis };
   }
   async save() {
+    const saveButton = id("save-settings");
+    if (saveButton.disabled) return;
+    id("save-note").classList.remove("saved");
     const empty = this.configs.find((c) => !c.prompt.trim());
     if (empty) {
       this.controls.configName.value = empty.name;
@@ -617,18 +628,30 @@ class PreferencesPanel {
         return;
       }
     }
+    const next = structuredClone(this.values());
+    const keys = { ...this.draftKeys };
+    const edits = [...this.editedKeys];
+    const revision = this.keyVersion;
+    saveButton.disabled = true;
     try {
-      for (const service of this.editedKeys)
-        await invoke("save_service_key", { service, url: this.draftApis[service].url, key: this.draftKeys[service] });
+      for (const service of edits)
+        await invoke("save_service_key", { service, url: next.apis[service].url, key: keys[service] });
     } catch (err) {
       id("save-note").textContent = uiError(err);
       return;
+    } finally {
+      saveButton.disabled = false;
     }
     const previous = this.current;
-    this.current = this.values();
-    this.keys = { ...this.draftKeys };
+    this.current = next;
+    this.keys = keys;
     const saved = storeLocal("prefs", this.current);
-    this.dialog.close();
-    this.onSave(this.current, previous, saved);
+    this.onSave(this.current, previous);
+    if (this.dialog.open && revision === this.keyVersion && edits.length) {
+      this.editedKeys.clear();
+      this.showKey(false);
+    }
+    id("save-note").classList.toggle("saved", saved);
+    id("save-note").textContent = tr(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
   }
 }

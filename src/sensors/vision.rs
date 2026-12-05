@@ -389,7 +389,30 @@ fn mark(image: &mut Mat, pos: Point, side: i32) -> Result<()> {
     stroke(x - 15.5, y - r, x + 15.5, y + r)?;
     stroke(x - r, y - 15.5, x + r, y + 15.5)
 }
-fn snapshot(
+fn project(matrix: &Mat, point: Point2f) -> Result<Point2f> {
+    let mut mapped = Vector::<Point2f>::new();
+    core::perspective_transform(
+        &Vector::<Point2f>::from_slice(&[point]),
+        &mut mapped,
+        matrix,
+    )?;
+    Ok(mapped.get(0)?)
+}
+
+// A fixed paper coordinate system keeps the dwell tolerance independent of the camera resolution.
+pub(super) fn dwell_point(quad: Option<Quad>, tip: Option<Point2f>) -> Result<Option<Point>> {
+    let Some((q, p)) = quad.zip(tip).filter(|(q, p)| inside(*q, *p)) else {
+        return Ok(None);
+    };
+    let matrix = imgproc::get_perspective_transform_slice_def(
+        q,
+        [pt(0., 0.), pt(800., 0.), pt(800., 800.), pt(0., 800.)],
+    )?;
+    let p = project(&matrix, p)?;
+    Ok(Some(Point::new(p.x.round() as i32, p.y.round() as i32)))
+}
+
+pub(super) fn snapshot(
     frame: &Mat,
     mut quad: Quad,
     tip: Option<Point2f>,
@@ -445,9 +468,7 @@ fn snapshot(
     let mut full_crop = None;
     let mut roi = None;
     if let Some(p) = tip.filter(|&p| inside(quad, p)) {
-        let mut mapped = Vector::<Point2f>::new();
-        core::perspective_transform(&Vector::<Point2f>::from_slice(&[p]), &mut mapped, &matrix)?;
-        let p = mapped.get(0)?;
+        let p = project(&matrix, p)?;
         let pos = Point::new(
             (p.x.round() as i32).clamp(0, w - 1),
             (p.y.round() as i32).clamp(0, h - 1),

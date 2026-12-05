@@ -59,6 +59,7 @@ pub struct LiveOptions {
     camera_off: bool,
     mic_off: bool,
     tts_off: bool,
+    gesture_wake: bool,
     history: Vec<Previous>,
 }
 
@@ -111,6 +112,9 @@ pub async fn start_session(
     }
     if config.mic_off {
         cmd.arg("--mic-off");
+    }
+    if config.gesture_wake {
+        cmd.args(["--gesture-wake", "on"]);
     }
     for (env, flag) in [
         ("STUDYPAL_TEST_WAV", "--wav"),
@@ -179,6 +183,8 @@ pub async fn sensor_command(
         "mic_on",
         "tts_off",
         "tts_on",
+        "gesture_on",
+        "gesture_off",
         "text",
         "example",
     ]

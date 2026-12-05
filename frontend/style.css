@@ -714,7 +714,6 @@ svg.ico {
   .suggestions,
   .settings-head,
   .settings-foot,
-  .key-input,
   .config-heading,
   .check
 ) {
@@ -813,6 +812,18 @@ md-filled-icon-button > svg {
   );
   --md-filled-tonal-button-label-text-color: var(--sp-error);
   --md-filled-tonal-button-icon-color: var(--sp-error);
+}
+.end-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+  line-height: 20px;
+}
+.end-label .ico {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 .control.device-off {
   --md-filled-tonal-icon-button-container-color: var(--sp-tint);
@@ -1078,15 +1089,11 @@ md-outlined-text-field {
   margin: 16px 0;
 }
 .check,
-.key-input,
 .settings-foot {
   gap: 8px;
 }
 .check {
   margin: 16px 0;
-}
-.key-input md-outlined-text-field {
-  flex: 1;
 }
 .config-heading,
 .slider span {
@@ -1109,6 +1116,9 @@ md-outlined-text-field {
 #save-note {
   margin-right: auto;
   color: var(--sp-error);
+}
+#save-note.saved {
+  color: var(--sp-secondary);
 }
 #name-form {
   display: grid;

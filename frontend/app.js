@@ -19,6 +19,7 @@ let endpoint = 0,
   example = false;
 const player = new SpeechPlayer();
 let liveReadAloud = loadLocal("liveReadAloud", true) !== false;
+let gestureWake = loadLocal("gestureWake", true) !== false;
 let mutedTurn = -1;
 const composerMotion = new ComposerMotion();
 const slots = { camera: { state: "off" }, microphone: { state: "off" } };
@@ -142,7 +143,7 @@ matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
   applyPrefs,
 );
 applyPrefs();
-const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
+const settings = new PreferencesPanel(prefs, (next, previous) => {
   prefs = next;
   if (uiLanguage !== next.language) setLanguage(next.language);
   applyPrefs();
@@ -160,7 +161,6 @@ const settings = new PreferencesPanel(prefs, (next, previous, saved) => {
         setDevice("microphone", true);
     }
   }
-  toast(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
 });
 let activeConfig = "";
 function control(action, value = "", attachments = []) {
@@ -219,7 +219,14 @@ function renderDevices() {
   id("mic-meter").hidden = mic.state !== "on";
   id("live-note").disabled = mic.state !== "on";
   renderSpeaker();
+  renderGesture();
   id("app").classList.toggle("mic-active", live && mic.state === "on");
+}
+function renderGesture() {
+  const button = id("toggle-gesture");
+  button.classList.toggle("device-off", !gestureWake);
+  button.setAttribute("aria-pressed", String(gestureWake));
+  button.title = tr(gestureWake ? "关闭指尖停留唤醒" : "开启指尖停留唤醒（1.5 秒）");
 }
 function renderSpeaker() {
   const button = id("toggle-tts");
@@ -314,6 +321,7 @@ function restartLive(cameraOff = false, micOff = false) {
     camera_off: cameraOff,
     mic_off: micOff,
     tts_off: !liveReadAloud,
+    gesture_wake: gestureWake,
   };
   layout();
   renderMessages();
@@ -891,7 +899,7 @@ function tutorEvent({ payload: e }) {
       layout();
       renderMessages();
       typedFiles = d.wake === "text" ? typedQueue.shift() || [] : [];
-      if (["zh", "en"].includes(d.wake)) player.chime(prefs.volume);
+      if (["zh", "en", "gesture"].includes(d.wake)) player.chime(prefs.volume);
       status(d.wake === "text" ? "正在看题" : "聆听中");
       return;
   }
@@ -956,6 +964,16 @@ id("toggle-camera").onclick = () =>
 id("toggle-mic").onclick = () =>
   setDevice("microphone", slots.microphone.state !== "on");
 id("toggle-tts").onclick = toggleSpeaker;
+id("toggle-gesture").onclick = () => {
+  if (!live) return;
+  const tag = session, enabled = !gestureWake;
+  gestureWake = enabled;
+  storeLocal("gestureWake", enabled);
+  renderGesture();
+  runInOrder(() => {
+    if (session === tag) return control(enabled ? "gesture_on" : "gesture_off");
+  }).catch((err) => { if (session === tag) status(String(err)); });
+};
 id("compose").onsubmit = submitChat;
 wireAttachments();
 document.addEventListener("click", (event) => {

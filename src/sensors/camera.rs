@@ -1,4 +1,4 @@
-use super::{emit, vision, Apartment};
+use super::{dwell::Dwell, emit, vision, Apartment};
 use anyhow::{bail, ensure, Context, Result};
 use opencv::{
     core::{Mat, Point, Point2f, Scalar, Size, Vector},
@@ -75,6 +75,9 @@ pub fn names() -> Result<Vec<String>> {
 }
 #[derive(Default)]
 struct Scenes {
+    gesture_since: Option<f64>,
+    dwell: Dwell,
+    gesture_wake: Option<(f64, Value)>,
     page_id: u64,
     last: f64,
     signature: Vec<u8>,
@@ -96,6 +99,8 @@ impl Scenes {
             || changed_fraction(&self.signature, &image.signature, 28) > 0.26
             || changed_fraction(&self.edges, &image.edges, 15) > 0.22;
         if changed {
+            self.dwell = Dwell::default();
+            self.gesture_wake = None;
             self.frames.clear();
             self.page_id += 1
         }
@@ -132,6 +137,24 @@ pub struct Camera {
     scenes: Arc<Mutex<Scenes>>,
 }
 impl Camera {
+    pub fn set_gesture(&self, enabled: bool, now: f64) {
+        let mut scenes = self.scenes.lock().unwrap();
+        if scenes.gesture_since.is_some() != enabled {
+            scenes.gesture_since = enabled.then_some(now);
+            scenes.dwell = Dwell::default();
+            scenes.gesture_wake = None;
+        }
+    }
+
+    pub fn take_gesture(&self, now: f64) -> Option<Value> {
+        self.scenes
+            .lock()
+            .unwrap()
+            .gesture_wake
+            .take()
+            .filter(|(stamp, _)| now - stamp < 0.6)
+            .map(|(_, scene)| scene)
+    }
     pub fn start(name: String, video: Option<PathBuf>, rotation: usize, origin: Instant) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let scenes = Arc::new(Mutex::new(Scenes::default()));
@@ -212,6 +235,7 @@ struct Overlay {
     stamp: f64,
     quad: Option<[Point2f; 4]>,
     tip: Option<Point2f>,
+    progress: Option<f64>,
 }
 fn capture(
     name: &str,
@@ -242,11 +266,43 @@ fn capture(
             let (stamp, frame) = guard.take().unwrap();
             drop(guard);
             let (quad, tip, snap) = flow.analyze(&frame, stamp, rotation, stamp >= next_scene)?;
-            *marked.lock().unwrap() = Overlay { stamp, quad, tip };
+            let mut scenes = scenes.lock().unwrap();
+            let has_snapshot = snap.is_some();
             if let Some(s) = snap {
-                scenes.lock().unwrap().observe(stamp, s);
+                scenes.observe(stamp, s);
                 next_scene = stamp + 0.19;
             }
+            let mut progress = None;
+            if scenes.gesture_since.is_some_and(|since| stamp >= since) {
+                let point = vision::dwell_point(quad, tip)?;
+                const HOLD_SECONDS: f64 = 1.5;
+                if scenes.dwell.update(point, stamp, HOLD_SECONDS) {
+                    // Pin the exact pointed page before the student moves their hand to speak.
+                    let page_id = scenes.page_id;
+                    if !has_snapshot {
+                        if let Some(q) = quad {
+                            scenes
+                                .observe(stamp, vision::snapshot(&frame, q, tip, rotation, false)?);
+                            next_scene = stamp + 0.19;
+                        }
+                    }
+                    if scenes.page_id == page_id {
+                        scenes.gesture_wake = Some((stamp, scenes.select(stamp, stamp)));
+                    }
+                }
+                if point.is_some() {
+                    progress = scenes
+                        .dwell
+                        .elapsed(stamp)
+                        .map(|s| (s / HOLD_SECONDS).min(1.));
+                }
+            }
+            *marked.lock().unwrap() = Overlay {
+                stamp,
+                quad,
+                tip,
+                progress,
+            };
         }
     });
     let result = (|| -> Result<()> {
@@ -295,6 +351,32 @@ fn capture(
                     )?;
                 }
                 if let Some(t) = mark.tip {
+                    if let Some(fraction) = mark.progress {
+                        let center = pix(t);
+                        imgproc::circle(
+                            &mut canvas,
+                            center,
+                            15,
+                            Scalar::all(172.),
+                            3,
+                            imgproc::LINE_AA,
+                            0,
+                        )?;
+                        if fraction > 0. {
+                            imgproc::ellipse(
+                                &mut canvas,
+                                center,
+                                Size::new(15, 15),
+                                -90.,
+                                0.,
+                                360. * fraction,
+                                Scalar::new(98., 210., 51., 0.),
+                                3,
+                                imgproc::LINE_AA,
+                                0,
+                            )?;
+                        }
+                    }
                     imgproc::draw_marker(
                         &mut canvas,
                         pix(t),
@@ -308,7 +390,8 @@ fn capture(
             }
             emit(
                 "preview",
-                json!({"image":vision::jpeg(&canvas,768)?,"page":current&&mark.quad.is_some(),"point":current&&mark.tip.is_some()}),
+                json!({"image":vision::jpeg(&canvas,768)?,"page":current&&mark.quad.is_some(),"point":current&&mark.tip.is_some(),
+                    "gesture_progress":mark.progress.filter(|_|current)}),
             );
             if video.is_some() {
                 thread::sleep(Duration::from_secs_f64(1. / 30.).saturating_sub(tick.elapsed()));

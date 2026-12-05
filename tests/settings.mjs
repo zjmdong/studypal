@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Uses the smoke runner's isolated WebView profile. Never return a key from the WebView.
-export async function settingsChecks(evaluate, until) {
+export async function settingsChecks(evaluate, until, cdp) {
   const wait = (expression) => until(() => evaluate(expression), 12000, expression);
   const ready = "Boolean(document.getElementById('profile')?.onclick)";
   const open = async () => {
@@ -35,7 +35,12 @@ export async function settingsChecks(evaluate, until) {
   const devices = await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)");
   await evaluate("settings.configs.push({name:'Regression profile',prompt:'Test'});settings.fillConfigs('Regression profile');settings.showConfig()");
   await evaluate("settings.save()");
-  await wait("!id('settings').open");
+  await wait("id('settings').open && id('save-note').textContent===tr('设置已保存')");
+  await evaluate("settings.tab('chat'); id('config-prompt').value='Second save'; id('config-prompt').oninput(); settings.save()");
+  await wait("id('settings').open && settings.section==='chat' && settings.current.configs.at(-1).prompt==='Second save'");
+  await evaluate("id('config-prompt').value='Unsaved'; id('config-prompt').oninput()");
+  assert.equal(await evaluate("settings.current.configs.at(-1).prompt"), "Second save");
+  await evaluate("id('close-settings').click()");
   await evaluate("location.reload()");
   await wait(ready);
   await open();
@@ -43,6 +48,7 @@ export async function settingsChecks(evaluate, until) {
   assert.deepEqual(await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)"), devices);
   assert.equal(await evaluate("settings.controls.configName.displayText"),"Regression profile");
   await evaluate("settings.tab('api')");
+  assert.equal(await evaluate("id('api-key').querySelectorAll('[slot=trailing-icon]').length"), 1);
   await wait("id('api-key').value.startsWith('•')");
   await evaluate("id('reveal-key').click()");
   await wait("id('api-key').type==='text' && id('api-key').value.length>8 && !id('api-key').value.includes('•')");
@@ -50,8 +56,20 @@ export async function settingsChecks(evaluate, until) {
   await wait("id('api-key').type==='password' && id('api-key').value.startsWith('•')");
   const url = "https://studypal-regression.invalid";
   try {
-    await evaluate(`id('api-url').value='${url}'; id('api-url').oninput(); id('api-model').value='fixture'; id('api-key').value='fixture-only'; id('api-key').oninput(); settings.save()`);
-    await wait("!id('settings').open");
+    await evaluate(`id('api-url').value='${url}'; id('api-url').oninput(); id('api-model').value='fixture'; id('api-key').focus()`);
+    await cdp("Input.insertText", { text: "fixture-only" });
+    await wait("id('api-key').value==='fixture-only'");
+    const {result: input} = await cdp("Runtime.evaluate", { expression: "id('api-key').shadowRoot.querySelector('input')" });
+    const {node} = await cdp("DOM.describeNode", { objectId: input.objectId, depth: -1, pierce: true });
+    const visit = n => [n, ...(n.children || []).flatMap(visit), ...(n.shadowRoots || []).flatMap(visit)];
+    for (const reveal of visit(node).filter(n => n.attributes?.some(a=>a.includes("reveal")))) {
+      const box = await cdp("DOM.getBoxModel", {backendNodeId: reveal.backendNodeId}).catch(()=>null);
+      assert.ok(!box?.model.width || !box.model.height, "The WebView password reveal still occupies space");
+    }
+    assert.ok(await evaluate("id('reveal-key').getBoundingClientRect().width>0"));
+    await evaluate("settings.save()");
+    await wait("id('settings').open && id('save-note').textContent===tr('设置已保存')");
+    await evaluate("id('cancel-settings').click()");
     await evaluate("location.reload()");
     await wait(ready);
     await open();

@@ -1,5 +1,6 @@
 mod audio;
 mod camera;
+mod dwell;
 mod hands;
 pub mod lab;
 #[cfg(test)]
@@ -126,6 +127,11 @@ pub fn run() -> Result<()> {
         None
     };
     let mut recorder = audio::Recorder::new();
+    let mut gesture_enabled = arg("--gesture-wake") == "on";
+    let mut pointed_scene = None;
+    if let Some(cam) = &camera {
+        cam.set_gesture(gesture_enabled && mic.is_some(), clock());
+    }
     let mut next_meter = 0.;
     let scene = |cam: &Option<camera::Camera>, t: f64, ex: bool| {
         let mut s = cam
@@ -143,6 +149,7 @@ pub fn run() -> Result<()> {
             match cmd {
                 "ask" => {
                     if let Some((_, w)) = &mut mic {
+                        pointed_scene = None;
                         recorder.arm(now, false);
                         w.reset();
                         emit("listening", json!({"wake":"manual"}));
@@ -157,9 +164,12 @@ pub fn run() -> Result<()> {
                 "idle" => recorder.follow_until = 0.,
                 "camera_on" | "camera_off" | "example" => {
                     drop(camera.take());
+                    pointed_scene = None;
                     example = cmd == "example";
                     if cmd == "camera_on" {
-                        camera = Some(start_camera(value))
+                        let cam = start_camera(value);
+                        cam.set_gesture(gesture_enabled && mic.is_some(), now);
+                        camera = Some(cam);
                     } else {
                         emit("camera_off", json!({}));
                         if example {
@@ -168,15 +178,29 @@ pub fn run() -> Result<()> {
                     }
                 }
                 "mic_on" | "mic_off" => {
+                    pointed_scene = None;
+                    if let Some(cam) = &camera {
+                        cam.set_gesture(false, now);
+                    }
                     drop(mic.take());
                     recorder = audio::Recorder::new();
                     if cmd == "mic_on" {
-                        mic = start_mic(value)
+                        mic = start_mic(value);
+                        if let Some(cam) = &camera {
+                            cam.set_gesture(gesture_enabled && mic.is_some(), clock());
+                        }
                     } else {
                         emit("mic_off", json!({}));
                     }
                 }
+                "gesture_on" | "gesture_off" => {
+                    gesture_enabled = cmd == "gesture_on";
+                    if let Some(cam) = &camera {
+                        cam.set_gesture(gesture_enabled && mic.is_some(), now);
+                    }
+                }
                 "text" if !value.trim().is_empty() => {
+                    pointed_scene = None;
                     recorder = audio::Recorder::new();
                     if let Some((_, w)) = &mut mic {
                         w.reset()
@@ -199,8 +223,15 @@ pub fn run() -> Result<()> {
             emit("meter", json!({"level":(audio::energy(&block)*5.).min(1.)}));
             next_meter = now + if recorder.recording() { 0.04 } else { 0.12 };
         }
+        let gesture = camera.as_ref().and_then(|cam| cam.take_gesture(now));
         if !recorder.recording() {
-            if let Some(word) = wake.feed(&block) {
+            let source = if gesture.is_some() {
+                Some("gesture".to_owned())
+            } else {
+                wake.feed(&block)
+            };
+            if let Some(word) = source {
+                pointed_scene = gesture;
                 wake.reset();
                 recorder.arm(now, true);
                 emit("listening", json!({"wake":word}));
@@ -208,11 +239,14 @@ pub fn run() -> Result<()> {
         }
         match recorder.feed(block, now)? {
             Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
-            Some(audio::Event::Empty) => emit("empty", json!({})),
+            Some(audio::Event::Empty) => {
+                pointed_scene = None;
+                emit("empty", json!({}));
+            }
             Some(audio::Event::Utterance(data, ms)) => {
                 emit(
                     "utterance",
-                    json!({"wav":STANDARD.encode(data),"scene":scene(&camera,recorder.started,example),"endpoint_ms":ms}),
+                    json!({"wav":STANDARD.encode(data),"scene":pointed_scene.take().unwrap_or_else(||scene(&camera,recorder.started,example)),"endpoint_ms":ms}),
                 );
                 wake.reset();
             }

@@ -30,7 +30,7 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
     "Interface did not initialize",
   );
   assert.equal(await evaluate("document.title"), "StudyPal");
-  assert((await alignment("start-live")) < 1);
+  assert.ok(await evaluate("id('start-live').localName==='md-icon-button' && !id('start-live').textContent.trim() && !!id('start-live').getAttribute('aria-label')"));
   await cdp("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
   });
@@ -159,6 +159,7 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
     "document.documentElement.dataset.theme==='light'",
     "Light theme unavailable",
   );
+  await click("close-settings");
   await click("start-live");
   await wait(
     "!id('live-note').disabled && !id('camera-video').hidden",
@@ -166,9 +167,11 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
   );
   assert(
     await evaluate(
-      "!id('live-note').textContent.trim() && !!id('live-note').querySelector('svg')",
+      "id('live-note').localName==='md-icon-button' && !id('live-note').textContent.trim() && !!id('live-note').querySelector('svg')",
     ),
   );
+  assert((await alignment("end-live")) < 1);
+  await click("toggle-gesture");
   const bar = await evaluate(
     "(()=>{const r=id('pane-divider').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,old:id('camera-panel').clientWidth};})()",
   );

@@ -166,6 +166,16 @@
               <i data-icon="mic"></i>
             </md-filled-tonal-icon-button>
             <md-filled-tonal-icon-button
+              aria-label="指尖停留唤醒"
+              aria-pressed="true"
+              class="control"
+              id="toggle-gesture"
+              title="关闭指尖停留唤醒"
+              type="button"
+            >
+              <i data-icon="pointing"></i>
+            </md-filled-tonal-icon-button>
+            <md-filled-tonal-icon-button
               aria-label="朗读回复"
               aria-pressed="true"
               class="control"
@@ -181,8 +191,7 @@
               title="结束学习"
               type="button"
             >
-              <i data-icon="end" slot="icon"></i>
-              <span>结束学习</span>
+              <span class="end-label"><i data-icon="end"></i><span>结束学习</span></span>
             </md-filled-tonal-button>
           </div>
         </section>
@@ -272,24 +281,23 @@
                   >
                     <i data-icon="plus"></i>
                   </md-icon-button>
-                  <md-filled-tonal-button
-                    class="start-live"
+                  <md-icon-button
+                    aria-label="开始学习"
                     id="start-live"
+                    title="开始学习"
                     type="button"
                   >
-                    <i data-icon="camera" slot="icon"></i>
-                    <span>开始学习</span>
-                  </md-filled-tonal-button>
-                  <md-filled-tonal-icon-button
+                    <i data-icon="camera"></i>
+                  </md-icon-button>
+                  <md-icon-button
                     aria-label="直接提问"
-                    class="start-live"
                     hidden
                     id="live-note"
                     title="直接提问"
                     type="button"
                   >
                     <i data-icon="mic"></i>
-                  </md-filled-tonal-icon-button>
+                  </md-icon-button>
                   <md-filled-icon-button
                     aria-label="发送消息"
                     class="send"
@@ -672,16 +680,16 @@
               ></md-outlined-text-field>
             </label>
             <label class="stack" for="api-key">API Key</label>
-            <div class="key-input">
-              <md-outlined-text-field
-                aria-label="API Key"
-                autocomplete="off"
-                id="api-key"
-                placeholder="输入 API Key"
-                spellcheck="false"
-                type="password"
-              ></md-outlined-text-field>
+            <md-outlined-text-field
+              aria-label="API Key"
+              autocomplete="off"
+              id="api-key"
+              placeholder="输入 API Key"
+              spellcheck="false"
+              type="password"
+            >
               <md-icon-button
+                slot="trailing-icon"
                 aria-label="显示密钥"
                 aria-pressed="false"
                 class="icon-btn"
@@ -690,7 +698,7 @@
               >
                 <i data-icon="eye"></i>
               </md-icon-button>
-            </div>
+            </md-outlined-text-field>
             <md-text-button class="text-btn" id="check-api" type="button">
               <i data-icon="check" slot="icon"></i>
               测试连接

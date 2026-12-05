@@ -163,7 +163,7 @@ try {
     assert.equal((await readdir(captures)).length, 1);
     console.log("All five native CV panels and single auto-capture passed.");
   } else if (lang === "settings") {
-    await settingsChecks(evaluate, until);
+    await settingsChecks(evaluate, until, cdp);
   } else if (lang === "fps") {
     await evaluate(
       "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",
@@ -295,6 +295,8 @@ try {
     );
   } else {
     await cdp("WebAudio.enable");
+    // These fixtures explicitly exercise the spoken wake words while a stationary hand is on screen.
+    if (["zh", "en", "follow"].includes(lang)) await evaluate("gestureWake=false");
     await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
     const o=window.observed;
     if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}

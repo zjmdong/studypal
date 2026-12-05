@@ -1,6 +1,7 @@
 //! Standalone development workbench, launched explicitly with --cv-lab.
 use super::{
     camera,
+    dwell::Dwell,
     vision::{self, LabPage},
 };
 use anyhow::{ensure, Result};
@@ -122,47 +123,6 @@ pub async fn lab_start(
     Ok(())
 }
 
-#[derive(Default)]
-struct Dwell {
-    anchor: Option<Point>,
-    since: f64,
-    last: f64,
-    paused: bool,
-    fired: bool,
-}
-impl Dwell {
-    fn update(&mut self, p: Option<Point>, t: f64) -> bool {
-        let gap = t - self.last;
-        let Some(p) = p else {
-            if gap > 0.14 {
-                *self = Self::default()
-            } else {
-                self.paused = true
-            }
-            return false;
-        };
-        if self
-            .anchor
-            .is_none_or(|a| (p.x - a.x).pow(2) + (p.y - a.y).pow(2) > 144)
-            || gap > 0.5
-            || self.paused && gap > 0.14
-        {
-            self.anchor = Some(p);
-            self.since = t;
-            self.fired = false
-        } else if self.paused {
-            self.since += gap
-        }
-        self.last = t;
-        self.paused = false;
-        if t - self.since >= 2. && !self.fired {
-            self.fired = true;
-            true
-        } else {
-            false
-        }
-    }
-}
 fn png(mat: &Mat, path: PathBuf) -> Result<()> {
     let mut rgb = Mat::default();
     imgproc::cvt_color_def(mat, &mut rgb, imgproc::COLOR_BGR2RGB)?;
@@ -291,7 +251,8 @@ fn run(
         let point = page.and_then(|p| p.point);
         let mut saved = None;
         // Recheck the view after inference so an in-flight frame cannot capture after leaving the tab.
-        if v.mode == 4 && view.lock().unwrap().revision == revision && dwell.update(point, now) {
+        if v.mode == 4 && view.lock().unwrap().revision == revision && dwell.update(point, now, 2.)
+        {
             if let (Some(p), Some(t)) = (page, tip) {
                 saved = Some(save(captures_dir, p, t, &name, now)?);
             }
@@ -310,7 +271,7 @@ fn run(
             _ => snapshot.as_ref().map(|s| s.page.clone()),
         };
         let msg = json!({"left":vision::jpeg(&left,800)?,"right":right,"name":name,"point":point.map(|p|[p.x,p.y]),"raw":tip.map(|p|[p.x,p.y]),
-            "progress":if v.mode==4 && dwell.anchor.is_some(){(now-dwell.since).clamp(0.,2.)}else{0.},"saved":saved});
+            "progress":if v.mode==4 {dwell.elapsed(now).unwrap_or_default().min(2.)}else{0.},"saved":saved});
         if events.send(msg).is_err() {
             break;
         }
@@ -326,11 +287,11 @@ mod tests {
         let mut d = Dwell::default();
         let p = Some(Point::new(30, 40));
         for i in 0..20 {
-            assert!(!d.update(p, i as f64 / 10.));
+            assert!(!d.update(p, i as f64 / 10., 2.));
         }
-        assert!(d.update(p, 2.));
-        assert!(!d.update(p, 2.1));
-        assert!(!d.update(None, 2.3));
-        assert!(!d.update(p, 2.4));
+        assert!(d.update(p, 2., 2.));
+        assert!(!d.update(p, 2.1, 2.));
+        assert!(!d.update(None, 2.3, 2.));
+        assert!(!d.update(p, 2.4, 2.));
     }
 }
