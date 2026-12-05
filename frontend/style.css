@@ -1264,12 +1264,42 @@ md-outlined-text-field {
   animation: none;
 }
 
-#wake-dialog { max-width: min(460px, 92vw); }
-.wake-content { display: grid; gap: 12px; }
-.wake-content p, #wake-training-note { margin: 0; }
+
+#wake-dialog {
+  width: min(600px, calc(100vw - 40px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  --md-dialog-container-color: var(--sp-bg);
+}
+.wake-sheet {
+  height: min(566px, calc(100dvh - 48px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 24px 32px;
+  color: var(--sp-ink);
+}
+.wake-heading { display: flex; align-items: center; gap: 10px; }
+.wake-heading h2 { font: 550 clamp(18px, 2.25vw, 25px)/1.25 var(--sp-font-ui); }
+#wake-title:focus { outline: none; }
+#train-back .ico { transform: rotate(180deg); }
+#train-phrase { width: min(196px, 40%); min-width: 0; margin-inline-start: auto; }
+.wake-prompt { align-self: center; text-align: center; padding: 0 8px; }
+#train-guide { color: var(--sp-ink); font-size: 17px; line-height: 1.5; text-wrap: balance; }
+#train-word {
+  display: block; margin: 22px auto 10px; color: var(--sp-brand);
+  font-size: clamp(36px, 5vw, 60px); line-height: 1.15; font-weight: 580;
+  overflow-wrap: anywhere; text-wrap: balance;
+}
+.wake-sheet.long-word #train-word { font-size: clamp(26px, 3.5vw, 40px); }
+#train-upcoming { color: var(--sp-secondary); font-size: 17px; line-height: 1.75; }
+#train-upcoming span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#train-upcoming span:nth-child(n+2) { opacity: 0.76; }
+.wake-count { text-align: center; color: var(--sp-secondary); font-variant-numeric: tabular-nums; }
+#wake-training-note { margin: 0; }
 #wake-training-note:empty { display: none; }
-#train-mic, #train-status { color: var(--md-sys-color-on-surface-variant); }
-.wake-step { display: flex; align-items: center; gap: 16px; }
-.wake-step progress { flex: 1; height: 6px; accent-color: var(--md-sys-color-primary); }
-#train-status { min-height: 1.5em; }
+#wake-profiles { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 #open-wake-training { justify-self: end; }
+@media (max-height: 620px) {
+  .wake-sheet { padding: 16px 24px; }
+  #train-word { margin-block: 14px 6px; }
+}

@@ -558,6 +558,7 @@
               <md-outlined-button type="button" id="open-wake-training">开始训练</md-outlined-button>
             </div>
             <p id="wake-training-note" class="section-note" role="status"></p>
+            <div id="wake-profiles" hidden></div>
             <label class="setting">
               <span>音色</span>
               <md-outlined-select
@@ -776,23 +777,21 @@
       </form>
     </md-dialog>
     <md-dialog id="wake-dialog" aria-labelledby="wake-title">
-      <h2 slot="headline" id="wake-title">训练唤醒词</h2>
-      <div slot="content" class="wake-content">
-        <label class="stack">
-          <span>要训练的唤醒词</span>
+      <section class="wake-sheet" slot="content">
+        <header class="wake-heading">
+          <md-icon-button id="train-back" aria-label="返回语音设置" title="返回语音设置">
+            <i data-icon="chevron"></i>
+          </md-icon-button>
+          <h2 id="wake-title" tabindex="-1" autofocus>录入唤醒词</h2>
           <md-outlined-select id="train-phrase" aria-label="要训练的唤醒词" menu-positioning="popover"></md-outlined-select>
-        </label>
-        <span id="train-mic"></span>
-        <div class="wake-step"><b id="train-step"></b><progress id="train-progress" max="5" value="0"></progress></div>
-        <p id="train-guide"></p>
-        <p id="train-status" role="status" aria-live="polite"></p>
-        <p class="section-note">录音仅在本机临时处理，只保存该词在当前麦克风上的识别参数。</p>
-      </div>
-      <div slot="actions">
-        <md-text-button id="train-forget" hidden>清除此词的校准</md-text-button>
-        <md-text-button id="train-close">取消</md-text-button>
-        <md-filled-button id="train-record">开始录入</md-filled-button>
-      </div>
+        </header>
+        <div class="wake-prompt">
+          <p id="train-guide" aria-live="polite" aria-atomic="true"></p>
+          <strong id="train-word"></strong>
+          <div id="train-upcoming" aria-hidden="true"></div>
+        </div>
+        <p class="wake-count" id="train-step" role="status" aria-live="polite"></p>
+      </section>
     </md-dialog>
     <md-dialog aria-labelledby="file-title" id="file-view">
       <header slot="headline">

@@ -1,7 +1,8 @@
 pub use super::audio::WakeProfile;
-use super::audio::{energy, Input, Keywords, Samples, BLOCK};
+use super::audio::{energy, Input, Keywords, Samples, Wake, BLOCK};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::{
     path::PathBuf,
     sync::Mutex,
@@ -13,6 +14,14 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 pub struct Recordings(Mutex<Option<(u32, CancellationToken)>>);
 
+impl Recordings {
+    pub fn stop(&self) {
+        if let Some((_, token)) = self.0.lock().unwrap().as_ref() {
+            token.cancel();
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn validate_wake_words(zh: String, en: String, custom: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || Keywords::new(&zh, &en, &custom).map(|_| ()))
@@ -22,7 +31,7 @@ pub async fn validate_wake_words(zh: String, en: String, custom: String) -> Resu
 }
 
 #[tauri::command]
-pub fn cancel_wake_sample(state: State<'_, Recordings>, id: u32) {
+pub fn cancel_wake_training(state: State<'_, Recordings>, id: u32) {
     if let Some((_, token)) = state
         .0
         .lock()
@@ -42,20 +51,18 @@ pub struct Request {
     phrase: String,
     microphone: String,
     profiles: Vec<WakeProfile>,
-    previous: Vec<Trial>,
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct Trial {
-    microphone: String,
+struct Trial {
     hits: [bool; 3],
     noise_hits: [bool; 3],
 }
 
 #[derive(Serialize)]
-pub struct Assessment {
-    trial: Trial,
-    verified: Option<WakeProfile>,
+pub struct Progress {
+    step: usize,
+    phase: &'static str,
+    message: &'static str,
 }
 
 fn check(cancel: &CancellationToken) -> Result<()> {
@@ -63,61 +70,68 @@ fn check(cancel: &CancellationToken) -> Result<()> {
     Ok(())
 }
 
-fn capture(
-    input: &mut Input,
-    events: &Channel<&str>,
-    cancel: &CancellationToken,
-) -> Result<(Vec<Samples>, Vec<Samples>)> {
-    let start = Instant::now();
-    let mut ambient = Vec::new();
-    while ambient.len() < 25 {
+fn next_block(input: &mut Input, cancel: &CancellationToken) -> Result<Samples> {
+    let waiting = Instant::now();
+    loop {
         check(cancel)?;
+        if let Some(block) = input.read() {
+            return Ok(block);
+        }
         ensure!(
-            start.elapsed() < Duration::from_secs(3),
+            waiting.elapsed() < Duration::from_secs(3),
             "麦克风没有返回音频"
         );
-        if let Some(block) = input.read() {
-            ambient.push(block);
-        }
+        std::thread::sleep(Duration::from_millis(5));
     }
-    let mut rms: Vec<f32> = ambient.iter().map(energy).collect();
-    rms.sort_by(f32::total_cmp);
-    let floor = rms[rms.len() / 2];
+}
+
+enum Utterance {
+    Speech(Vec<Samples>),
+    Retry(&'static str),
+}
+
+// Keep a short pre-roll while idle, then consume through the end of one
+// utterance. A continuous sound may be rejected but never split into samples.
+fn utterance(input: &mut Input, floor: f32, cancel: &CancellationToken) -> Result<Utterance> {
     let onset = (floor * 2.4).max(0.002);
     let offset = (floor * 1.6).max(0.0015);
-    events.send("listen")?;
-    let mut clip = Vec::new();
-    let mut voiced = 0;
-    let mut quiet = 0;
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(7) {
-        check(cancel)?;
-        let Some(block) = input.read() else { continue };
-        let level = energy(&block);
-        clip.push(block);
-        if level >= if voiced == 0 { onset } else { offset } {
-            voiced += 1;
-            quiet = 0;
-        } else {
-            quiet += 1;
-        }
-        if voiced > 0 && quiet >= 32 {
-            if voiced >= 6 {
-                break;
+    let mut pre = VecDeque::with_capacity(16);
+    loop {
+        let block = next_block(input, cancel)?;
+        if energy(&block) < onset {
+            if pre.len() == 16 {
+                pre.pop_front();
             }
-            voiced = 0;
+            pre.push_back(block);
+            continue;
         }
-        if voiced == 0 && clip.len() > 20 {
-            clip.remove(0);
+        let mut clip: Vec<Samples> = pre.drain(..).collect();
+        clip.push(block);
+        let (mut voiced, mut quiet, mut length) = (1, 0, 1);
+        while quiet < 28 {
+            let block = next_block(input, cancel)?;
+            length += 1;
+            if energy(&block) >= offset {
+                voiced += 1;
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+            if length <= 350 {
+                clip.push(block);
+            }
         }
+        if voiced < 6 {
+            continue;
+        }
+        if length > 350 {
+            return Ok(Utterance::Retry("停一下，再说一次唤醒词。"));
+        }
+        if clip.iter().flatten().filter(|v| v.abs() >= 0.985).count() * 100 >= clip.len() * BLOCK {
+            return Ok(Utterance::Retry("录音有削波，请离麦克风稍远一些再试。"));
+        }
+        return Ok(Utterance::Speech(clip));
     }
-    ensure!(voiced >= 6, "没有录到清晰的唤醒词，请靠近麦克风再试。");
-    let clipped = clip.iter().flatten().filter(|x| x.abs() >= 0.985).count();
-    ensure!(
-        clipped * 100 < clip.len() * BLOCK,
-        "录音有削波，请离麦克风稍远一些再试。"
-    );
-    Ok((ambient, clip))
 }
 
 // Reject presets that fired on any room-tone recording. Prefer the preset
@@ -155,81 +169,104 @@ fn detects(
     Ok(false)
 }
 
-fn assess(
+fn train(
     request: Request,
-    events: Channel<&str>,
+    events: Channel<Progress>,
     cancel: CancellationToken,
-) -> Result<Assessment> {
+) -> Result<WakeProfile> {
+    let notify = |step, phase, message| {
+        events.send(Progress {
+            step,
+            phase,
+            message,
+        })
+    };
+    notify(1, "prepare", "")?;
     let _apartment = super::Apartment::new()?;
     let keywords = Keywords::new(&request.zh, &request.en, &request.custom)?;
     let tag = keywords
         .tag(&request.phrase)
         .context("请选择要训练的唤醒词")?;
-    ensure!(request.previous.len() < 5, "录入次数有误");
     let replay = std::env::var_os("STUDYPAL_TEST_WAV").map(PathBuf::from);
     let mut input = Input::open(&request.microphone, replay.as_deref(), None)?;
-    let mic = input.name.clone();
-    ensure!(
-        request.previous.iter().all(|t| t.microphone == mic),
-        "麦克风已改变，请重新开始训练。"
-    );
-    let (ambient, clip) = capture(&mut input, &events, &cancel)?;
-    drop(input);
-    events.send("check")?;
-    let last = request.previous.len() == 4;
-    let selected = if last {
-        Some(choose(&request.previous).context("样本差异过大，请重新开始训练。")?)
-    } else {
-        None
-    };
-    let mut trial = Trial {
-        microphone: mic.clone(),
-        hits: [false; 3],
-        noise_hits: [false; 3],
-    };
-    let mut profiles = request.profiles;
+    let mut ambient = Vec::with_capacity(25);
+    for _ in 0..25 {
+        ambient.push(next_block(&mut input, &cancel)?);
+    }
+    let mut rms: Vec<_> = ambient.iter().map(energy).collect();
+    rms.sort_by(f32::total_cmp);
+    let floor = rms[rms.len() / 2];
+
     let mut profile = WakeProfile {
         phrase: request.phrase,
-        microphone: mic,
+        microphone: input.name.clone(),
         level: 1,
     };
+    let mut profiles = request.profiles;
     profiles.push(profile.clone());
-    for level in 0..3 {
-        if selected.is_some_and(|s| s != level) {
-            continue;
-        }
+    let mut models: Vec<Wake> = Vec::with_capacity(3);
+    let mut noise_hits = [false; 3];
+    for (level, noise) in noise_hits.iter_mut().enumerate() {
         check(&cancel)?;
         profiles.last_mut().unwrap().level = level;
-        let mut model = keywords.detector(&profile.microphone, &profiles)?;
-        trial.noise_hits[level] = detects(&mut model, &ambient, tag, &cancel)?;
-        trial.hits[level] = detects(&mut model, &clip, tag, &cancel)?;
+        let mut model = keywords.detector(&input.name, &profiles)?;
+        *noise = detects(&mut model, &ambient, tag, &cancel)?;
+        models.push(model);
     }
     ensure!(
-        (0..3).any(|i| trial.hits[i] && !trial.noise_hits[i]),
-        "未能确认唤醒词，请自然地再说一次。"
+        noise_hits.contains(&false),
+        "周围声音太大，请换个安静的位置再训练。"
     );
-    if request.previous.len() == 3 {
-        ensure!(
-            choose(request.previous.iter().chain([&trial])).is_some(),
-            "样本差异过大，请重新开始训练。"
-        );
+    let mut trials = Vec::with_capacity(4);
+    let mut message = "";
+    loop {
+        let step = trials.len() + 1;
+        notify(step, "listen", message)?;
+        let clip = match utterance(&mut input, floor, &cancel)? {
+            Utterance::Speech(clip) => clip,
+            Utterance::Retry(reason) => {
+                message = reason;
+                continue;
+            }
+        };
+        notify(step, "check", "")?;
+        message = "未能确认唤醒词，请自然地再说一次。";
+        if step == 5 {
+            if detects(&mut models[profile.level], &clip, tag, &cancel)? {
+                return Ok(profile);
+            }
+            continue;
+        }
+        let mut trial = Trial {
+            hits: [false; 3],
+            noise_hits,
+        };
+        for (i, model) in models.iter_mut().enumerate() {
+            trial.hits[i] = !noise_hits[i] && detects(model, &clip, tag, &cancel)?;
+        }
+        if !trial.hits.contains(&true) {
+            continue;
+        }
+        trials.push(trial);
+        message = "";
+        if trials.len() == 4 {
+            if let Some(level) = choose(&trials) {
+                profile.level = level;
+            } else {
+                trials.clear();
+                message = "样本差异过大，请重新开始训练。";
+            }
+        }
     }
-    Ok(Assessment {
-        trial,
-        verified: selected.map(|level| {
-            profile.level = level;
-            profile
-        }),
-    })
 }
 
 #[tauri::command]
-pub async fn record_wake_sample(
+pub async fn train_wake_word(
     state: State<'_, Recordings>,
     id: u32,
     request: Request,
-    events: Channel<&'static str>,
-) -> Result<Assessment, String> {
+    events: Channel<Progress>,
+) -> Result<WakeProfile, String> {
     let cancel = CancellationToken::new();
     {
         let mut active = state.0.lock().unwrap();
@@ -238,7 +275,7 @@ pub async fn record_wake_sample(
         }
         *active = Some((id, cancel.clone()));
     }
-    let result = tokio::task::spawn_blocking(move || assess(request, events, cancel)).await;
+    let result = tokio::task::spawn_blocking(move || train(request, events, cancel)).await;
     state.0.lock().unwrap().take();
     result
         .map_err(|e| e.to_string())?
@@ -252,7 +289,6 @@ mod tests {
     fn calibration_scores_real_detections_and_rejects_noise() {
         let mut trials: Vec<_> = (0..4)
             .map(|_| Trial {
-                microphone: String::new(),
                 hits: [false, true, true],
                 noise_hits: [false; 3],
             })

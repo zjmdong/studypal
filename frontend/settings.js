@@ -308,6 +308,7 @@ class PreferencesPanel {
     id("cancel-settings").onclick = id("close-settings").onclick = () =>
       this.dialog.close();
     this.dialog.addEventListener("close", () => {
+      if (this.training.active) return; // The training view temporarily owns the modal.
       if (uiLanguage !== this.current.language)
         setLanguage(this.current.language);
       this.deviceRun++;
@@ -323,6 +324,7 @@ class PreferencesPanel {
     };
   }
   open(tab = "general") {
+    if (this.training.active) return;
     if (this.dialog.open) {
       this.tab(tab);
       return;

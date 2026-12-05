@@ -38,14 +38,21 @@ fn main() {
         .manage(session::Sessions::default())
         .manage(sensors::enrollment::Recordings::default())
         .manage(chat::TextJobs::default())
+        .on_page_load(|view, load| {
+            if view.label() == "main"
+                && matches!(load.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                view.state::<sensors::enrollment::Recordings>().stop();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             session::start_session,
             session::stop_session,
             session::sensor_command,
             session::list_devices,
             sensors::enrollment::validate_wake_words,
-            sensors::enrollment::record_wake_sample,
-            sensors::enrollment::cancel_wake_sample,
+            sensors::enrollment::train_wake_word,
+            sensors::enrollment::cancel_wake_training,
             sensors::lab::lab_start,
             sensors::lab::lab_view,
             sensors::lab::lab_folder,
@@ -64,6 +71,7 @@ fn main() {
         .expect("StudyPal desktop")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<sensors::enrollment::Recordings>().stop();
                 tauri::async_runtime::block_on(app.state::<session::Sessions>().close());
             }
         });
