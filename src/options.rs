@@ -2,9 +2,21 @@ use anyhow::{ensure, Context, Result};
 use reqwest::{RequestBuilder, Url};
 use serde::Deserialize;
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SpeechProvider {
+    Deepseek,
+    Zhipu,
+    Siliconflow,
+    Bailian,
+    Doubao,
+    Compatible,
+}
+
 #[derive(Default, Clone, Deserialize)]
 #[serde(default)]
 pub struct Endpoint {
+    pub provider: Option<SpeechProvider>,
     pub url: String,
     pub model: String,
     pub key: String,
@@ -64,18 +76,48 @@ impl Endpoint {
         fallback: &str,
         kind: Service,
     ) -> Result<RequestBuilder> {
-        let base = self.base()?;
-        let official = self.official()?;
-        let path = match (kind, official) {
-            (Service::Chat, _) => "chat/completions",
-            (Service::Asr, true) => "v1/tools/asr",
-            (Service::Tts, true) => "v1/tools/tts",
-            (Service::Asr, false) => "audio/transcriptions",
-            (Service::Tts, false) => "audio/speech",
+        let provider = match kind {
+            Service::Chat => SpeechProvider::Compatible,
+            _ => self.speech_provider()?,
         };
+        let path = match (kind, provider) {
+            (Service::Chat, _) | (Service::Asr, SpeechProvider::Bailian) => "chat/completions",
+            (Service::Asr, SpeechProvider::Deepseek) => "v1/tools/asr",
+            (Service::Tts, SpeechProvider::Deepseek) => "v1/tools/tts",
+            (Service::Asr, SpeechProvider::Doubao) => "api/v3/auc/bigmodel/recognize/flash",
+            (Service::Tts, SpeechProvider::Bailian) => {
+                "services/aigc/multimodal-generation/generation"
+            }
+            (Service::Tts, SpeechProvider::Doubao) => anyhow::bail!("豆包合成需要音色 ID"),
+            (Service::Asr, _) => "audio/transcriptions",
+            (Service::Tts, _) => "audio/speech",
+        };
+        self.post_path(http, fallback, provider, path)
+    }
+
+    pub fn speech_provider(&self) -> Result<SpeechProvider> {
+        Ok(match self.provider {
+            Some(p) => p,
+            None if self.official()? => SpeechProvider::Deepseek,
+            None => SpeechProvider::Compatible,
+        })
+    }
+
+    pub fn post_path(
+        &self,
+        http: &reqwest::Client,
+        fallback: &str,
+        provider: SpeechProvider,
+        path: &str,
+    ) -> Result<RequestBuilder> {
+        let base = self.base()?;
+        let official = base.origin().ascii_serialization() == "https://api.deepseek.com";
         let base = base.as_str().trim_end_matches('/');
-        let prefix = if official && !matches!(kind, Service::Chat) {
+        let prefix = if path.starts_with("v1/tools/") {
             base.strip_suffix("/v1").unwrap_or(base)
+        } else if path.starts_with("api/v3/text-to-speech/") {
+            base.split_once("/api/v3/text-to-speech/")
+                .map_or(base, |(prefix, _)| prefix)
         } else {
             base
         };
@@ -91,7 +133,10 @@ impl Endpoint {
             &self.key
         };
         ensure!(!official || !key.is_empty(), "请配置 DeepSeek API Key");
-        Ok(if key.is_empty() {
+        Ok(if provider == SpeechProvider::Doubao {
+            ensure!(!key.is_empty(), "请填写豆包语音 API Key");
+            req.header("X-Api-Key", key)
+        } else if key.is_empty() {
             req
         } else {
             req.bearer_auth(key)

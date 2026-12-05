@@ -1,9 +1,10 @@
+mod speech;
 use crate::options::{Options, Service};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
-use reqwest::{multipart, Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -225,20 +226,6 @@ impl Cloud {
         ep.request(&self.http, &self.key, service)
     }
 
-    async fn transcribe(&self, wav: Vec<u8>) -> Result<String> {
-        let file = multipart::Part::bytes(wav)
-            .file_name("question.wav")
-            .mime_str("audio/wav")?;
-        let ep = &self.options.apis.asr;
-        let mut form = multipart::Form::new().part("file", file);
-        if !ep.official()? {
-            form = form.text("model", ep.model.clone());
-        }
-        let res = checked(self.post(Service::Asr)?.multipart(form), "语音识别").await?;
-        let json: Value = res.json().await?;
-        Ok(json["text"].as_str().unwrap_or("").trim().to_owned())
-    }
-
     async fn answer(
         &self,
         question: &str,
@@ -341,37 +328,6 @@ impl Cloud {
         Ok(())
     }
 
-    pub async fn speak(&self, text: &str, mut audio: impl FnMut(&[u8])) -> Result<()> {
-        let ep = &self.options.apis.tts;
-        let official = ep.official()?;
-        let voice = if self.options.voice.is_empty() {
-            if official {
-                "stella"
-            } else {
-                "alloy"
-            }
-        } else {
-            &self.options.voice
-        };
-        let body = if official {
-            json!({"text":text,"format":"pcm","voice_id":voice})
-        } else {
-            json!({"model":ep.model,"input":text,"voice":voice,"response_format":"pcm"})
-        };
-        let res = checked(self.post(Service::Tts)?.json(&body), "语音合成").await?;
-        let mut stream = res.bytes_stream();
-        let mut size = 0;
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk?;
-            if !bytes.is_empty() {
-                size += bytes.len();
-                audio(&bytes);
-            }
-        }
-        ensure!(size > 0 && size % 2 == 0, "播报音频为空或不完整");
-        Ok(())
-    }
-
     pub async fn check(&self, service: &str) -> Result<()> {
         match service {
             "chat" => {
@@ -385,15 +341,11 @@ impl Cloud {
             }
             "tts" => self.speak("你好", |_| {}).await?,
             "asr" => {
-                let mut wav = b"RIFF".to_vec();
-                wav.extend(16036u32.to_le_bytes());
-                wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-                wav.extend(16000u32.to_le_bytes());
-                wav.extend(32000u32.to_le_bytes());
-                wav.extend(b"\x02\0\x10\0data");
-                wav.extend(16000u32.to_le_bytes());
-                wav.resize(16044, 0);
-                self.transcribe(wav).await?;
+                // A short synthetic “小派” exercises the same recognizer as live input.
+                let text = self
+                    .transcribe(include_bytes!("cloud/check-voice.wav").to_vec())
+                    .await?;
+                ensure!(!text.is_empty(), "语音识别未能转写测试语音");
             }
             _ => anyhow::bail!("未知服务"),
         }

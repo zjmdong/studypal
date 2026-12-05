@@ -9,6 +9,7 @@ import { writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
 import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
+import { providerChecks } from "./providers.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -28,6 +29,7 @@ assert(
     "text",
     "devices",
     "settings",
+    "providers",
     "lab",
     "fps",
   ].includes(lang),
@@ -41,7 +43,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (["settings", "workspace"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
+if (["settings", "workspace", "providers"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
 if (!["hardware", "devices", "text", "fps"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
@@ -177,6 +179,8 @@ try {
     await chineseTrainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
+  } else if (lang === "providers") {
+    await providerChecks(evaluate, until);
   } else if (lang === "fps") {
     await evaluate(
       "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",

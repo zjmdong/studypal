@@ -142,6 +142,13 @@ const english = {
   语音合成: "Speech synthesis",
   "请求地址（也可填写 Base URL）": "Endpoint or base URL",
   模型名称: "Model name",
+  语音服务提供商: "Speech provider",
+  智谱: "Zhipu AI",
+  硅基流动: "SiliconFlow",
+  阿里云百炼: "Alibaba Cloud Model Studio",
+  "火山引擎 / 豆包": "Volcengine / Doubao",
+  "自定义（OpenAI 兼容）": "Custom (OpenAI-compatible)",
+  "资源 ID": "Resource ID",
   服务提供商的模型标识: "Provider model ID",
   "输入 API Key": "Enter API key",
   显示密钥: "Show key",
@@ -284,6 +291,16 @@ const english = {
   服务地址无效: "Invalid service endpoint.",
   "远程服务需要 HTTPS 地址": "Use HTTPS for remote services.",
   "请配置 DeepSeek API Key": "Set a DeepSeek API key.",
+  "请填写豆包语音 API Key": "Enter a Doubao Speech API key.",
+  豆包识别响应缺少状态码: "Doubao returned no recognition status code.",
+  语音识别响应缺少文本字段: "The recognition service returned no transcript field.",
+  语音识别未能转写测试语音: "The recognizer returned an empty transcript for the test recording.",
+  语音合成未返回音频: "The speech service did not return audio.",
+  百炼语音合成失败: "Model Studio could not synthesize the speech.",
+  百炼语音合成连接提前结束: "Model Studio disconnected before synthesis finished.",
+  豆包语音合成连接提前结束: "Doubao disconnected before synthesis finished.",
+  豆包音频分片过大: "Doubao returned an oversized audio chunk.",
+  豆包音频分片为空: "Doubao returned an empty audio chunk.",
   "PDF 最大为 10 MB": "PDFs can be up to 10 MB.",
   "无法启动 PDF 读取器": "Couldn’t start the PDF reader.",
   无法读取附件: "Couldn’t read the attachment.",
@@ -325,6 +342,8 @@ function tr(key, values) {
 function uiError(error) {
   const text = String(error);
   if (uiLanguage !== "en") return text;
+  const doubaoError = /^豆包语音(识别|合成)失败（(.+)）$/.exec(text);
+  if (doubaoError) return "Doubao " + (doubaoError[1] === "识别" ? "recognition" : "synthesis") + " failed (" + doubaoError[2] + ").";
   const service =
     /^(语音识别|语音合成|看题答疑|对话模型)(连接失败|返回 HTTP \d+)(.*)$/.exec(
       text,

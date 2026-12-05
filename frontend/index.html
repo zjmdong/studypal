@@ -561,20 +561,7 @@
                 aria-label="音色"
                 menu-positioning="popover"
                 name="voice"
-              >
-                <md-select-option value="">
-                  <span slot="headline">服务默认</span>
-                </md-select-option>
-                <md-select-option value="stella">
-                  <span slot="headline">Stella · 海星（女声）</span>
-                </md-select-option>
-                <md-select-option value="tide">
-                  <span slot="headline">Tide · 暗潮（男声）</span>
-                </md-select-option>
-                <md-select-option value="custom">
-                  <span slot="headline">自定义音色…</span>
-                </md-select-option>
-              </md-outlined-select>
+              ></md-outlined-select>
             </label>
             <label class="stack" hidden id="other-voice-field">
               <span>兼容服务音色 ID</span>
@@ -666,6 +653,17 @@
                 </md-select-option>
               </md-outlined-select>
             </label>
+            <label class="setting" id="speech-provider-field" hidden>
+              <span>语音服务提供商</span>
+              <md-outlined-select id="speech-provider" aria-label="语音服务提供商" menu-positioning="popover">
+                <md-select-option value="deepseek"><span slot="headline">DeepSeek</span></md-select-option>
+                <md-select-option value="zhipu"><span slot="headline">智谱</span></md-select-option>
+                <md-select-option value="siliconflow"><span slot="headline">硅基流动</span></md-select-option>
+                <md-select-option value="bailian"><span slot="headline">阿里云百炼</span></md-select-option>
+                <md-select-option value="doubao"><span slot="headline">火山引擎 / 豆包</span></md-select-option>
+                <md-select-option value="compatible"><span slot="headline">自定义（OpenAI 兼容）</span></md-select-option>
+              </md-outlined-select>
+            </label>
             <label class="stack">
               <span>请求地址（也可填写 Base URL）</span>
               <md-outlined-text-field
@@ -677,7 +675,7 @@
               ></md-outlined-text-field>
             </label>
             <label class="stack">
-              <span>模型名称</span>
+              <span id="api-model-label">模型名称</span>
               <md-outlined-text-field
                 aria-label="模型名称"
                 id="api-model"

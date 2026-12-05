@@ -9,6 +9,37 @@ const officialPaths = {
   asr: "/v1/tools/asr",
   tts: "/v1/tools/tts",
 };
+// Each service keeps its own provider. These are mainland endpoints.
+const speechProviders = {
+  deepseek: {
+    asr: [official + officialPaths.asr, ""], tts: [official + officialPaths.tts, ""],
+    voices: [["stella", "Stella · 海星（女声）"], ["tide", "Tide · 暗潮（男声）"]],
+  },
+  zhipu: {
+    asr: ["https://open.bigmodel.cn/api/paas/v4", "glm-asr-2512"],
+    tts: ["https://open.bigmodel.cn/api/paas/v4", "glm-tts"],
+    voices: ["tongtong", "chuichui", "xiaochen", "jam", "kazi", "douji", "luodo"],
+  },
+  siliconflow: {
+    asr: ["https://api.siliconflow.cn/v1", "FunAudioLLM/SenseVoiceSmall"],
+    tts: ["https://api.siliconflow.cn/v1", "FunAudioLLM/CosyVoice2-0.5B"],
+    voices: [],
+  },
+  bailian: {
+    asr: ["https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-asr-flash"],
+    tts: ["https://dashscope.aliyuncs.com/api/v1", "qwen3-tts-flash"],
+    voices: ["Cherry", "Ethan", "Serena"],
+  },
+  doubao: {
+    asr: ["https://openspeech.bytedance.com", "volc.bigasr.auc_turbo"],
+    tts: ["https://voice.cn-beijing.volces.com", "doubao-seed-tts-3.0"],
+    voices: ["multi_female_tuanzi_v3_uranus_bigtts"],
+  },
+  compatible: {
+    asr: ["http://127.0.0.1:8000/v1", ""], tts: ["http://127.0.0.1:8000/v1", ""],
+    voices: [],
+  },
+};
 const legacyDefaults = {
   persona: {
     启发式老师:
@@ -156,6 +187,9 @@ function readPrefs() {
           : item.url,
       model: item?.model || (type === "chat" ? "deepseek-flash" : ""),
     };
+    if (type !== "chat")
+      prefs.apis[type].provider = Object.hasOwn(speechProviders, item?.provider)
+        ? item.provider : isOfficial(prefs.apis[type].url) ? "deepseek" : "compatible";
   }
   prefs.configs = readConfigs(stored);
   if (
@@ -235,6 +269,17 @@ class PreferencesPanel {
       this.api = id("api-service").value;
       this.showApi();
     };
+    id("speech-provider").onchange = () => {
+      const provider = id("speech-provider").value;
+      const [url, model] = speechProviders[provider][this.api];
+      this.draftApis[this.api] = { provider, url, model };
+      this.draftKeys[this.api] = "";
+      this.editedKeys.delete(this.api);
+      this.request++;
+      this.preview.stop();
+      if (this.api === "tts") this.fillVoices("");
+      this.showApi();
+    };
     id("reveal-key").onclick = () =>
       this.showKey(id("api-key").type === "password");
     // WebView2 adds its own reveal button inside the Material field's shadow root.
@@ -248,6 +293,7 @@ class PreferencesPanel {
     id("check-api").onclick = () => this.testService();
     this.controls.language.onchange = () => {
       setLanguage(this.controls.language.value);
+      this.fillVoices(this.voiceValue());
       this.training.summary();
       this.modelMode();
       const configOptions = this.controls.configName.options;
@@ -314,6 +360,10 @@ class PreferencesPanel {
       this.editedKeys.delete(this.api);
       this.keyVersion++;
       this.inherited = false;
+      if (this.draftApis[this.api].provider === "deepseek" && !isOfficial(id("api-url").value)) {
+        this.draftApis[this.api].provider = id("speech-provider").value = "compatible";
+        if (this.api === "tts") this.fillVoices(this.voiceValue());
+      }
       this.showKey(false);
       this.modelMode();
     };
@@ -361,11 +411,7 @@ class PreferencesPanel {
         ctrl.value = this.current[key];
     }
     if (this.current.nickname === "本地用户") this.controls.nickname.value = "";
-    const custom =
-      this.current.voice && !["stella", "tide"].includes(this.current.voice);
-    this.controls.voice.value = custom ? "custom" : this.current.voice;
-    id("other-voice").value = custom ? this.current.voice : "";
-    this.controls.voice.onchange();
+    this.fillVoices(this.current.voice);
     this.showConfig();
     this.rangeLabels();
     this.showApi();
@@ -411,6 +457,20 @@ class PreferencesPanel {
   fillConfigs(selected) {
     this.fillOptions(this.controls.configName,
       this.configs.map(({name}) => [name, name === "小派老师" ? tr(name) : name]), selected);
+  }
+  voiceValue() {
+    return this.controls.voice.value === "custom" ? id("other-voice").value.trim() : this.controls.voice.value;
+  }
+  fillVoices(value) {
+    const { provider, model } = this.draftApis.tts;
+    const voices = provider === "siliconflow" && model === speechProviders.siliconflow.tts[1]
+      ? ["alex", "anna", "bella", "benjamin"].map(name => [model + ":" + name, name])
+      : speechProviders[provider].voices.map(v => Array.isArray(v) ? [v[0], tr(v[1])] : [v, v]);
+    const custom = value && !voices.some(([key]) => key === value);
+    this.fillOptions(this.controls.voice, [...voices, ["custom", tr("自定义音色…")]],
+      custom ? "custom" : value, "服务默认");
+    id("other-voice").value = custom ? value : "";
+    this.controls.voice.onchange();
   }
   fillOptions(select, options, selected, defaultLabel) {
     const choices = new Map(defaultLabel ? [["", tr(defaultLabel)], ...options] : options);
@@ -474,7 +534,11 @@ class PreferencesPanel {
     }
   }
   modelMode() {
-    const native = this.api !== "chat" && isOfficial(id("api-url").value);
+    const provider = this.draftApis[this.api].provider;
+    const native = provider === "deepseek";
+    const label = tr(this.api === "asr" && provider === "doubao" ? "资源 ID" : "模型名称");
+    id("api-model-label").textContent = label;
+    id("api-model").setAttribute("aria-label", label);
     id("api-model").disabled = native;
     if (native)
       id("api-model").value =
@@ -528,6 +592,8 @@ class PreferencesPanel {
   }
   showApi() {
     const api = this.draftApis[this.api];
+    id("speech-provider-field").hidden = this.api === "chat";
+    if (api.provider) id("speech-provider").value = api.provider;
     id("api-url").value = api.url;
     id("api-model").value = api.model;
     id("api-key").value = this.draftKeys[this.api] || "";
@@ -538,6 +604,7 @@ class PreferencesPanel {
   }
   captureApi() {
     this.draftApis[this.api] = {
+      ...this.draftApis[this.api],
       url: id("api-url").value.trim(),
       model: id("api-model").disabled ? "" : id("api-model").value.trim(),
     };
@@ -564,7 +631,7 @@ class PreferencesPanel {
     } catch {
       return tr("请输入有效的 HTTPS Base URL。本机服务也可使用 HTTP。");
     }
-    if (!model && (!isOfficial(url) || type === "chat"))
+    if (!model && this.draftApis[type].provider !== "deepseek")
       return tr("请填写模型名称。");
     return "";
   }
