@@ -119,16 +119,28 @@ pub fn preview_instruction(options: Options) -> String {
 }
 
 #[tauri::command]
-pub fn project_key(reveal: bool) -> String {
-    crate::cloud::key(root())
-        .map(|key| {
+pub fn project_key(reveal: bool, service: String, url: String) -> Result<String, String> {
+    let endpoint = crate::options::Endpoint {
+        url,
+        ..Default::default()
+    };
+    let stored = crate::credentials::get(&service, &endpoint).map_err(|e| e.to_string())?;
+    let key = stored.or_else(|| {
+        endpoint
+            .official()
+            .ok()
+            .filter(|v| *v)
+            .and_then(|_| crate::cloud::key(root()).ok())
+    });
+    Ok(key
+        .map(|k| {
             if reveal {
-                key
+                k
             } else {
                 "••••••••••••".into()
             }
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 #[tauri::command]

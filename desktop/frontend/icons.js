@@ -53,6 +53,7 @@ document.querySelectorAll("[data-icon]").forEach((node) => {
 function materialOption(label, value) {
   const option = document.createElement("md-select-option");
   option.value = value;
+  option.displayText = label;
   const headline = document.createElement("span");
   headline.slot = "headline";
   headline.textContent = label;

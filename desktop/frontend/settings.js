@@ -225,16 +225,14 @@ class PreferencesPanel {
       const configOptions = this.controls.configName.options;
       for (const option of configOptions)
         if (option.value === "小派老师")
-          option.querySelector("[slot=headline]").textContent = tr(
-            option.value,
-          );
+          option.displayText = option.querySelector("[slot=headline]").textContent = tr(option.value);
       for (const [kind, label] of [
         ["camera", "系统默认摄像头"],
         ["microphone", "系统默认麦克风"],
       ]) {
         const first = this.controls[kind].options[0];
         if (first && !first.value)
-          first.querySelector("[slot=headline]").textContent = tr(label);
+          first.displayText = first.querySelector("[slot=headline]").textContent = tr(label);
       }
       for (const select of Object.values(this.controls).filter(
         (ctrl) => ctrl.localName === "md-outlined-select",
@@ -262,8 +260,7 @@ class PreferencesPanel {
       askName("新增辅导配置", "", 48, (name) => {
         if (this.configs.some((c) => c.name === name)) return "已有同名配置。";
         this.configs.push({ name, prompt: window.defaultTutorPrompt });
-        this.controls.configName.append(materialOption(name, name));
-        this.controls.configName.value = name;
+        this.fillConfigs(name);
         this.showConfig();
       });
     id("config-prompt").oninput = () => {
@@ -281,16 +278,17 @@ class PreferencesPanel {
     this.controls.preferences.oninput = () => this.updatePrompt();
     id("api-key").oninput = () => {
       this.inherited = false;
+      this.editedKeys.add(this.api);
       this.keyVersion++;
     };
     id("api-url").oninput = () => {
       id("api-key").value = "";
       this.draftKeys[this.api] = "";
+      this.editedKeys.delete(this.api);
       this.keyVersion++;
       this.inherited = false;
       this.showKey(false);
       this.modelMode();
-      this.fillKey();
     };
     id("refresh-devices").onclick = () => this.populateDevices();
     id("listen-voice").onclick = () => this.previewVoice();
@@ -320,18 +318,15 @@ class PreferencesPanel {
     this.draftApis = Object.fromEntries(
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
-    this.draftKeys = { ...this.keys };
+    this.draftKeys = {};
+    this.editedKeys = new Set();
     this.configs = this.current.configs.map((c) => ({ ...c }));
-    this.controls.configName.replaceChildren(
-      ...this.configs.map((c) =>
-        materialOption(c.name === "小派老师" ? tr(c.name) : c.name, c.name),
-      ),
-    );
+    this.fillConfigs(this.current.configName);
     this.api = "chat";
     id("api-service").value = this.api;
     for (const [key, ctrl] of Object.entries(this.controls)) {
       if (key === "speak") ctrl.selected = this.current.speak;
-      else if (!["camera", "microphone"].includes(key))
+      else if (!["camera", "microphone", "configName"].includes(key))
         ctrl.value = this.current[key];
     }
     if (this.current.nickname === "本地用户") this.controls.nickname.value = "";
@@ -381,15 +376,24 @@ class PreferencesPanel {
       .forEach((p) => (p.hidden = p.dataset.page !== tab));
     this.form.scrollTop = 0;
   }
+  fillConfigs(selected) {
+    this.fillOptions(this.controls.configName,
+      this.configs.map(({name}) => [name, name === "小派老师" ? tr(name) : name]), selected);
+  }
   fillOptions(select, options, selected, defaultLabel) {
-    select.replaceChildren(materialOption(tr(defaultLabel), ""));
-    for (const [value, label] of options)
-      if (value) select.append(materialOption(label, value));
-    if (selected && !options.some(([, value]) => value === selected))
-      select.append(
-        materialOption(tr("{name}（已选）", { name: selected }), selected),
-      );
-    select.value = selected || "";
+    const choices = new Map(defaultLabel ? [["", tr(defaultLabel)], ...options] : options);
+    if (!choices.has(selected))
+      choices.set(selected, tr("{name}（已选）", { name: selected }));
+    const items = Array.from(choices, ([value, label]) => {
+      const item = materialOption(label, value);
+      // Material normally reads the slotted headline after its first render.
+      // Supply it before inserting the options, including the empty default value.
+      item.selected = value === selected;
+      return item;
+    });
+    select.replaceChildren(...items);
+    select.value = selected;
+    select.displayText = choices.get(selected);
   }
   async testService() {
     this.captureApi();
@@ -493,19 +497,17 @@ class PreferencesPanel {
   }
   async fillKey(reveal = false) {
     const version = ++this.keyVersion;
-    if (this.draftKeys[this.api] || !isOfficial(id("api-url").value)) return;
-    const key = await invoke("project_key", { reveal }).catch(() => "");
+    if (this.editedKeys.has(this.api)) return;
+    const key = await invoke("project_key", { reveal, service: this.api, url: id("api-url").value }).catch(() => "");
     if (version === this.keyVersion) {
       this.inherited = !!key;
       id("api-key").value = key;
     }
   }
   showKey(on) {
-    if (this.inherited) {
-      if (!on) id("api-key").value = "••••••••••••";
-      this.fillKey(on);
-    }
+    if (this.inherited && !on) id("api-key").value = "••••••••••••";
     id("api-key").type = on ? "text" : "password";
+    this.fillKey(on);
     id("reveal-key").setAttribute(
       "aria-label",
       tr(on ? "隐藏密钥" : "显示密钥"),
@@ -520,7 +522,6 @@ class PreferencesPanel {
     this.inherited = false;
     this.modelMode();
     this.showKey(false);
-    this.fillKey();
     id("api-feedback").textContent = "";
   }
   captureApi() {
@@ -574,7 +575,7 @@ class PreferencesPanel {
       values.voice = id("other-voice").value.trim();
     return { ...values, configs: this.configs, apis: this.draftApis };
   }
-  save() {
+  async save() {
     const empty = this.configs.find((c) => !c.prompt.trim());
     if (empty) {
       this.controls.configName.value = empty.name;
@@ -615,6 +616,13 @@ class PreferencesPanel {
         id("api-url").focus();
         return;
       }
+    }
+    try {
+      for (const service of this.editedKeys)
+        await invoke("save_service_key", { service, url: this.draftApis[service].url, key: this.draftKeys[service] });
+    } catch (err) {
+      id("save-note").textContent = uiError(err);
+      return;
     }
     const previous = this.current;
     this.current = this.values();

@@ -7,6 +7,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
+import { settingsChecks } from "./settings.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -23,6 +24,7 @@ assert(
     "interface",
     "text",
     "devices",
+    "settings",
     "fps",
   ].includes(lang),
 );
@@ -140,7 +142,9 @@ try {
     8000,
     "Desktop UI did not initialize",
   );
-  if (lang === "fps") {
+  if (lang === "settings") {
+    await settingsChecks(evaluate, until);
+  } else if (lang === "fps") {
     await evaluate(
       "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",
     );

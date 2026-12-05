@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod chat;
 mod cloud;
+mod credentials;
 mod math_speech;
 mod options;
 mod session;
@@ -21,6 +22,7 @@ fn main() {
             chat::default_tutor_prompt,
             chat::preview_instruction,
             chat::project_key,
+            credentials::save_service_key,
             chat::pdf_pages,
             chat::open_chat_link,
             chat::check_service

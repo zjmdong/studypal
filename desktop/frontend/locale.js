@@ -101,8 +101,8 @@ const english = {
   音量: "Volume",
   朗读文字聊天回复: "Read text chat replies aloud",
   试听音色: "Preview voice",
-  "默认使用 DeepSeek。兼容服务可分别配置，手动输入的密钥仅在本次打开期间使用。":
-    "DeepSeek is the default. Each service can use a compatible endpoint. Keys you enter are kept for this session.",
+  "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 Windows 凭据管理器中。":
+    "DeepSeek is the default. Saving settings stores each service’s key in Windows Credential Manager.",
   服务: "Service",
   对话模型: "Chat model",
   语音识别: "Speech recognition",

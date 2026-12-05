@@ -149,7 +149,15 @@ pub(crate) fn key(root: &Path) -> Result<String> {
             .map(|(_, val)| val.to_owned())
     });
     let file = fs::read_to_string(root.join("API_KEY.txt")).ok();
-    [env_key, assignment, file]
+    // An installed copy can share the user's development key file without
+    // embedding a machine-specific path or a secret in the installer.
+    let linked_file = std::env::var_os("APPDATA")
+        .and_then(|dir| {
+            fs::read_to_string(Path::new(&dir).join("com.studypal.tutor/deepseek-key-path.txt"))
+                .ok()
+        })
+        .and_then(|path| fs::read_to_string(path.trim()).ok());
+    [env_key, assignment, file, linked_file]
         .into_iter()
         .flatten()
         .map(|s| {
@@ -176,7 +184,16 @@ async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
 }
 
 impl Cloud {
-    pub fn new(root: &Path, options: Options) -> Result<Self> {
+    pub fn new(root: &Path, mut options: Options) -> Result<Self> {
+        for (name, ep) in [
+            ("chat", &mut options.apis.chat),
+            ("asr", &mut options.apis.asr),
+            ("tts", &mut options.apis.tts),
+        ] {
+            if ep.key.is_empty() {
+                ep.key = crate::credentials::get(name, ep)?.unwrap_or_default();
+            }
+        }
         Ok(Self {
             key: key(root).unwrap_or_default(),
             options,
