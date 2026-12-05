@@ -116,7 +116,7 @@ const english = {
   "陪你在纸上想清每一步的语音 AI 老师。":
     "A voice tutor for the problem on your desk.",
   版本: "Version",
-  "Windows 桌面版 0.1.0": "Windows desktop 0.1.0",
+  "Windows 桌面版": "Windows desktop",
   目标平台: "Platforms",
   数据: "Data",
   "对话记录和偏好保存在本机。提问时，所选服务接收本轮语音、题面及相关对话。":

@@ -23,8 +23,12 @@ export async function settingsChecks(evaluate, until) {
   await wait(ready);
   await open();
   await visible();
+  const version = await evaluate("window.__TAURI__.app.getVersion()");
+  await wait("id('app-version').textContent");
+  assert.equal(await evaluate("id('app-version').parentElement.textContent.trim()"), "Windows 桌面版 " + version);
   await evaluate("settings.controls.language.value='en';settings.controls.language.onchange()");
   await visible();
+  assert.equal(await evaluate("id('app-version').parentElement.textContent.trim()"), "Windows desktop " + version);
   await evaluate("settings.populateDevices()");
   await visible();
   await evaluate("for(const k of ['camera','microphone']) {const s=settings.controls[k]; if(s.options.length>1)s.value=s.options[1].value}");

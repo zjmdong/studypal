@@ -1,4 +1,7 @@
 "use strict";
+window.__TAURI__.app.getVersion().then((version) => {
+  id("app-version").textContent = version;
+});
 invoke("default_tutor_prompt")
   .then((prompt) => {
     window.defaultTutorPrompt = prompt;
