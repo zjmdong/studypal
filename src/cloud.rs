@@ -264,6 +264,9 @@ impl Cloud {
             _ if scene.example => "正在看应用内示例题面：3(x + 2) = 15，下一行是 3x + 6 = 15。",
             (_, Some(_)) => "有整页及指尖局部。",
             (Some(_), _) => "只有整页，当前未定位到指尖。",
+            _ if scene.attachments.iter().any(|file| !file.images.is_empty()) => {
+                "学生附上了题图，请结合图中的标记和学生的问题讲解。"
+            }
             _ => "当前没有可用纸面图像。",
         };
         let language = if question

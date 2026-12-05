@@ -50,12 +50,9 @@ const english = {
   开启回复朗读: "Turn on spoken replies",
   发送消息: "Send message",
   松开以添加附件: "Drop to attach",
-  "能陪我看看 3(x + 2) = 15 怎么展开吗？":
-    "Can you help me expand 3(x + 2) = 15?",
+  "示例题图未能打开，请再试一次。": "Couldn’t open the example worksheet. Please try again.",
   看一道例题: "Try an example",
-  "遇到一道新题，该怎么理清思路？": "How should I approach a new problem?",
   理清解题思路: "Find a starting point",
-  "给我一道类似的练习题。": "Give me a similar practice problem.",
   换一道练习: "Practice another",
   关闭设置: "Close settings",
   设置板块: "Settings sections",
@@ -70,7 +67,7 @@ const english = {
   系统默认摄像头: "System default camera",
   默认麦克风: "Default microphone",
   系统默认麦克风: "System default microphone",
-  刷新设备列表: "Refresh devices",
+  "未能更新设备列表，重新打开设置可重试。": "Couldn’t update devices. Reopen settings to try again.",
   外观: "Appearance",
   跟随系统: "Use system setting",
   浅色: "Light",
@@ -151,10 +148,6 @@ const english = {
     "A voice tutor for the problem on your desk.",
   版本: "Version",
   "Windows 桌面版": "Windows desktop",
-  目标平台: "Platforms",
-  数据: "Data",
-  "对话记录和偏好保存在本机。提问时，所选服务接收本轮语音、题面及相关对话。":
-    "Chats and preferences stay on this device. When you ask a question, your selected services receive the audio, worksheet, and relevant chat history.",
   取消: "Cancel",
   保存设置: "Save settings",
   确定: "Confirm",
@@ -219,9 +212,6 @@ const english = {
   "（服务内置）": " (built-in)",
   "由 DeepSeek 语音服务提供": "Provided by DeepSeek",
   服务的模型标识: "Service model ID",
-  "正在读取本机设备…": "Finding devices…",
-  "已刷新本机可用设备。": "Device list updated.",
-  "未能列出设备，可以刷新重试。": "Couldn’t list devices. Try refreshing.",
   隐藏密钥: "Hide key",
   "请输入有效的 HTTPS Base URL。本机服务也可使用 HTTP。":
     "Enter a valid HTTPS base URL. Local services can also use HTTP.",
@@ -373,7 +363,6 @@ for (const attr of [
   "alt",
   "title",
   "placeholder",
-  "data-prompt",
 ]) {
   for (const element of document.querySelectorAll("[" + attr + "]")) {
     const key = element.getAttribute(attr);

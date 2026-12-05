@@ -179,11 +179,15 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       await evaluate("JSON.stringify(localStorage).includes('fixture-only')"),
       false,
     );
-    await click("[data-prompt]");
+    await click("[data-example=algebra]");
     await wait(
       "document.querySelector('.message.assistant')?.textContent.includes('等号左边') && !pending",
       "Real text request did not reach conversation",
     );
+    const sampleTurn = JSON.parse(calls.filter((c) => c.path.endsWith("completions")).at(-1).body).messages.at(-1);
+    assert.ok(sampleTurn.content.some((p) => p.image_url?.url.startsWith("data:image/png;base64,")));
+    assert.ok(sampleTurn.content.some((p) => p.text?.includes("圈出的这一项")));
+    assert.equal(await evaluate("current.messages[0].attachments[0].name"), "展开草稿.png");
     await click("#attach");
     assert(
       await evaluate(
@@ -235,12 +239,12 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
         .content.some((p) => p.text?.includes("已知条件 alpha=2")),
     );
     await wait(
-      "document.querySelectorAll('.message.user .file-chip').length===3 && document.querySelector('.message.assistant .katex')",
+      "document.querySelectorAll('.message.user .file-chip').length===4 && document.querySelector('.message.assistant .katex')",
       "Message math or attachment missing",
     );
     assert(
       await evaluate(
-        "document.querySelectorAll('.message.user .attachments img').length===1 && document.querySelectorAll('.message.user .format-icon').length===2 && !!document.querySelector('.message.user .attachments + .bubble')",
+        "document.querySelectorAll('.message.user .attachments img').length===2 && document.querySelectorAll('.message.user .format-icon').length===2 && !!document.querySelector('.message.user .attachments + .bubble')",
       ),
     );
     await wait("id('toast').hidden", "Saved notice did not clear");
@@ -444,6 +448,18 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
       await evaluate("id('config-prompt').value"),
       "每句话仅讲一个理由。",
     );
+    await click("#close-settings");
+    await wait("!id('settings').open", "Settings still open");
+    for (const [kind, fileName] of [["motion", "速度时间图.png"], ["practice", "直角三角形练习.png"], ["practice", "Slope practice.png"]]) {
+      if (fileName === "Slope practice.png") await evaluate("setLanguage('en')");
+      await click("[data-example=" + kind + "]");
+      await wait("!pending && current.messages.some(m=>m.role==='assistant')", "Missing illustrated example reply");
+      assert.equal(await evaluate("current.messages[0].attachments[0].name"), fileName);
+      const turn = JSON.parse(calls.filter((c) => c.path.endsWith("completions")).at(-1).body).messages.at(-1);
+      assert.equal(turn.content.filter((p) => p.image_url?.url.startsWith("data:image/png;base64,")).length, 1);
+      await click("#menu");
+      await click("#new-chat");
+    }
     console.log(
       "Workspace verified: chat, cancellation, persistence, all settings, three API routes, native device controls, and live text with ROI.",
     );

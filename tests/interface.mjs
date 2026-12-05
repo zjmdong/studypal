@@ -34,6 +34,8 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
   await cdp("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
   });
+  const corner = await evaluate("(() => { const r=id('menu').getBoundingClientRect(); return Math.abs(r.left-r.top); })()");
+  assert.ok(corner <= 1, "Sidebar button insets differ");
   await screenshot("home-zh");
   const clip = await evaluate(
     "(()=>{const r=id('compose').getBoundingClientRect();return {x:Math.floor(r.x)-30,y:Math.floor(r.y)-30,width:Math.ceil(r.width)+60,height:Math.ceil(r.height)+60,scale:1};})()",
@@ -91,8 +93,20 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
   await wait("id('sidebar').opened", "Navigation drawer did not open");
   await delay(280);
   await screenshot("drawer");
+  const gear = await evaluate("(() => { const r=id('profile').querySelector('[slot=end]').getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2]; })()");
+  await evaluate(`id('settings').addEventListener('open', () => requestAnimationFrame(() => {
+    const dialog=id('settings').shadowRoot.querySelector('dialog');
+    const frames=dialog.getAnimations()[0]?.effect.getKeyframes();
+    if (frames) {
+      const initial = new DOMMatrix(frames[0].transform);
+      window.settingsEntrance=[innerWidth/2+initial.e,innerHeight/2+initial.f,initial.a];
+    }
+  }), {once:true})`);
   await pointerClick("id('profile')");
   await wait("id('settings').open", "Profile row did not open settings");
+  const entrance = await wait("window.settingsEntrance", "No settings entrance animation");
+  assert.ok(Math.hypot(entrance[0]-gear[0], entrance[1]-gear[1]) < 3 && entrance[2] < 0.1, "Settings did not expand from the gear");
+  await wait("!id('settings').shadowRoot.querySelector('dialog').getAnimations().length", "Settings did not settle");
   const language =
     "document.querySelector('md-outlined-select[name=language]')";
   await pointerClick(language);
@@ -142,8 +156,8 @@ export async function interfaceChecks(evaluate, until, cdp, screenshot) {
   await delay(350);
   assert.equal(await evaluate("id('edge-light').toDataURL()"), still);
   assert.equal(
-    await evaluate("document.querySelector('[data-prompt]').dataset.prompt"),
-    "Can you help me expand 3(x + 2) = 15?",
+    await evaluate("document.querySelector('[data-example=algebra]').textContent.trim()"),
+    "Try an example",
   );
   await screenshot("home-en");
   await cdp("Emulation.setDeviceMetricsOverride", {

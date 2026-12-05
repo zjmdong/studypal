@@ -6,7 +6,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [{ "label": "main", "dragDropEnabled": false, "title": "StudyPal", "width": 1160, "height": 780, "minWidth": 760, "minHeight": 570 }],
-    "security": { "csp": "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'" }
+    "security": { "csp": "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'" }
   },
   "bundle": {
     "active": false,

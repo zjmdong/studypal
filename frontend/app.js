@@ -654,7 +654,12 @@ function layout() {
   id("app").classList.toggle("thinking", !!pending);
   id("camera-panel").hidden = id("pane-divider").hidden = !live;
   id("welcome").hidden = thread || live;
-  id("suggestions").hidden = thread || live;
+  const suggestions = id("suggestions");
+  suggestions.hidden = thread || live;
+  if (!suggestions.hidden) {
+    const hasDraft = !!importing || !!draftFiles.length || !!id("prompt").value.trim();
+    for (const button of suggestions.children) button.disabled = hasDraft;
+  }
   id("messages").hidden = !thread && !live;
   id("conversation-head").hidden = !thread && !live;
   id("conversation-title").textContent = live
@@ -970,8 +975,13 @@ id("sidebar").addEventListener("navigation-drawer-changed", () => {
 });
 id("new-chat").onclick = () => switchChat(null);
 function openSettings() {
-  if (id("sidebar").opened) closeSidebar();
-  settings.open("general");
+  let origin = null;
+  if (id("sidebar").opened) {
+    const rect = id("profile").querySelector('[slot="end"]').getBoundingClientRect();
+    origin = {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, size: rect.width};
+    closeSidebar(false);
+  }
+  settings.open("general", origin);
 }
 id("profile").onclick = openSettings;
 id("start-live").onclick = () =>
@@ -1016,14 +1026,9 @@ id("prompt").onkeydown = (e) => {
     submitChat();
   }
 };
-document.querySelectorAll("[data-prompt]").forEach(
-  (b) =>
-    (b.onclick = () => {
-      id("prompt").value = b.dataset.prompt;
-      submitChat();
-      id("prompt").focus();
-    }),
-);
+document.querySelectorAll("[data-example]").forEach((button) => {
+  button.onclick = () => startExample(button.dataset.example);
+});
 document.addEventListener("keydown", (e) => {
   if (id("name-dialog").open) return;
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {

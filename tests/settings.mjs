@@ -6,7 +6,7 @@ export async function settingsChecks(evaluate, until, cdp) {
   const ready = "Boolean(document.getElementById('profile')?.onclick)";
   const open = async () => {
     await evaluate("settings.open()");
-    await wait("id('settings').open && !id('refresh-devices').disabled");
+    await wait("id('settings').open && !settings.controls.camera.hasAttribute('aria-busy')");
   };
   const labels = () => evaluate(`['camera','microphone','configName'].map(k => {
     const s=settings.controls[k]; const o=s.options.find(o=>o.value===s.value);
@@ -23,12 +23,18 @@ export async function settingsChecks(evaluate, until, cdp) {
   await wait(ready);
   await open();
   await visible();
+  await evaluate("id('close-settings').click()");
+  await wait("!id('settings').open");
+  await evaluate("deviceList={camera:['stale camera for test'],microphone:[]}");
+  await open();
+  await wait("!deviceList.camera.includes('stale camera for test') && !settings.controls.camera.options.some(o=>o.value==='stale camera for test')");
   const version = await evaluate("window.__TAURI__.app.getVersion()");
   await wait("id('app-version').textContent");
   assert.equal(await evaluate("id('app-version').parentElement.textContent.trim()"), "Windows 桌面版 " + version);
   await evaluate("settings.controls.language.value='en';settings.controls.language.onchange()");
   await visible();
   assert.equal(await evaluate("id('app-version').parentElement.textContent.trim()"), "Windows desktop " + version);
+  assert.ok(await evaluate("!id('refresh-devices') && !id('devices-note') && document.querySelectorAll('[data-page=about] .facts > div').length===1"));
   await evaluate("settings.populateDevices()");
   await visible();
   await evaluate("for(const k of ['camera','microphone']) {const s=settings.controls[k]; if(s.options.length>1)s.value=s.options[1].value}");

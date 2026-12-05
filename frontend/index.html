@@ -12,6 +12,7 @@
     <script defer src="vendor/material.js"></script>
     <script defer src="vendor/reader.js"></script>
     <script defer src="attachments.js"></script>
+    <script defer src="examples.js"></script>
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
     <script defer src="locale.js"></script>
@@ -321,21 +322,21 @@
             </form>
             <div class="suggestions" id="suggestions">
               <md-outlined-button
-                data-prompt="能陪我看看 3(x + 2) = 15 怎么展开吗？"
+                data-example="algebra"
                 type="button"
               >
                 <i data-icon="book" slot="icon"></i>
                 看一道例题
               </md-outlined-button>
               <md-outlined-button
-                data-prompt="遇到一道新题，该怎么理清思路？"
+                data-example="motion"
                 type="button"
               >
                 <i data-icon="path" slot="icon"></i>
                 理清解题思路
               </md-outlined-button>
               <md-outlined-button
-                data-prompt="给我一道类似的练习题。"
+                data-example="practice"
                 type="button"
               >
                 <i data-icon="pen" slot="icon"></i>
@@ -424,11 +425,6 @@
                 </md-select-option>
               </md-outlined-select>
             </label>
-            <md-text-button class="text-btn" id="refresh-devices" type="button">
-              <i data-icon="refresh" slot="icon"></i>
-              刷新设备列表
-            </md-text-button>
-            <p class="field-note" id="devices-note"></p>
             <label class="setting">
               <span>外观</span>
               <md-outlined-select
@@ -727,16 +723,6 @@
               <div>
                 <dt>版本</dt>
                 <dd><span>Windows 桌面版</span> <span id="app-version"></span></dd>
-              </div>
-              <div>
-                <dt>目标平台</dt>
-                <dd>Windows / macOS · Tauri 2</dd>
-              </div>
-              <div>
-                <dt>数据</dt>
-                <dd>
-                  对话记录和偏好保存在本机。提问时，所选服务接收本轮语音、题面及相关对话。
-                </dd>
               </div>
             </dl>
           </section>

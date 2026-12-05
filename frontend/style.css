@@ -75,7 +75,8 @@ svg.ico {
   height: 100dvh;
   min-height: 390px;
   display: grid;
-  grid-template-rows: 65px minmax(0, 1fr);
+  --topbar-height: 65px;
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -88,6 +89,13 @@ svg.ico {
   padding: 0 26px;
   position: relative;
   z-index: 2;
+}
+.topbar #menu {
+  --md-icon-button-state-layer-width: var(--sp-control-height);
+  --md-icon-button-state-layer-height: var(--sp-control-height);
+}
+.app .topbar {
+  padding-inline-start: calc((var(--topbar-height) - var(--sp-control-height)) / 2);
 }
 .brand img {
   width: 120px;
@@ -132,7 +140,8 @@ svg.ico {
   object-fit: contain;
   filter: drop-shadow(0 12px 13px #398bff20);
 }
-.welcome h1 {
+.welcome h1,
+#train-word {
   font-size: clamp(31px, 3.1vw, 47px);
   line-height: 1.25;
   letter-spacing: -0.025em;
@@ -918,8 +927,7 @@ md-filled-icon-button > svg {
   padding: 0 8px 16px 16px;
 }
 .side-head b,
-.settings-head h2,
-#train-word {
+.settings-head h2 {
   font-size: 24px;
   font-weight: 540;
 }
@@ -1182,7 +1190,7 @@ md-outlined-text-field {
 }
 @media (max-width: 660px) {
   .app {
-    grid-template-rows: 52px minmax(0, 1fr);
+    --topbar-height: 52px;
   }
   .topbar,
   .workspace {
@@ -1289,8 +1297,7 @@ md-outlined-text-field {
 #train-guide { color: var(--sp-ink); font-size: 17px; line-height: 1.5; text-wrap: balance; }
 #train-word {
   display: block; margin: 22px auto 10px; color: var(--sp-brand);
-  line-height: 1.35;
-  overflow-wrap: anywhere; text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 #train-upcoming { color: var(--sp-secondary); font-size: 17px; line-height: 1.75; }
 #train-upcoming span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

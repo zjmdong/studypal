@@ -195,6 +195,23 @@ class PreferencesPanel {
     this.current = current;
     this.onSave = onSave;
     this.dialog = id("settings");
+    const defaultEntrance = this.dialog.getOpenAnimation;
+    this.dialog.getOpenAnimation = () => {
+      const origin = this.openOrigin;
+      this.openOrigin = null;
+      if (!origin) return defaultEntrance();
+      const rect = this.dialog.querySelector(".settings-shell").getBoundingClientRect();
+      const dx = origin.x - (rect.left + rect.width / 2);
+      const dy = origin.y - (rect.top + rect.height / 2);
+      const start = Math.min(1, origin.size / Math.max(1, rect.width, rect.height));
+      return {
+        scrim: [[[{opacity: 0}, {opacity: 0.32}], {duration: 240}]],
+        dialog: [[[
+          {transform: `translate(${dx}px, ${dy}px) scale(${start})`, opacity: 0.35},
+          {transform: "translate(0, 0) scale(1)", opacity: 1},
+        ], {duration: 320, easing: "cubic-bezier(0.2, 0, 0, 1)"}]],
+      };
+    };
     this.form = id("prefs-form");
     this.preview = new SpeechPlayer();
     this.request = 0;
@@ -256,7 +273,6 @@ class PreferencesPanel {
         tr(id("api-key").type === "password" ? "显示密钥" : "隐藏密钥"),
       );
       for (const key of [
-        "devices-note",
         "api-feedback",
         "voice-feedback",
         "save-note",
@@ -302,7 +318,6 @@ class PreferencesPanel {
       this.modelMode();
     };
     this.training = new WakeTraining(this);
-    id("refresh-devices").onclick = () => this.populateDevices();
     id("listen-voice").onclick = () => this.previewVoice();
     id("save-settings").onclick = () => this.save();
     id("cancel-settings").onclick = id("close-settings").onclick = () =>
@@ -323,7 +338,7 @@ class PreferencesPanel {
       this.save();
     };
   }
-  open(tab = "general") {
+  open(tab = "general", origin = null) {
     if (this.training.active) return;
     if (this.dialog.open) {
       this.tab(tab);
@@ -359,6 +374,7 @@ class PreferencesPanel {
     id("save-note").textContent = "";
     for (const entry of document.querySelectorAll("[data-tab]"))
       entry.toggleAttribute("autofocus", entry.dataset.tab === tab);
+    this.openOrigin = origin;
     this.dialog.show();
     this.populateDevices(true);
   }
@@ -471,44 +487,24 @@ class PreferencesPanel {
   }
   async populateDevices(initial = false) {
     const run = ++this.deviceRun;
-    const selected = {};
-    id("devices-note").textContent = tr("正在读取本机设备…");
-    id("refresh-devices").disabled = true;
-    for (const kind of ["camera", "microphone"]) {
-      this.controls[kind].disabled = true;
-      selected[kind] = initial ? this.current[kind] : this.controls[kind].value;
-      if (initial)
-        this.fillOptions(
-          this.controls[kind],
-          [],
-          selected[kind],
-          kind === "camera" ? "系统默认摄像头" : "系统默认麦克风",
-        );
+    const kinds = [["camera", "系统默认摄像头"], ["microphone", "系统默认麦克风"]];
+    const fill = (kind, label, devices, value) => this.fillOptions(
+      this.controls[kind], (devices?.[kind] || []).map((name) => [name, name]), value, label,
+    );
+    for (const [kind, label] of kinds) {
+      if (initial) fill(kind, label, deviceList, this.current[kind]);
+      this.controls[kind].setAttribute("aria-busy", "true");
     }
     try {
-      const list = initial && deviceList ? deviceList : await fetchDevices();
+      const list = await fetchDevices();
       if (run !== this.deviceRun) return;
-      for (const [kind, label] of [
-        ["camera", "摄像头"],
-        ["microphone", "麦克风"],
-      ]) {
-        this.fillOptions(
-          this.controls[kind],
-          list[kind].map((name) => [name, name]),
-          selected[kind],
-          "系统默认" + label,
-        );
-      }
-      id("devices-note").textContent = tr("已刷新本机可用设备。");
+      // The cached options are usable while enumeration is in progress.
+      for (const [kind, label] of kinds) fill(kind, label, list, this.controls[kind].value);
     } catch {
-      if (run === this.deviceRun)
-        id("devices-note").textContent = tr("未能列出设备，可以刷新重试。");
+      if (run === this.deviceRun) toast("未能更新设备列表，重新打开设置可重试。");
     } finally {
-      if (run === this.deviceRun) {
-        this.controls.camera.disabled = false;
-        this.controls.microphone.disabled = false;
-        id("refresh-devices").disabled = false;
-      }
+      if (run === this.deviceRun)
+        for (const [kind] of kinds) this.controls[kind].removeAttribute("aria-busy");
     }
   }
   async fillKey(reveal = false) {

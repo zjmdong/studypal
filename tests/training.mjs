@@ -48,6 +48,7 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   await fixture("quiet");
   await open();
   assert.equal(await evaluate("id('train-phrase').value"), "Hello Friend");
+  assert.ok(await evaluate("getComputedStyle(id('train-word')).fontSize === getComputedStyle(document.querySelector('.welcome h1')).fontSize"), "Wake phrase must use the welcome headline size");
   assert.equal(await evaluate("id('train-upcoming').childElementCount"), 4);
   await screenshot("training");
   await evaluate("settings.open('general')");
