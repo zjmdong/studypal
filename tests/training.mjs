@@ -30,8 +30,14 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   const fixture = (name) => copyFile(resolve(dir, name + ".wav"), replay);
   const wait = (expression, ms = 12000) => until(() => evaluate(expression), ms, expression);
   const open = async () => {
+    await wait("id('settings').open && !id('open-wake-training').disabled");
     await evaluate("id('open-wake-training').click()");
-    await wait("id('wake-dialog').open && !id('settings').open && id('train-guide').textContent === '请说出这个词'");
+    try {
+      await wait("id('wake-dialog').open && !id('settings').open && id('train-guide').textContent === '请说出这个词'");
+    } catch (error) {
+      console.error("Training state", await evaluate("({settings:id('settings').open,training:id('wake-dialog').open,word:id('train-word').textContent,step:id('train-step').textContent,guide:id('train-guide').textContent})"));
+      throw error;
+    }
   };
   const returned = () => wait("id('settings').open && !id('wake-dialog').open && !settings.training.active && settings.section === 'voice'");
   const screenshot = async (name) => {
