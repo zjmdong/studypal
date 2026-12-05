@@ -98,8 +98,8 @@ fn missing_speech_times_out() -> anyhow::Result<()> {
 }
 #[test]
 fn custom_wake_words() -> anyhow::Result<()> {
-    audio::Wake::new("阿墨", "Hello Friend")?;
-    assert!(audio::Wake::new("小派", "NoSuchLexiconEntry").is_err());
+    audio::Keywords::new("阿墨", "Hello Friend", "小派")?.detector("", &[])?;
+    assert!(audio::Keywords::new("小派", "NoSuchLexiconEntry", "").is_err());
     Ok(())
 }
 

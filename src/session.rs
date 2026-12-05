@@ -60,6 +60,8 @@ pub struct LiveOptions {
     mic_off: bool,
     tts_off: bool,
     gesture_wake: bool,
+    custom_wake: String,
+    wake_profiles: Vec<crate::sensors::enrollment::WakeProfile>,
     history: Vec<Previous>,
 }
 
@@ -99,6 +101,10 @@ pub async fn start_session(
         &zh,
         "--en",
         &en,
+        "--custom-wake",
+        &config.custom_wake,
+        "--wake-profiles",
+        &serde_json::to_string(&config.wake_profiles).map_err(|e| e.to_string())?,
         "--camera",
         &config.camera,
         "--microphone",
@@ -137,7 +143,7 @@ pub async fn start_session(
             child,
             cloud,
             (
-                [zh, en],
+                vec![zh, en, config.custom_wake],
                 config.history,
                 crate::cloud::speech_token(!config.tts_off),
             ),
@@ -221,7 +227,7 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: ([String; 2], Vec<Previous>, CancellationToken),
+    context: (Vec<String>, Vec<Previous>, CancellationToken),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {

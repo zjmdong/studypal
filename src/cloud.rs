@@ -484,7 +484,7 @@ pub struct Turn<'a> {
     pub scene: &'a Scene,
     pub endpoint_ms: u64,
     pub history: &'a [Previous],
-    pub names: &'a [String; 2],
+    pub names: &'a [String],
 }
 
 fn complete_sentences(partial: &str) -> Vec<Line> {
@@ -516,16 +516,23 @@ fn complete_sentences(partial: &str) -> Vec<Line> {
     lines
 }
 
-fn strip_wake<'a>(text: &'a str, names: &[String; 2]) -> &'a str {
+fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
     let trim = |c: char| c.is_whitespace() || "，。！？、,.!?：:".contains(c);
     let mut q = text.trim_matches(trim);
-    for name in names {
-        if q.get(..name.len())
-            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-        {
-            q = q[name.len()..].trim_matches(trim);
-            break;
-        }
+    if let Some(name) = names
+        .iter()
+        .filter(|s| !s.is_empty())
+        .filter(|name| {
+            q.get(..name.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                && !(name.is_ascii()
+                    && q.as_bytes()
+                        .get(name.len())
+                        .is_some_and(u8::is_ascii_alphabetic))
+        })
+        .max_by_key(|s| s.len())
+    {
+        q = q[name.len()..].trim_matches(trim);
     }
     q
 }
@@ -583,7 +590,9 @@ mod tests {
     }
     #[test]
     fn remove_wake_only_at_start() {
-        let names = ["小派".to_owned(), "Hey Pal".to_owned()];
+        let names = ["小派", "Hey Pal", "小派同学", "Hi"].map(str::to_owned);
+        assert_eq!(strip_wake("小派同学，这一步？", &names), "这一步");
+        assert_eq!(strip_wake("History?", &names), "History");
         assert_eq!(strip_wake("Hey pal, why?", &names), "why");
         assert_eq!(strip_wake("小派！", &names), "");
         assert_eq!(strip_wake("为什么？", &names), "为什么");

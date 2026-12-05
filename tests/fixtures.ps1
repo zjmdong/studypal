@@ -10,10 +10,19 @@ try {
                @("en","en-US","Hey Pal, why do we divide both sides by two?"),
                @("quiet","zh-CN","我们今天在书桌旁做一道练习题。"),
                @("follow","zh-CN","我还是不会，你可以写出这一步的结果吗？"))
+    $practice = @("Hello friend", "Hello friend", "Hello friend", "Hello friend, how do I begin?", "Hello friend")
+    for ($i = 0; $i -lt $practice.Count; $i++) {
+        $clips += ,@("train-$i", "en-US", $practice[$i])
+    }
     foreach ($clip in $clips) {
         $voice = $speech.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq $clip[1] } | Select-Object -First 1
         if (-not $voice) { throw ("Missing Windows test voice " + $clip[1]) }
         $speech.SelectVoice($voice.VoiceInfo.Name)
+        if ($clip[0] -match '^train-(\d)$') {
+            $index = [int]$Matches[1]
+            $speech.Rate = @(0, -1, 0, 1, 1)[$index]
+            $speech.Volume = @(100, 85, 55, 90, 78)[$index]
+        }
         $speech.SetOutputToWaveFile((Join-Path $out ($clip[0]+".wav")), $format)
         $speech.Speak($clip[2])
         $speech.SetOutputToNull()

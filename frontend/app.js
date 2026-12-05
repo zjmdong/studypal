@@ -152,7 +152,8 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
       micOff = slots.microphone.state === "off";
     const cloudChanged =
       JSON.stringify(cloudOptions(next, settings.keys)) !== activeConfig;
-    if (cloudChanged || next.zh !== previous.zh || next.en !== previous.en) {
+    if (cloudChanged || next.zh !== previous.zh || next.en !== previous.en || next.customWake !== previous.customWake ||
+      JSON.stringify(next.wakeProfiles) !== JSON.stringify(previous.wakeProfiles)) {
       restartLive(cameraOff, micOff);
     } else {
       if (!cameraOff && next.camera !== previous.camera)
@@ -300,6 +301,24 @@ function cancelText() {
   }
   resetTurn();
 }
+// Release the capture process before collecting enrollment audio. Its tutor
+// event handler ignores the retired session until the wizard closes.
+async function pauseForWakeTraining() {
+  if (!live) return () => {};
+  const previous = { cameraOff: slots.camera.state === "off", micOff: slots.microphone.state === "off" };
+  const paused = (session = ++serial);
+  cancelText();
+  const resume = () => {
+    if (live && session === paused) restartLive(previous.cameraOff, previous.micOff);
+  };
+  try {
+    await runInOrder(() => invoke("stop_session"));
+  } catch (err) {
+    resume();
+    throw err;
+  }
+  return resume;
+}
 function restartLive(cameraOff = false, micOff = false) {
   cancelText();
   const tag = (session = ++serial);
@@ -323,6 +342,8 @@ function restartLive(cameraOff = false, micOff = false) {
     mic_off: micOff,
     tts_off: !liveReadAloud,
     gesture_wake: gestureWake,
+    custom_wake: prefs.customWake,
+    wake_profiles: prefs.wakeProfiles,
   };
   layout();
   renderMessages();
@@ -900,7 +921,7 @@ function tutorEvent({ payload: e }) {
       layout();
       renderMessages();
       typedFiles = d.wake === "text" ? typedQueue.shift() || [] : [];
-      if (["zh", "en", "gesture"].includes(d.wake)) player.chime(prefs.volume);
+      if (["zh", "en", "custom", "gesture"].includes(d.wake)) player.chime(prefs.volume);
       status(d.wake === "text" ? "正在看题" : "聆听中");
       return;
   }

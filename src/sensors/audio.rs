@@ -63,7 +63,13 @@ fn capture<T: cpal::SizedSample + Copy + 'static>(
                 }
             }
         },
-        |e| emit("mic_error", json!({"message":e.to_string()})),
+        |e| {
+            if std::env::args().nth(1).as_deref() == Some("--sensors") {
+                emit("mic_error", json!({"message":e.to_string()}));
+            } else {
+                eprintln!("Microphone stream: {e}");
+            }
+        },
         None,
     )?;
     stream.play()?;
@@ -195,69 +201,126 @@ pub struct Wake {
     loud: OnlineStream,
     peak: f32,
 }
-impl Wake {
-    pub fn new(zh: &str, en: &str) -> Result<Self> {
-        ensure!(
-            (1..=12).contains(&zh.chars().count())
-                && zh.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
-            "中文唤醒词需要 1 至 12 个汉字"
-        );
-        ensure!(
-            en.len() <= 48
-                && (1..=5).contains(&en.split(' ').count())
-                && en
-                    .split(' ')
-                    .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphabetic())),
-            "英文唤醒词需要 1 至 5 个英文单词"
-        );
+/// The middle preset preserves the shipped sensitivity for each language.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct WakeProfile {
+    pub phrase: String,
+    pub microphone: String,
+    pub level: usize,
+}
+
+pub struct Keywords {
+    rows: Vec<(String, String, String)>,
+}
+
+impl Keywords {
+    pub fn new(zh: &str, en: &str, custom: &str) -> Result<Self> {
         let path = models().join(MODEL);
-        let dict = fs::read_to_string(path.join("en.phone"))?;
-        let words: HashMap<_, _> = dict.lines().filter_map(|l| l.split_once(' ')).collect();
-        let mut cn = Vec::new();
-        for c in zh.chars() {
-            let p = c.to_pinyin().context("唤醒词包含未知读音")?.with_tone();
-            let n = [
-                "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q",
-                "x", "r", "z", "c", "s", "y", "w",
-            ]
-            .into_iter()
-            .find(|i| p.starts_with(i))
-            .unwrap_or("");
-            if !n.is_empty() {
-                cn.push(n)
-            }
-            let v = &p[n.len()..];
-            if !v.is_empty() {
-                cn.push(v)
-            }
-        }
-        let english = en
-            .split_whitespace()
-            .map(|w| {
-                words
-                    .get(w.to_uppercase().as_str())
-                    .copied()
-                    .ok_or_else(|| anyhow!("唤醒模型词典中没有 {w}"))
-            })
-            .collect::<Result<Vec<_>>>()?
-            .join(" ");
         let tokens = fs::read_to_string(path.join("tokens.txt"))?;
         let allowed: HashSet<_> = tokens
             .lines()
             .filter_map(|s| s.split_whitespace().next())
             .collect();
-        ensure!(
-            cn.iter()
-                .copied()
-                .chain(english.split_whitespace())
-                .all(|p| allowed.contains(p)),
-            "该唤醒词含有模型无法识别的读音"
-        );
-        let kws = format!(
-            "{} :2.5 #0.16 @zh\n{} :3.2 #0.07 @en\n",
-            cn.join(" "),
-            english
-        );
+        let dict = fs::read_to_string(path.join("en.phone"))?;
+        let words: HashMap<_, _> = dict.lines().filter_map(|l| l.split_once(' ')).collect();
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        for (tag, phrase) in [("zh", zh), ("en", en), ("custom", custom)] {
+            if tag == "custom"
+                && (phrase.is_empty()
+                    || rows
+                        .iter()
+                        .any(|(_, name, _)| name.eq_ignore_ascii_case(phrase)))
+            {
+                continue;
+            }
+            let chinese = phrase
+                .chars()
+                .all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+            let phones = if tag == "zh" || (tag == "custom" && chinese) {
+                ensure!(
+                    chinese && (1..=12).contains(&phrase.chars().count()),
+                    "中文唤醒词需要 1 至 12 个汉字"
+                );
+                let mut cn = Vec::new();
+                for c in phrase.chars() {
+                    let p = c.to_pinyin().context("唤醒词包含未知读音")?.with_tone();
+                    let n = [
+                        "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h",
+                        "j", "q", "x", "r", "z", "c", "s", "y", "w",
+                    ]
+                    .into_iter()
+                    .find(|i| p.starts_with(i))
+                    .unwrap_or("");
+                    if !n.is_empty() {
+                        cn.push(n)
+                    }
+                    let v = &p[n.len()..];
+                    if !v.is_empty() {
+                        cn.push(v)
+                    }
+                }
+                cn.join(" ")
+            } else {
+                ensure!(
+                    phrase.len() <= 48
+                        && (1..=5).contains(&phrase.split(' ').count())
+                        && phrase
+                            .split(' ')
+                            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphabetic())),
+                    "英文唤醒词需要 1 至 5 个英文单词"
+                );
+                phrase
+                    .split(' ')
+                    .map(|w| {
+                        words
+                            .get(w.to_uppercase().as_str())
+                            .copied()
+                            .ok_or_else(|| anyhow!("唤醒模型词典中没有 {w}"))
+                    })
+                    .collect::<Result<Vec<_>>>()?
+                    .join(" ")
+            };
+            ensure!(
+                phones.split_whitespace().all(|p| allowed.contains(p)),
+                "该唤醒词含有模型无法识别的读音"
+            );
+            rows.push((tag.into(), phrase.into(), phones));
+        }
+        Ok(Self { rows })
+    }
+
+    pub fn tag(&self, phrase: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|(_, name, _)| name.eq_ignore_ascii_case(phrase))
+            .map(|(tag, _, _)| tag.as_str())
+    }
+
+    pub fn detector(&self, mic: &str, profiles: &[WakeProfile]) -> Result<Wake> {
+        use std::fmt::Write;
+        let mut kws = String::new();
+        for (tag, phrase, phones) in &self.rows {
+            let level = profiles
+                .iter()
+                .rev()
+                .find(|p| {
+                    p.microphone == mic && p.phrase.eq_ignore_ascii_case(phrase) && p.level < 3
+                })
+                .map_or(1, |p| p.level);
+            let presets = if phrase.is_ascii() {
+                [(2.6, 0.16), (3.2, 0.07), (3.6, 0.045)]
+            } else {
+                [(2.1, 0.25), (2.5, 0.16), (3.0, 0.09)]
+            };
+            let (boost, threshold) = presets[level];
+            writeln!(kws, "{phones} :{boost} #{threshold} @{tag}")?;
+        }
+        Wake::from_keywords(kws)
+    }
+}
+impl Wake {
+    fn from_keywords(kws: String) -> Result<Self> {
+        let path = models().join(MODEL);
         let mut cfg = KeywordSpotterConfig {
             keywords_buf: Some(kws),
             max_active_paths: 8,

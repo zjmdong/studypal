@@ -1,6 +1,7 @@
 mod audio;
 mod camera;
 mod dwell;
+pub mod enrollment;
 mod hands;
 pub mod lab;
 #[cfg(test)]
@@ -105,8 +106,11 @@ pub fn run() -> Result<()> {
     }
     let start_mic = |selected: &str| -> Option<(audio::Input, audio::Wake)> {
         let create = || -> Result<_> {
-            let w = audio::Wake::new(arg("--zh"), arg("--en"))?;
             let i = audio::Input::open(selected, path("--wav"), path("--follow-wav"))?;
+            let profiles: Vec<audio::WakeProfile> =
+                serde_json::from_str(arg("--wake-profiles")).unwrap_or_default();
+            let w = audio::Keywords::new(arg("--zh"), arg("--en"), arg("--custom-wake"))?
+                .detector(&i.name, &profiles)?;
             Ok((i, w))
         };
         match create() {

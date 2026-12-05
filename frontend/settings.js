@@ -104,6 +104,7 @@ setTimeout(() => fetchDevices().catch(() => {}), 500);
 const defaultPrefs = {
   zh: localStorage.getItem("zh") || "小派",
   en: localStorage.getItem("en") || "Hey Pal",
+  customWake: "",
   language: "zh-CN",
   theme: "system",
   motion: "system",
@@ -143,6 +144,7 @@ function readPrefs() {
   prefs.language = prefs.language === "en" ? "en" : "zh-CN";
   prefs.rate = Math.max(0.6, Math.min(1.6, prefs.rate));
   prefs.volume = Math.max(0, Math.min(100, prefs.volume));
+  prefs.wakeProfiles = validWakeProfiles(stored.wakeProfiles);
   prefs.apis = {};
   for (const type of apiTypes) {
     const item = stored?.apis?.[type];
@@ -229,6 +231,7 @@ class PreferencesPanel {
     id("check-api").onclick = () => this.testService();
     this.controls.language.onchange = () => {
       setLanguage(this.controls.language.value);
+      this.training.summary();
       this.modelMode();
       const configOptions = this.controls.configName.options;
       for (const option of configOptions)
@@ -298,6 +301,7 @@ class PreferencesPanel {
       this.showKey(false);
       this.modelMode();
     };
+    this.training = new WakeTraining(this);
     id("refresh-devices").onclick = () => this.populateDevices();
     id("listen-voice").onclick = () => this.previewVoice();
     id("save-settings").onclick = () => this.save();
@@ -326,6 +330,8 @@ class PreferencesPanel {
     this.draftApis = Object.fromEntries(
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
+    this.wakeProfiles = [...this.current.wakeProfiles];
+    this.training.summary();
     this.draftKeys = {};
     this.editedKeys = new Set();
     this.configs = this.current.configs.map((c) => ({ ...c }));
@@ -581,7 +587,7 @@ class PreferencesPanel {
     values.nickname ||= "本地用户";
     if (values.voice === "custom")
       values.voice = id("other-voice").value.trim();
-    return { ...values, configs: this.configs, apis: this.draftApis };
+    return { ...values, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, apis: this.draftApis };
   }
   async save() {
     const saveButton = id("save-settings");
@@ -634,6 +640,15 @@ class PreferencesPanel {
     const revision = this.keyVersion;
     saveButton.disabled = true;
     try {
+      if (["zh", "en", "customWake"].some((k) => next[k] !== this.current[k])) {
+        try {
+          await invoke("validate_wake_words", { zh: next.zh, en: next.en, custom: next.customWake });
+        } catch (err) {
+          this.tab("voice");
+          id("save-note").textContent = uiError(err);
+          return;
+        }
+      }
       for (const service of edits)
         await invoke("save_service_key", { service, url: next.apis[service].url, key: keys[service] });
     } catch (err) {
@@ -645,6 +660,8 @@ class PreferencesPanel {
     const previous = this.current;
     this.current = next;
     this.keys = keys;
+    this.wakeProfiles = next.wakeProfiles;
+    this.training.summary();
     const saved = storeLocal("prefs", this.current);
     this.onSave(this.current, previous);
     if (this.dialog.open && revision === this.keyVersion && edits.length) {

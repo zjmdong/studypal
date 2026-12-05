@@ -1263,3 +1263,13 @@ md-outlined-text-field {
 :root[data-motion="reduce"] .message.arrive {
   animation: none;
 }
+
+#wake-dialog { max-width: min(460px, 92vw); }
+.wake-content { display: grid; gap: 12px; }
+.wake-content p, #wake-training-note { margin: 0; }
+#wake-training-note:empty { display: none; }
+#train-mic, #train-status { color: var(--md-sys-color-on-surface-variant); }
+.wake-step { display: flex; align-items: center; gap: 16px; }
+.wake-step progress { flex: 1; height: 6px; accent-color: var(--md-sys-color-primary); }
+#train-status { min-height: 1.5em; }
+#open-wake-training { justify-self: end; }

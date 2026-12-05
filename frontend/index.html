@@ -15,6 +15,7 @@
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
     <script defer src="locale.js"></script>
+    <script defer src="wake-training.js"></script>
     <script defer src="settings.js"></script>
     <script defer src="composer.js"></script>
     <script defer src="panes.js"></script>
@@ -549,6 +550,15 @@
               ></md-outlined-text-field>
             </label>
             <label class="setting">
+              <span>自定义唤醒词</span>
+              <md-outlined-text-field name="customWake" aria-label="自定义唤醒词" maxlength="48" placeholder="可选，中文或英文"></md-outlined-text-field>
+            </label>
+            <div class="setting">
+              <span>训练唤醒词</span>
+              <md-outlined-button type="button" id="open-wake-training">开始训练</md-outlined-button>
+            </div>
+            <p id="wake-training-note" class="section-note" role="status"></p>
+            <label class="setting">
               <span>音色</span>
               <md-outlined-select
                 aria-label="音色"
@@ -764,6 +774,25 @@
           </md-filled-button>
         </footer>
       </form>
+    </md-dialog>
+    <md-dialog id="wake-dialog" aria-labelledby="wake-title">
+      <h2 slot="headline" id="wake-title">训练唤醒词</h2>
+      <div slot="content" class="wake-content">
+        <label class="stack">
+          <span>要训练的唤醒词</span>
+          <md-outlined-select id="train-phrase" aria-label="要训练的唤醒词" menu-positioning="popover"></md-outlined-select>
+        </label>
+        <span id="train-mic"></span>
+        <div class="wake-step"><b id="train-step"></b><progress id="train-progress" max="5" value="0"></progress></div>
+        <p id="train-guide"></p>
+        <p id="train-status" role="status" aria-live="polite"></p>
+        <p class="section-note">录音仅在本机临时处理，只保存该词在当前麦克风上的识别参数。</p>
+      </div>
+      <div slot="actions">
+        <md-text-button id="train-forget" hidden>清除此词的校准</md-text-button>
+        <md-text-button id="train-close">取消</md-text-button>
+        <md-filled-button id="train-record">开始录入</md-filled-button>
+      </div>
     </md-dialog>
     <md-dialog aria-labelledby="file-title" id="file-view">
       <header slot="headline">

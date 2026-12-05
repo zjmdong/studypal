@@ -36,12 +36,16 @@ fn main() {
     tauri::Builder::default()
         .manage(sensors::lab::Lab::default())
         .manage(session::Sessions::default())
+        .manage(sensors::enrollment::Recordings::default())
         .manage(chat::TextJobs::default())
         .invoke_handler(tauri::generate_handler![
             session::start_session,
             session::stop_session,
             session::sensor_command,
             session::list_devices,
+            sensors::enrollment::validate_wake_words,
+            sensors::enrollment::record_wake_sample,
+            sensors::enrollment::cancel_wake_sample,
             sensors::lab::lab_start,
             sensors::lab::lab_view,
             sensors::lab::lab_folder,
