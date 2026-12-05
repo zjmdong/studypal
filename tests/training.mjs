@@ -26,6 +26,17 @@ async function sequence(dir, replay, names) {
   await writeFile(replay, Buffer.concat([header, data]));
 }
 
+// Buffered audio can move the recorder on before the next WebView poll. Keep
+// the rendered messages so the test can verify even brief retry feedback.
+function observeTraining(evaluate) {
+  return evaluate(`window.trainingProgress=[];
+    const render=settings.training.render.bind(settings.training);
+    settings.training.render=(step,phase,message)=>{
+      render(step,phase,message);
+      window.trainingProgress.push([step,id('train-guide').textContent,settings.wakeProfiles.length]);
+    }; void 0`);
+}
+
 export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   const fixture = (name) => copyFile(resolve(dir, name + ".wav"), replay);
   const wait = (expression, ms = 12000) => until(() => evaluate(expression), ms, expression);
@@ -64,14 +75,18 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   assert.equal(await evaluate("settings.controls.preferences.value"), "draft");
   assert.deepEqual(await evaluate("settings.wakeProfiles"), []);
   await sequence(dir, replay, ["quiet","train-0","train-1","train-2","train-3","quiet","train-4"]);
+  await observeTraining(evaluate);
   await open();
-  await wait("id('train-guide').textContent.includes('未能确认')");
-  for (const step of [2,3,4,5]) {
-    await wait("id('train-step').textContent === '" + step + " / 5'");
+  try {
+    await wait("window.trainingProgress.some(([step,guide])=>step===1 && guide.includes('未能确认'))", 18000);
+    for (const step of [2,3,4,5])
+      await wait("window.trainingProgress.some(([n])=>n===" + step + ")");
+    await wait("window.trainingProgress.some(([step,guide,profiles])=>step===5 && guide.includes('未能确认') && !profiles)", 25000);
+    await returned();
+  } catch (err) {
+    console.error("Custom training progress", await evaluate("window.trainingProgress"));
+    throw err;
   }
-  await wait("id('train-guide').textContent.includes('未能确认')");
-  assert.deepEqual(await evaluate("settings.wakeProfiles"), []);
-  await returned();
   assert.equal(await evaluate("id('wake-profiles').childElementCount"), 1);
   await evaluate("id('save-settings').click()");
   await wait("prefs.wakeProfiles?.length === 1");
@@ -134,23 +149,16 @@ export async function chineseTrainingChecks(evaluate, until, dir, replay) {
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.writeUInt32LE(wav.length - 44, 40);
   await writeFile(replay, wav);
-  // IPC can deliver a retry and the next listening event in a single paint
-  // when samples have queued during inference. Record each rendered phase.
-  await evaluate(`window.zhProgress=[];
-    const render=settings.training.render.bind(settings.training);
-    settings.training.render=(step,phase,message)=>{
-      render(step,phase,message);
-      window.zhProgress.push([step,id('train-guide').textContent,settings.wakeProfiles.length,Math.round(performance.now())]);
-    };
-    settings.open('voice'); id('open-wake-training').click()`);
+  await observeTraining(evaluate);
+  await evaluate("settings.open('voice'); id('open-wake-training').click()");
   await wait("id('train-phrase').value === '小派' && id('train-step').textContent === '5 / 5'", 30000);
   console.log("Reached the fifth Chinese sample");
   try {
-    await wait("window.zhProgress.some(([step,guide])=>step===5 && guide.includes('还没听到你'))");
-    await wait("window.zhProgress.some(([step,guide,profiles])=>step===5 && guide.includes('未能确认') && !profiles)", 30000);
+    await wait("window.trainingProgress.some(([step,guide])=>step===5 && guide.includes('还没听到你'))");
+    await wait("window.trainingProgress.some(([step,guide,profiles])=>step===5 && guide.includes('未能确认') && !profiles)", 30000);
     await wait("id('settings').open && !settings.training.active && settings.wakeProfiles.length === 1", 30000);
   } catch (err) {
-    console.error("Chinese training progress", await evaluate("window.zhProgress.slice(-14)"));
+    console.error("Chinese training progress", await evaluate("window.trainingProgress.slice(-14)"));
     throw err;
   }
   await evaluate("id('save-settings').click()");
