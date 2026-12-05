@@ -25,7 +25,7 @@
 
 <br>
 
-<img src="docs/assets/demo.gif" alt="StudyPal 演示：先就一张题图提问，再在纸上指着图像开口提问" width="880">
+<img src="docs/assets/demo-zh.gif" alt="StudyPal 演示：先在纸上指着图像开口提问，再就一张题图提问" width="880">
 
 </div>
 
