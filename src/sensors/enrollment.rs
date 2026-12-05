@@ -10,6 +10,7 @@ use std::{
 };
 use tauri::{ipc::Channel, State};
 use tokio_util::sync::CancellationToken;
+use webrtc_vad::{SampleRate, Vad, VadMode};
 
 #[derive(Default)]
 pub struct Recordings(Mutex<Option<(u32, CancellationToken)>>);
@@ -53,11 +54,6 @@ pub struct Request {
     profiles: Vec<WakeProfile>,
 }
 
-struct Trial {
-    hits: [bool; 3],
-    noise_hits: [bool; 3],
-}
-
 #[derive(Serialize)]
 pub struct Progress {
     step: usize,
@@ -90,15 +86,72 @@ enum Utterance {
     Retry(&'static str),
 }
 
-// Keep a short pre-roll while idle, then consume through the end of one
-// utterance. A continuous sound may be rejected but never split into samples.
-fn utterance(input: &mut Input, floor: f32, cancel: &CancellationToken) -> Result<Utterance> {
-    let onset = (floor * 2.4).max(0.002);
-    let offset = (floor * 1.6).max(0.0015);
+struct SpeechGate {
+    vad: Vad,
+    floor: f32,
+    levels: VecDeque<f32>,
+    await_pause: bool,
+}
+
+impl SpeechGate {
+    fn new(floor: f32) -> Self {
+        Self {
+            vad: Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::LowBitrate),
+            floor,
+            levels: VecDeque::with_capacity(25),
+            await_pause: false,
+        }
+    }
+
+    fn voiced(&mut self, block: &Samples, recording: bool) -> bool {
+        let level = energy(block);
+        let pcm = block.map(|s| ((s * 3.).clamp(-1., 1.) * 32767.) as i16);
+        let speech = self.vad.is_voice_segment(&pcm).unwrap_or(false);
+        if self.levels.len() == 25 {
+            self.levels.pop_front();
+        }
+        self.levels.push_back(level);
+        // A steady fan can itself trip VAD. Learn its level when the last
+        // half-second is stationary, even if it started midway through training.
+        let steady = self.levels.len() == 25 && {
+            let low = self.levels.iter().copied().fold(f32::MAX, f32::min);
+            let high = self.levels.iter().copied().fold(0., f32::max);
+            high <= low * 1.25 + 0.0001
+        };
+        if !speech || steady {
+            let rate = if steady { 0.15 } else { 0.04 };
+            self.floor += rate * (level - self.floor);
+        }
+        let ratio = if recording { 1.25 } else { 1.6 };
+        speech && level > (self.floor * ratio).max(0.0006)
+    }
+}
+
+// Keep the start of short words and cap each capture at seven seconds. After
+// an overlong sound, require a pause so it cannot count as multiple attempts.
+fn utterance(
+    input: &mut Input,
+    gate: &mut SpeechGate,
+    cancel: &CancellationToken,
+    status: impl Fn(&'static str) -> tauri::Result<()>,
+) -> Result<Utterance> {
     let mut pre = VecDeque::with_capacity(16);
+    let (mut idle, mut pause) = (0, 0);
     loop {
         let block = next_block(input, cancel)?;
-        if energy(&block) < onset {
+        let voiced = gate.voiced(&block, false);
+        if gate.await_pause {
+            pause = if voiced { 0 } else { pause + 1 };
+            if pause >= 16 {
+                gate.await_pause = false;
+            }
+            continue;
+        }
+        if !voiced {
+            idle += 1;
+            if idle == 250 {
+                status("还没听到你，请靠近麦克风说出唤醒词。")?;
+            }
             if pre.len() == 16 {
                 pre.pop_front();
             }
@@ -108,24 +161,26 @@ fn utterance(input: &mut Input, floor: f32, cancel: &CancellationToken) -> Resul
         let mut clip: Vec<Samples> = pre.drain(..).collect();
         clip.push(block);
         let (mut voiced, mut quiet, mut length) = (1, 0, 1);
-        while quiet < 28 {
+        while quiet < 22 {
             let block = next_block(input, cancel)?;
             length += 1;
-            if energy(&block) >= offset {
+            if gate.voiced(&block, true) {
                 voiced += 1;
+                if voiced == 5 {
+                    status("听到了，正在录入…")?;
+                }
                 quiet = 0;
             } else {
                 quiet += 1;
             }
-            if length <= 350 {
-                clip.push(block);
+            if length >= 350 {
+                gate.await_pause = true;
+                return Ok(Utterance::Retry("停一下，再说一次唤醒词。"));
             }
+            clip.push(block);
         }
-        if voiced < 6 {
+        if voiced < 5 {
             continue;
-        }
-        if length > 350 {
-            return Ok(Utterance::Retry("停一下，再说一次唤醒词。"));
         }
         if clip.iter().flatten().filter(|v| v.abs() >= 0.985).count() * 100 >= clip.len() * BLOCK {
             return Ok(Utterance::Retry("录音有削波，请离麦克风稍远一些再试。"));
@@ -134,29 +189,32 @@ fn utterance(input: &mut Input, floor: f32, cancel: &CancellationToken) -> Resul
     }
 }
 
-// Reject presets that fired on any room-tone recording. Prefer the preset
-// with the most training hits, breaking ties in favour of the strictest.
-fn choose<'a>(trials: impl IntoIterator<Item = &'a Trial>) -> Option<usize> {
-    let mut hits = [0; 3];
-    let mut noise = [false; 3];
-    for trial in trials {
-        for i in 0..3 {
-            hits[i] += usize::from(trial.hits[i]);
-            noise[i] |= trial.noise_hits[i];
-        }
-    }
+// Require three of the first four samples AND the independent final sample
+// on the same noise-safe preset. Prefer the normal sensitivity on ties, then
+// the responsive preset. The strict preset must earn its lower recall.
+fn choose(trials: &[[bool; 3]], eligible: [bool; 3]) -> Option<usize> {
+    let hits = |i: usize| trials.iter().filter(|trial| trial[i]).count();
     (0..3)
-        .filter(|&i| hits[i] >= 3 && !noise[i])
-        .max_by_key(|&i| (hits[i], 2 - i))
+        .filter(|&i| eligible[i] && hits(i) >= 3)
+        .max_by_key(|&i| (hits(i), i == 1, i == 2))
 }
 
 fn detects(
     model: &mut super::audio::Wake,
     audio: &[Samples],
     tag: &str,
+    room: &[Samples],
     cancel: &CancellationToken,
 ) -> Result<bool> {
     model.reset();
+    // The live detector has normally been listening before the speaker
+    // starts. Do not count a keyword produced by room tone as a sample hit.
+    for block in room.iter().cycle().take(100) {
+        check(cancel)?;
+        if model.feed(block).is_some() {
+            return Ok(false);
+        }
+    }
     for block in audio.iter().chain(std::iter::repeat_n(&[0.; BLOCK], 45)) {
         check(cancel)?;
         if let Some(hit) = model.feed(block) {
@@ -195,7 +253,7 @@ fn train(
     }
     let mut rms: Vec<_> = ambient.iter().map(energy).collect();
     rms.sort_by(f32::total_cmp);
-    let floor = rms[rms.len() / 2];
+    let mut gate = SpeechGate::new(rms[rms.len() / 4]);
 
     let mut profile = WakeProfile {
         phrase: request.phrase,
@@ -210,7 +268,7 @@ fn train(
         check(&cancel)?;
         profiles.last_mut().unwrap().level = level;
         let mut model = keywords.detector(&input.name, &profiles)?;
-        *noise = detects(&mut model, &ambient, tag, &cancel)?;
+        *noise = detects(&mut model, &ambient, tag, &[], &cancel)?;
         models.push(model);
     }
     ensure!(
@@ -222,7 +280,9 @@ fn train(
     loop {
         let step = trials.len() + 1;
         notify(step, "listen", message)?;
-        let clip = match utterance(&mut input, floor, &cancel)? {
+        let clip = match utterance(&mut input, &mut gate, &cancel, |hint| {
+            notify(step, "listen", hint)
+        })? {
             Utterance::Speech(clip) => clip,
             Utterance::Retry(reason) => {
                 message = reason;
@@ -232,30 +292,34 @@ fn train(
         notify(step, "check", "")?;
         message = "未能确认唤醒词，请自然地再说一次。";
         if step == 5 {
-            if detects(&mut models[profile.level], &clip, tag, &cancel)? {
-                return Ok(profile);
+            // Check the best-supported eligible model first, with the same
+            // ambient lead-in as a microphone already listening on the desk.
+            for room in [ambient.as_slice(), &[]] {
+                let mut eligible = noise_hits.map(|noisy| !noisy);
+                while let Some(level) = choose(&trials, eligible) {
+                    if detects(&mut models[level], &clip, tag, room, &cancel)? {
+                        profile.level = level;
+                        return Ok(profile);
+                    }
+                    eligible[level] = false;
+                }
             }
             continue;
         }
-        let mut trial = Trial {
-            hits: [false; 3],
-            noise_hits,
-        };
+        let mut hits = [false; 3];
         for (i, model) in models.iter_mut().enumerate() {
-            trial.hits[i] = !noise_hits[i] && detects(model, &clip, tag, &cancel)?;
+            hits[i] = !noise_hits[i]
+                && (detects(model, &clip, tag, &[], &cancel)?
+                    || detects(model, &clip, tag, &ambient, &cancel)?);
         }
-        if !trial.hits.contains(&true) {
+        if !hits.contains(&true) {
             continue;
         }
-        trials.push(trial);
+        trials.push(hits);
         message = "";
-        if trials.len() == 4 {
-            if let Some(level) = choose(&trials) {
-                profile.level = level;
-            } else {
-                trials.clear();
-                message = "样本差异过大，请重新开始训练。";
-            }
+        if trials.len() == 4 && choose(&trials, [true; 3]).is_none() {
+            trials.clear();
+            message = "样本差异过大，请重新开始训练。";
         }
     }
 }
@@ -286,18 +350,14 @@ pub async fn train_wake_word(
 mod tests {
     use super::*;
     #[test]
-    fn calibration_scores_real_detections_and_rejects_noise() {
-        let mut trials: Vec<_> = (0..4)
-            .map(|_| Trial {
-                hits: [false, true, true],
-                noise_hits: [false; 3],
-            })
-            .collect();
-        assert_eq!(choose(&trials), Some(1));
-        trials[0].noise_hits[1] = true;
-        assert_eq!(choose(&trials), Some(2));
-        trials[1].hits[2] = false;
-        trials[2].hits[2] = false;
-        assert_eq!(choose(&trials), None);
+    fn final_sample_selects_a_supported_preset() {
+        let mut trials = [[true; 3]; 4];
+        assert_eq!(choose(&trials, [true; 3]), Some(1));
+        assert_eq!(choose(&trials, [true, false, true]), Some(2));
+        assert_eq!(choose(&trials, [false, false, true]), Some(2));
+        assert_eq!(choose(&trials, [false; 3]), None);
+        trials[1][2] = false;
+        trials[2][2] = false;
+        assert_eq!(choose(&trials, [false, false, true]), None);
     }
 }

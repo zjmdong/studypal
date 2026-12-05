@@ -13,12 +13,14 @@ try {
     $practice = @("Hello friend", "Hello friend", "Hello friend", "Hello friend, how do I begin?", "Hello friend")
     for ($i = 0; $i -lt $practice.Count; $i++) {
         $clips += ,@("train-$i", "en-US", $practice[$i])
+        $phrase = if ($i -eq 3) { "小派，这一步怎么做？" } else { "小派" }
+        $clips += ,@("train-zh-$i", "zh-CN", $phrase)
     }
     foreach ($clip in $clips) {
         $voice = $speech.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq $clip[1] } | Select-Object -First 1
         if (-not $voice) { throw ("Missing Windows test voice " + $clip[1]) }
         $speech.SelectVoice($voice.VoiceInfo.Name)
-        if ($clip[0] -match '^train-(\d)$') {
+        if ($clip[0] -match '^train-(?:zh-)?(\d)$') {
             $index = [int]$Matches[1]
             $speech.Rate = @(0, -1, 0, 1, 1)[$index]
             $speech.Volume = @(100, 85, 55, 90, 78)[$index]

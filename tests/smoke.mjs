@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
-import { trainingChecks } from "./training.mjs";
+import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
@@ -22,6 +22,7 @@ assert(
     "follow",
     "hardware",
     "training",
+    "training-zh",
     "workspace",
     "interface",
     "text",
@@ -54,7 +55,7 @@ if (!["hardware", "devices", "text", "fps"].includes(lang))
     STUDYPAL_TEST_VIDEO: resolve(dir, "sheet.avi"),
     STUDYPAL_CAMERA_ROTATION: "0",
   });
-if (lang === "training") {
+if (lang === "training" || lang === "training-zh") {
   const folder = await mkdtemp(resolve(dir, "training-"));
   env.STUDYPAL_TEST_WAV = resolve(folder, "practice.wav");
   env.WEBVIEW2_USER_DATA_FOLDER = resolve(folder, "webview");
@@ -172,6 +173,8 @@ try {
     console.log("All five native CV panels and single auto-capture passed.");
   } else if (lang === "training") {
     await trainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV, cdp);
+  } else if (lang === "training-zh") {
+    await chineseTrainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
   } else if (lang === "fps") {

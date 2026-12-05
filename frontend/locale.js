@@ -103,6 +103,8 @@ const english = {
   "这次轻声一点": "Say it a little more quietly",
   "说完唤醒词，接着问一个简短的问题": "Say the phrase, then ask a short question",
   "最后一次，像平时一样说": "One last time, in your usual voice",
+  "还没听到你，请靠近麦克风说出唤醒词。": "No speech heard yet. Move closer to your microphone and say the phrase.",
+  "听到了，正在录入…": "Listening to your phrase…",
   "正在准备麦克风…": "Getting the microphone ready…",
   "正在确认…": "Checking…",
   "录入完成": "Recording complete",

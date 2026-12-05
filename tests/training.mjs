@@ -33,7 +33,7 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
     await wait("id('settings').open && !id('open-wake-training').disabled");
     await evaluate("id('open-wake-training').click()");
     try {
-      await wait("id('wake-dialog').open && !id('settings').open && id('train-guide').textContent === '请说出这个词'");
+      await wait("id('wake-dialog').open && !id('settings').open && id('train-step').textContent==='1 / 5' && ['请说出这个词','听到了，正在录入…','未能确认唤醒词，请自然地再说一次。','还没听到你，请靠近麦克风说出唤醒词。'].includes(id('train-guide').textContent)");
     } catch (error) {
       console.error("Training state", await evaluate("({settings:id('settings').open,training:id('wake-dialog').open,word:id('train-word').textContent,step:id('train-step').textContent,guide:id('train-guide').textContent})"));
       throw error;
@@ -89,7 +89,7 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   // The installed app must recognize the third phrase through its live sensor
   // process as well, before any question is submitted to a cloud provider.
   await fixture("train-4");
-  await evaluate("window.trainingEvents=[]; void listen('tutor', (e)=>window.trainingEvents.push([e.payload.kind,e.payload.data.wake])); id('start-live').click()");
+  await evaluate("window.trainingEvents=[]; void listen('tutor', (e)=>window.trainingEvents.push([e.payload.kind,e.payload.data.wake])); gestureWake=false; id('start-live').click()");
   await wait("window.trainingEvents.some(([kind,w])=>kind==='listening' && w==='custom')", 16000);
   await fixture("quiet");
   await evaluate("settings.open('voice')");
@@ -105,7 +105,7 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   await evaluate("settings.open('voice'); settings.controls.language.value='en'; settings.controls.language.onchange(); document.documentElement.dataset.theme='light'");
   await cdp("Emulation.setDeviceMetricsOverride", {width: 760, height: 570, deviceScaleFactor: 1, mobile: false});
   await evaluate("id('open-wake-training').click()");
-  await wait("id('train-guide').textContent==='Say this phrase'");
+  await wait("['Say this phrase','Listening to your phrase…','No speech heard yet. Move closer to your microphone and say the phrase.'].includes(id('train-guide').textContent)");
   await screenshot("training-compact-en");
   // Reload while the recorder is still waiting. The replacement WebView must
   // be able to acquire the microphone without the old task retaining it.
@@ -116,4 +116,59 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   await evaluate("id('train-back').click()");
   await returned();
   console.log("Automatic five-sample recording, phrase switching, retries, modal handoff, draft restoration and live wake passed.", profile);
+}
+
+// A steady desk fan starts after four quiet samples and continues through the
+// wrong phrase, the final correct phrase and the following pause.
+export async function chineseTrainingChecks(evaluate, until, dir, replay) {
+  const wait = (expression, timeout = 15000) => until(() => evaluate(expression), timeout, expression);
+  await sequence(dir, replay, ["train-zh-0", "train-zh-1", "train-zh-2", "train-zh-3"]);
+  const clean = await readFile(replay);
+  await sequence(dir, replay, ["quiet", "train-zh-4"]);
+  const tail = Buffer.concat([Buffer.alloc(32000 * 7), (await readFile(replay)).subarray(44), Buffer.alloc(32000 * 8)]);
+  for (let i = 0; i < tail.length; i += 2) {
+    const hum = Math.round(450 * Math.sin(2 * Math.PI * 120 * i / 32000));
+    tail.writeInt16LE(Math.max(-32768, Math.min(32767, tail.readInt16LE(i) + hum)), i);
+  }
+  const wav = Buffer.concat([clean, tail]);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  await writeFile(replay, wav);
+  // IPC can deliver a retry and the next listening event in a single paint
+  // when samples have queued during inference. Record each rendered phase.
+  await evaluate(`window.zhProgress=[];
+    const render=settings.training.render.bind(settings.training);
+    settings.training.render=(step,phase,message)=>{
+      render(step,phase,message);
+      window.zhProgress.push([step,id('train-guide').textContent,settings.wakeProfiles.length,Math.round(performance.now())]);
+    };
+    settings.open('voice'); id('open-wake-training').click()`);
+  await wait("id('train-phrase').value === '小派' && id('train-step').textContent === '5 / 5'", 30000);
+  console.log("Reached the fifth Chinese sample");
+  try {
+    await wait("window.zhProgress.some(([step,guide])=>step===5 && guide.includes('还没听到你'))");
+    await wait("window.zhProgress.some(([step,guide,profiles])=>step===5 && guide.includes('未能确认') && !profiles)", 30000);
+    await wait("id('settings').open && !settings.training.active && settings.wakeProfiles.length === 1", 30000);
+  } catch (err) {
+    console.error("Chinese training progress", await evaluate("window.zhProgress.slice(-14)"));
+    throw err;
+  }
+  await evaluate("id('save-settings').click()");
+  await wait("readPrefs().wakeProfiles.some(p=>p.phrase==='小派')");
+  await evaluate("id('close-settings').click()");
+  await wait("!id('settings').open");
+  await evaluate("gestureWake=false; window.zhWake=[]; void listen('tutor', e => window.zhWake.push([e.payload.kind,e.payload.data.wake]))");
+  for (const name of ["train-zh-4.wav", "zh.wav"]) {
+    // Isolate voice input. The video fixture also contains a pointing gesture.
+    await copyFile(resolve(dir, name), replay);
+    await evaluate("window.zhWake=[]; id('start-live').click()");
+    try {
+      await wait("window.zhWake.some(([kind,word])=>kind==='listening' && word==='zh')");
+    } catch (err) {
+      console.error("Live wake", name, await evaluate("({profile:prefs.wakeProfiles,events:window.zhWake.filter(([k])=>!['preview','meter'].includes(k)).slice(-12),mic:slots.microphone})"));
+      throw err;
+    }
+    await evaluate("endStudy(false); runInOrder(()=>Promise.resolve())");
+  }
+  console.log("Chinese five-sample calibration, noisy final retry, saving and live wake passed.");
 }
