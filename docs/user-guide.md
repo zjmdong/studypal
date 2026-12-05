@@ -42,7 +42,15 @@ Open **Settings → API**, paste your key into **API Key** for the chat model an
 
 ### Choose speech providers
 
-In **Settings → API**, pick a provider separately for **Speech recognition** and **Speech synthesis**. Choosing a provider fills in its URL and default model; add that provider's key and click **Test connection** (recognition uploads a built-in clip, synthesis says a short phrase). **Settings → Voice** previews the voices of the selected synthesis service. Provider-specific models, voices and account requirements are listed in [speech providers](speech-providers.md) (Chinese).
+In **Settings → API**, pick a provider separately for **Speech recognition** and **Speech synthesis**. Choosing a provider fills in its URL and default model; add that provider's key and click **Test connection** (recognition uploads a built-in clip, synthesis says a short phrase). **Settings → Voice** previews the voices of the selected synthesis service.
+
+| Provider | Default ASR model | Default TTS model / voice | Notes |
+| --- | --- | --- | --- |
+| DeepSeek | built-in ASR | built-in TTS / stella | DeepSeek API key. [ASR](https://api-docs.deepseek.com/guides/asr/) · [TTS](https://api-docs.deepseek.com/guides/tts/) |
+| Zhipu | glm-asr-2512 | glm-tts / tongtong | Zhipu Open Platform API key. [ASR](https://docs.bigmodel.cn/cn/guide/models/sound-and-video/glm-asr-2512) · [TTS](https://docs.bigmodel.cn/api-reference/模型-api/文本转语音) |
+| SiliconFlow | FunAudioLLM/SenseVoiceSmall | FunAudioLLM/CosyVoice2-0.5B / alex | SiliconFlow China key. For a custom system voice enter the full `model:voice` name. [ASR](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post) · [TTS](https://docs.siliconflow.cn/docs/api/audio-speech-post) |
+| Alibaba Cloud Bailian | qwen3-asr-flash | qwen3-tts-flash / Cherry | Beijing region by default; a workspace-specific URL can be entered manually. [ASR](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference) · [TTS](https://help.aliyun.com/zh/model-studio/qwen-tts-api) |
+| Volcano Engine / Doubao | volc.bigasr.auc_turbo | doubao-seed-tts-3.0 / 团子 | New-style API key from the Doubao **speech** console, with fast file recognition and the chosen 3.0 voice enabled. Enter the resource ID as the ASR model. [ASR](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh) · [TTS](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming?lang=zh) |
 
 ### Use another provider or a local server
 
@@ -51,6 +59,8 @@ For each service you can set a **Request URL** (a full endpoint or a base URL), 
 - chat → `…/chat/completions`
 - ASR → `…/audio/transcriptions`
 - TTS → `…/audio/speech`
+
+A custom speech-recognition service must accept a multipart WAV upload and return JSON with a `text` field. A custom speech-synthesis service must accept `input`, `model`, `voice` and `response_format` and return raw 24 kHz mono 16-bit little-endian PCM; playback starts as soon as the first audio arrives.
 
 Remote services must use **HTTPS**. Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`, which makes self-hosted models easy to try. URLs can't contain credentials, query strings or fragments. Use **Test connection** to check a service before saving.
 

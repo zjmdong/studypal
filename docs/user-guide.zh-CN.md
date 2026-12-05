@@ -42,7 +42,15 @@ StudyPal 使用三项由你自己掌控的云端服务：
 
 ### 选择语音服务商
 
-在 **设置 → API 配置** 中，可以为 **语音识别** 和 **语音合成** 分别选择服务商。选择后会自动填入地址和默认模型，填写对应的密钥后点击 **测试连接**（识别会上传一段内置录音，合成会朗读一个短句）。**语音和音色** 中的试听使用当前选中的合成服务。各服务商的模型、音色和开通要求见[语音服务与选型记录](speech-providers.md)。
+在 **设置 → API 配置** 中，可以为 **语音识别** 和 **语音合成** 分别选择服务商。选择后会自动填入地址和默认模型，填写对应的密钥后点击 **测试连接**（识别会上传一段内置录音，合成会朗读一个短句）。**语音和音色** 中的试听使用当前选中的合成服务。
+
+| 服务商 | 默认识别模型或资源 | 默认合成模型 / 音色 | 说明 |
+| --- | --- | --- | --- |
+| DeepSeek | 内置 ASR | 内置 TTS / stella | 使用 DeepSeek API Key。[识别](https://api-docs.deepseek.com/guides/asr/) · [合成](https://api-docs.deepseek.com/guides/tts/) |
+| 智谱 | glm-asr-2512 | glm-tts / tongtong | 使用智谱开放平台 API Key。[识别](https://docs.bigmodel.cn/cn/guide/models/sound-and-video/glm-asr-2512) · [合成](https://docs.bigmodel.cn/api-reference/模型-api/文本转语音) |
+| 硅基流动 | FunAudioLLM/SenseVoiceSmall | FunAudioLLM/CosyVoice2-0.5B / alex | 使用硅基流动中国站 Key。自定义系统音色时需填写完整的「模型名:音色名」。[识别](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post) · [合成](https://docs.siliconflow.cn/docs/api/audio-speech-post) |
+| 阿里云百炼 | qwen3-asr-flash | qwen3-tts-flash / Cherry | 默认北京地域，工作空间专属地址可手动填写。[识别](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference) · [合成](https://help.aliyun.com/zh/model-studio/qwen-tts-api) |
+| 火山引擎 / 豆包 | volc.bigasr.auc_turbo | doubao-seed-tts-3.0 / 团子 | 使用豆包**语音**控制台的新版 API Key，并开通录音文件极速识别和所选 3.0 音色权限。识别项填写资源 ID。[识别](https://docs.volcengine.com/docs/doubao-voice/large-model-recording-file-lite-recognition-api?lang=zh) · [合成](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming?lang=zh) |
 
 ### 使用其他服务商或本地服务
 
@@ -51,6 +59,8 @@ StudyPal 使用三项由你自己掌控的云端服务：
 - 对话 → `…/chat/completions`
 - 语音识别 → `…/audio/transcriptions`
 - 语音合成 → `…/audio/speech`
+
+自定义语音识别服务须接收 multipart 上传的 WAV，并返回带有 `text` 字段的 JSON。自定义语音合成服务须接收 `input`、`model`、`voice` 和 `response_format`，返回 24 kHz、单声道、16 位小端裸 PCM；首段音频到达后即开始播放。
 
 远程服务必须使用 **HTTPS**。只有 `localhost`、`127.0.0.1` 和 `[::1]` 可以使用 HTTP，方便试用自部署模型。地址中不能包含账号密码、查询参数或片段。保存前可以点击 **测试连接** 检查服务。
 
