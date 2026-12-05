@@ -918,7 +918,8 @@ md-filled-icon-button > svg {
   padding: 0 8px 16px 16px;
 }
 .side-head b,
-.settings-head h2 {
+.settings-head h2,
+#train-word {
   font-size: 24px;
   font-weight: 540;
 }
@@ -1043,7 +1044,8 @@ md-filled-icon-button > svg {
   scrollbar-width: thin;
   min-width: 0;
 }
-.settings-body h3 {
+.settings-body h3,
+.wake-heading h2 {
   font-size: 20px;
   font-weight: 570;
   color: var(--sp-ink);
@@ -1279,18 +1281,17 @@ md-outlined-text-field {
   color: var(--sp-ink);
 }
 .wake-heading { display: flex; align-items: center; gap: 10px; }
-.wake-heading h2 { font: 550 clamp(18px, 2.25vw, 25px)/1.25 var(--sp-font-ui); }
+.wake-heading h2 { line-height: 1.4; }
 #wake-title:focus { outline: none; }
-#train-back .ico { transform: rotate(180deg); }
+#train-back .ico { display: block; width: 20px; height: 20px; transform: rotate(180deg); }
 #train-phrase { width: min(196px, 40%); min-width: 0; margin-inline-start: auto; }
 .wake-prompt { align-self: center; text-align: center; padding: 0 8px; }
 #train-guide { color: var(--sp-ink); font-size: 17px; line-height: 1.5; text-wrap: balance; }
 #train-word {
   display: block; margin: 22px auto 10px; color: var(--sp-brand);
-  font-size: clamp(36px, 5vw, 60px); line-height: 1.15; font-weight: 580;
+  line-height: 1.35;
   overflow-wrap: anywhere; text-wrap: balance;
 }
-.wake-sheet.long-word #train-word { font-size: clamp(26px, 3.5vw, 40px); }
 #train-upcoming { color: var(--sp-secondary); font-size: 17px; line-height: 1.75; }
 #train-upcoming span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #train-upcoming span:nth-child(n+2) { opacity: 0.76; }

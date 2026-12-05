@@ -75,7 +75,6 @@ class WakeTraining {
       phase === "done" ? "录入完成" : wakeGuides[step - 1]);
     id("train-guide").textContent = guide;
     id("train-word").textContent = phrase;
-    this.dialog.querySelector(".wake-sheet").classList.toggle("long-word", phrase.length > 16);
     const upcoming = id("train-upcoming");
     upcoming.replaceChildren(...Array.from({length: 5 - step}, () => {
       const line = document.createElement("span");
