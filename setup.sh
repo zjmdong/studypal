@@ -55,14 +55,21 @@ case "$mode" in
  --debug) cargo build --locked; ;;
  --release) cargo build --release --locked; ;;
 esac
-# Also let unpackaged debug/release binaries resolve the same pinned libraries via their rpath.
-mkdir -p target/Frameworks
+# Stage pinned libraries outside target/Frameworks because tauri-build clears target/Frameworks before copying.
+stage=$cache/frameworks
+rm -rf "$stage"
+mkdir -p "$stage"
 world=$(otool -D "$sdk/lib/libopencv_world.dylib" | tail -1 | awk -F/ '{print $NF}')
-for lib in "$SHERPA_ONNX_LIB_DIR/"{libonnxruntime,libsherpa-onnx-c-api}.dylib; do cp -L "$lib" target/Frameworks/; done
-cp -L "$sdk/lib/libopencv_world.dylib" "target/Frameworks/$world"
-if [[ $mode == --release ]]; then mkdir -p target/release/models; fi
+for lib in "$SHERPA_ONNX_LIB_DIR/"{libonnxruntime,libsherpa-onnx-c-api}.dylib; do cp -L "$lib" "$stage/"; done
+cp -L "$sdk/lib/libopencv_world.dylib" "$stage/$world"
 if [[ $mode == --debug || $mode == --release ]]; then
-  if [[ $mode == --release ]]; then cp "$models/"*.onnx target/release/models/; cp -R "$models/$kws" target/release/models/; fi
+  mkdir -p target/Frameworks
+  cp "$stage/"*.dylib target/Frameworks/
+  if [[ $mode == --release ]]; then
+    mkdir -p target/release/models
+    cp "$models/"*.onnx target/release/models/
+    cp -R "$models/$kws" target/release/models/
+  fi
   exit 0
 fi
 # Tauri copies exactly the selected files and ad-hoc signs the finished bundle.

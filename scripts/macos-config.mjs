@@ -6,7 +6,7 @@ for (const name of readdirSync("local-data/models").filter(n => n.endsWith(".onn
 for (const name of ["tokens.txt", "en.phone", ...["encoder","decoder","joiner"].map(n => n+"-epoch-13-avg-2-chunk-8-left-64.onnx")])
   resources["local-data/models/" + kws + "/" + name] = "models/" + kws + "/" + name;
 const config = {bundle:{active:true,resources,createUpdaterArtifacts:Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY),
-  macOS:{frameworks:[process.env.OPENCV_DYLIB,"libonnxruntime.dylib","libsherpa-onnx-c-api.dylib"].map(f=>"target/Frameworks/"+f)}}};
+  macOS:{frameworks:[process.env.OPENCV_DYLIB,"libonnxruntime.dylib","libsherpa-onnx-c-api.dylib"].map(f=>"local-data/native-build/frameworks/"+f)}}};
 if (process.env.STUDYPAL_BUILD_MODE === "--fixture-app") {
   if (!process.env.FIXTURE_VERSION || !process.env.FIXTURE_PUBLIC_KEY) throw Error("Missing disposable updater configuration");
   config.version = process.env.FIXTURE_VERSION;
