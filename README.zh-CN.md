@@ -11,7 +11,7 @@
 
 [![Release](https://img.shields.io/github/v/release/zjmdong/studypal?style=flat-square&color=398BFF&label=release)](https://github.com/zjmdong/studypal/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#-安装)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%C2%B7%20macOS%20arm64-0078D4?style=flat-square)](#-安装)
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github&cacheSeconds=3600)](https://github.com/zjmdong/studypal/stargazers)
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -74,7 +74,7 @@
 <td valign="top">
 
 ### 🔐 本地优先，密钥自己掌握
-摄像头和麦克风数据在本机处理，只有问题和相关的局部画面会发送到*你自己配置*的模型服务。密钥保存在 Windows 凭据管理器中。
+摄像头和麦克风数据在本机处理，只有问题和相关的局部画面会发送到*你自己配置*的模型服务。密钥保存在 Windows 凭据管理器或 macOS 钥匙串中。
 
 </td>
 </tr>
@@ -105,7 +105,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph PC["你的 Windows 电脑（离线）"]
+    subgraph PC["你的电脑（离线）"]
         CAM["📷 摄像头<br/>Media Foundation"] --> DOC["纸面检测<br/>YOLO + OpenCV"]
         DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
         HAND --> ROI["整页 + 指尖局部图"]
@@ -126,6 +126,10 @@ flowchart LR
 
 ## 📦 安装
 
+**Apple Silicon Mac**：登录 GitHub，在本分支成功的 [Release 工作流](https://github.com/zjmdong/studypal/actions/workflows/release.yml) 的 Artifacts 中下载 **StudyPal-macos-arm64**。解压后打开 DMG，将 StudyPal 拖入「应用程序」。首次打开及权限设置见[使用文档](docs/user-guide.zh-CN.md#macos-安装)。
+
+**Windows x64**
+
 1. 从 [Releases](https://github.com/zjmdong/studypal/releases/latest) 下载最新的 **`StudyPal_x.y.z_x64-setup.exe`**。
 2. 双击运行。安装程序会请求管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时和全部离线模型；缺少 WebView2 时会自动联网补装。
 3. 打开 **设置 → API 配置**，填写 API Key（或设置 Windows 用户环境变量 `DEEPSEEK_API_KEY`），点击 **保存设置**。
@@ -137,7 +141,7 @@ flowchart LR
 > [!TIP]
 > 使用 0.1.10 或更早版本，请先手动下载安装一次 [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11)。此后 StudyPal 会自动检查新版本，也可打开 **设置 → 软件更新 → 检查更新**。仍使用 0.1.0 或 0.1.1 的用户，请先卸载旧版，并保留应用数据。
 
-**运行要求：** Windows 10 或 11（x64）· 摄像头（Logitech C920 这类 1080p USB 摄像头效果很好）· 麦克风 · 音箱 · 一个受支持的模型服务 API Key。
+**运行要求：** Windows 10/11 (x64) · macOS 13+ (Apple Silicon) · 摄像头（Logitech C920 这类 1080p USB 摄像头效果很好）· 麦克风 · 音箱 · 一个受支持的模型服务 API Key。
 
 唤醒词训练、手势开关、服务配置和常见问题请看[使用文档](docs/user-guide.zh-CN.md)。
 

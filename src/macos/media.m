@@ -33,6 +33,7 @@ bool sp_permission(bool camera, bool request) {
         if (status == AVAuthorizationStatusNotDetermined && request) {
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             [AVCaptureDevice requestAccessForMediaType:media completionHandler:^(BOOL granted) {
+                (void)granted;
                 dispatch_semaphore_signal(done);
             }];
             dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -128,7 +129,7 @@ void sp_close(void *handle) {
 char *sp_pdf(const uint8_t *bytes, size_t len) {
     @autoreleasepool {
         PDFDocument *document = [[PDFDocument alloc] initWithData:[NSData dataWithBytes:bytes length:len]];
-        if (!document || document.locked) return NULL;
+        if (!document || [document isLocked]) return NULL;
         if (document.pageCount < 1 || document.pageCount > 6) return strdup("每份 PDF 支持 1–6 页，请选取需要讨论的页面。");
         NSMutableArray *pages = [NSMutableArray array];
         for (NSUInteger i=0; i<document.pageCount; ++i) @autoreleasepool {
@@ -141,7 +142,7 @@ char *sp_pdf(const uint8_t *bytes, size_t len) {
             if (!isfinite(w) || !isfinite(h) || w<=0 || h<=0) return strdup("PDF 页面尺寸无效");
             double scale = fmin(2.0, 1400.0 / fmax(w,h));
             NSInteger width = MAX(1,lround(w*scale)), height = MAX(1,lround(h*scale));
-            NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+            NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
             CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
             if (!ctx) return NULL;
             CGRect target = CGRectMake(0,0,width,height);

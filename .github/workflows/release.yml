@@ -142,7 +142,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --global pnpm@9
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: sdk
         with:
           path: local-data/native-build/opencv-arm64
@@ -157,6 +157,14 @@ jobs:
           echo "$MACOS_SDK_SHA256  $file" | shasum -a 256 -c
           mkdir -p local-data/native-build
           tar -xzf "$file" -C local-data/native-build
+      - name: Prepare native SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: bash setup.sh --opencv-only
+      - uses: actions/cache/save@v4
+        if: steps.sdk.outputs.cache-hit != 'true'
+        with:
+          path: local-data/native-build/opencv-arm64
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
       - uses: actions/cache@v4
         with:
           path: |

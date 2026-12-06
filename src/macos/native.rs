@@ -24,8 +24,17 @@ pub fn contents() -> Option<PathBuf> {
 }
 
 pub fn init_ort() -> Result<()> {
-    if let Some(dir) = contents() {
-        let lib = dir.join("Frameworks/libonnxruntime.dylib");
+    let frameworks = if let Some(dir) = contents() {
+        Some(dir.join("Frameworks"))
+    } else {
+        std::env::current_exe()?
+            .parent()
+            .and_then(|dir| dir.parent())
+            .map(|dir| dir.join("Frameworks"))
+            .filter(|dir| dir.is_dir())
+    };
+    if let Some(dir) = frameworks {
+        let lib = dir.join("libonnxruntime.dylib");
         ensure!(lib.is_file(), "安装包缺少推理运行库");
         ort::init_from(lib.to_string_lossy()).commit()?;
     }

@@ -2,7 +2,8 @@
 
 **English** · [简体中文](user-guide.zh-CN.md)
 
-- [Install](#install)
+- [Windows installation](#install)
+- [macOS installation](#macos-installation)
 - [Connect a model service](#connect-a-model-service)
 - [Ask in text, with photos or PDFs](#ask-in-text-with-photos-or-pdfs)
 - [Study on paper with the camera](#study-on-paper-with-the-camera)
@@ -26,6 +27,21 @@
 > The installer isn't code-signed. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
 
 **Upgrading from 0.1.0 or 0.1.1:** quit StudyPal, uninstall it from **Settings → Apps → Installed apps** while leaving *Delete app data* unchecked, then install the new version. From 0.1.2 on, newer installers upgrade in place.
+
+## macOS installation
+
+1. On an Apple Silicon Mac running macOS 13 or newer, download the DMG for arm64. During preview, sign in to GitHub and open the successful Release workflow for this branch. Under **Artifacts**, download **StudyPal-macos-arm64** and unzip it. Compare the DMG with the accompanying SHA-256 using `shasum -a 256 *.dmg`.
+2. Open the DMG, drag **StudyPal** into **Applications**, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
+3. If Gatekeeper blocks the first launch on macOS 15 or later, try opening the app once, then choose **System Settings → Privacy & Security → Open Anyway**. On macOS 13 and 14, Control-click StudyPal in Applications and choose **Open**, then confirm. [Apple’s Gatekeeper guide](https://support.apple.com/en-us/102445)
+4. If macOS reports that the app is damaged, download it again and check the DMG checksum. For a verified copy from this project, you can remove its quarantine attribute in Terminal:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/StudyPal.app
+   ```
+
+5. Start a session and allow camera and microphone access. To change a denial, open **System Settings → Privacy & Security → Camera** or **Microphone**, enable StudyPal, then quit and reopen it. Select a device under **StudyPal Settings → General**. A USB webcam works directly. For Continuity Camera, keep a compatible iPhone with iOS 16+ nearby, signed in to the same Apple Account, with Wi-Fi, Bluetooth and Continuity Camera enabled. Choose your iPhone or **Desk View** if supported. [Apple’s Continuity Camera guide](https://support.apple.com/en-us/102546)
+
+StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it. In the preview build, a public update will become available when a newer release includes a Mac package.
 
 ## Connect a model service
 
@@ -65,7 +81,7 @@ A custom speech-recognition service must accept a multipart WAV upload and retur
 
 Remote services must use **HTTPS**. Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`, which makes self-hosted models easy to try. URLs can't contain credentials, query strings or fragments. Use **Test connection** to check a service before saving.
 
-Keys are stored per service and per server origin in **Windows Credential Manager** for your Windows account — never in plain-text files. Clearing the field and saving removes the stored key.
+Keys are stored per service and per server origin in **Windows Credential Manager** or the **macOS login Keychain** for your Windows account — never in plain-text files. Clearing the field and saving removes the stored key.
 
 ## Ask in text, with photos or PDFs
 
@@ -124,7 +140,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 
 - **Camera and microphone are processed on your PC.** Paper detection, hand tracking, wake words and end-of-speech detection all run locally.
 - **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, your attachments, recent conversation turns and your tutor settings to the services *you* configured. Nothing is sent to the StudyPal authors.
-- **Stored locally:** conversations and preferences live in the app's WebView storage under `%LOCALAPPDATA%\com.studypal.tutor`. API keys are kept in Windows Credential Manager.
+- **Stored locally:** conversations and preferences live in the app's WebView storage under `%LOCALAPPDATA%\com.studypal.tutor`. API keys are kept in Windows Credential Manager or the macOS Keychain.
 - Wake-word training recordings are released right after verification.
 
 Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
@@ -150,8 +166,10 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
 | Installer blocked | SmartScreen → **More info → Run anyway** |
 
-Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your Windows version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
+Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your operating system version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
 
 ## Uninstall
 
 Uninstall StudyPal from **Windows Settings → Apps → Installed apps**. Tick *Delete app data* to also remove conversations and settings. Stored keys can be removed in **Credential Manager → Windows Credentials** (entries start with `StudyPal/`).
+
+On macOS, quit StudyPal and move it from Applications to the Trash. Remove individual saved keys from Settings before uninstalling, or use Keychain Access.

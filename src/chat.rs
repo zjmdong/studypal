@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 pub fn root() -> &'static Path {
-    #[cfg(all(windows, not(debug_assertions)))]
+    #[cfg(all(any(windows, target_os = "macos"), not(debug_assertions)))]
     {
         static INSTALL_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         INSTALL_DIR.get_or_init(|| {
@@ -21,7 +21,7 @@ pub fn root() -> &'static Path {
                 .to_owned()
         })
     }
-    #[cfg(not(all(windows, not(debug_assertions))))]
+    #[cfg(not(all(any(windows, target_os = "macos"), not(debug_assertions))))]
     {
         Path::new(env!("CARGO_MANIFEST_DIR"))
     }

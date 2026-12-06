@@ -1,4 +1,4 @@
-// Run from the repository root with the collected installer and its sibling .sig.
+// Each platform update package has a sibling .sig. Verify both before producing either manifest.
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
@@ -50,7 +50,9 @@ const sources = JSON.parse(await readFile("src/update_sources.json", "utf8"));
 const notes = (await readFile(`docs/releases/v${version}.md`, "utf8")).trim();
 const pub_date = new Date().toISOString();
 for (const {id, releases} of sources) {
-  const platforms = Object.fromEntries(packages.map(({file,platform,signature}) => [platform, {signature, url:new URL(`v${version}/${encodeURIComponent(file)}`, releases).href}]));
+  const platforms = Object.fromEntries(packages.map(({file, platform, signature}) => [
+    platform, {signature, url: new URL(`v${version}/${encodeURIComponent(file)}`, releases).href},
+  ]));
   const manifest = {version, notes, pub_date, platforms};
   await mkdir(join(output, id), {recursive: true});
   await writeFile(join(output, id, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");

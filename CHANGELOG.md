@@ -4,6 +4,11 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Apple Silicon desktop builds for macOS 13 and later. The app uses PDFKit, Keychain, AVFoundation camera discovery and CoreAudio with the existing paper, hand and voice pipeline.
+- Ad-hoc signed DMGs, signed macOS app updates, and combined Windows/macOS manifests for GitHub and Cloudflare. Publication waits for both platform builds.
+
 ## [0.1.11] - 2026-12-06
 
 ### Added

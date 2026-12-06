@@ -65,6 +65,14 @@ fn capture<T: cpal::SizedSample + Copy + 'static>(
         },
         |e| {
             if std::env::args().nth(1).as_deref() == Some("--sensors") {
+                #[cfg(target_os = "macos")]
+                if matches!(e, cpal::StreamError::DeviceNotAvailable) {
+                    emit(
+                        "mic_error",
+                        json!({"message":"麦克风连接已断开，请重新选择设备。"}),
+                    );
+                    return;
+                }
                 emit("mic_error", json!({"message":e.to_string()}));
             } else {
                 eprintln!("Microphone stream: {e}");

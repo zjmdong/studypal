@@ -112,7 +112,7 @@ This regenerates `frontend/vendor/*` and `LICENSES.txt`. Commit the result toget
 
 After a successful R2 manifest upload, the tag workflow keeps the three newest stable `vX.Y.Z/` directories by numeric version and the version referenced by the bucket’s `studypal/latest.json`. A rollback can therefore retain four stable versions. The workflow logs the retained directories, successful deletions and any failures. Run `node --test tests/r2-retention.mjs` to exercise the rules against a simulated bucket.
 
-The source registry is `src/update_sources.json`. To reproduce manifest generation locally, run `node scripts/update-manifests.mjs <installer-path> X.Y.Z <output-dir>` from the repo root with the matching `.sig` beside the installer. For a local update test, use a separate build with a disposable public key and set `STUDYPAL_UPDATE_ENDPOINT` to two comma-separated loopback manifest URLs in the debug client. Release builds accept HTTPS only.
+The source registry is `src/update_sources.json`. To reproduce manifest generation locally, run `node scripts/update-manifests.mjs X.Y.Z <output-dir> <windows-exe> <mac-app.tar.gz>` from the repo root with each matching `.sig` beside its update file. For a local update test, use a separate build with a disposable public key and set `STUDYPAL_UPDATE_ENDPOINT` to two comma-separated loopback manifest URLs in the debug client. Release builds accept HTTPS only.
 
 Builds on `main` warm the shared Rust cache. If `OPENCV_SDK_SHA256` is set in `release.yml`, the workflow downloads and verifies the SDK attached to `deps-opencv-4.12.0`. With an empty hash it compiles OpenCV from source. After changing OpenCV or its build flags, refresh the SDK and pin the checksum from the [OpenCV SDK workflow](../.github/workflows/opencv-sdk.yml).
 
@@ -123,3 +123,20 @@ For the dual-source smoke test, use a debug 0.1.10 client built with a disposabl
 - Rust: `cargo fmt` and `cargo clippy`.
 - JavaScript/CSS: keep the existing plain-ES style; no new runtime dependencies or remote resources (the CSP forbids them).
 - Every user-facing string needs a Chinese source and an English entry in `frontend/locale.js`.
+
+## Apple Silicon builds
+
+The Release workflow uses GitHub’s **macos-15 ARM64** runner, Xcode’s SDK, native Rust, CMake, Ninja, Node and pnpm. The deployment target is macOS 13.0. The retired macos-14 runner is no longer available. From the repository root:
+
+```sh
+bash setup.sh --debug
+bash setup.sh --test
+bash setup.sh --release
+bash setup.sh --package
+```
+
+The script verifies the model and sherpa-onnx downloads, builds OpenCV 4.12.0, and bundles the pinned dylibs under `Contents/Frameworks`. Models and localized permission strings live under `Contents/Resources`. The GUI requests camera and microphone access before launching its own executable with `--sensors`. AVFoundation opens the selected unique device ID. CoreAudio feeds the same 16 kHz audio processing as on Windows. PDFKit renders PDFs, and the login Keychain holds keys scoped to service and origin.
+
+The Windows and macOS build jobs run in parallel. The Mac job mounts the DMG, verifies the ad-hoc signature, architecture, dependencies, models and permissions, and launches the packaged sensor self-check without hardware. A signing rehearsal also builds two disposable-key test apps, rejects a damaged payload and replaces a temporary app without restarting it. The final job verifies both signed versions and generates GitHub and Cloudflare manifests with both platform entries. Only a version tag publishes the draft, then mirrors the version files to R2 before replacing its manifest and applying retention.
+
+**Maintainer setup after merge.** Manually run **OpenCV SDK** with **platform = macos-arm64**. It creates the non-latest prerelease `deps-opencv-4.12.0-macos-arm64`. Copy its SHA-256 from the run summary into `MACOS_SDK_SHA256` in `.github/workflows/release.yml` via PR. Until a checksum is pinned, CI compiles and caches the SDK from the pinned source.

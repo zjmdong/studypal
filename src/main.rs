@@ -49,7 +49,28 @@ fn main() {
         context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("cv-lab.html".into());
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let builder = if std::env::args().nth(1).as_deref() == Some("--test-bundle-update") {
+        // No real WebView needed; keep the main runloop for the platform updater.
+        context.config_mut().app.windows.clear();
+        builder.setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                match updates::exercise_bundle_update(&handle).await {
+                    Ok(()) => handle.exit(0),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        handle.exit(1);
+                    }
+                }
+            });
+            Ok(())
+        })
+    } else {
+        builder
+    };
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(sensors::lab::Lab::default())

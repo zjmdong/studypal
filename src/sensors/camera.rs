@@ -1,7 +1,9 @@
 #[cfg(windows)]
 use super::Apartment;
 use super::{dwell::Dwell, emit, vision};
-use anyhow::{bail, ensure, Context, Result};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::{bail, ensure, Result};
 use opencv::{
     core::{Mat, Point, Point2f, Scalar, Size, Vector},
     imgproc,
@@ -212,44 +214,41 @@ pub(super) fn open(selected: &str, video: &Option<PathBuf>) -> Result<(Capture, 
             p.file_name().unwrap_or_default().to_string_lossy().into(),
         ));
     }
-    #[cfg(target_os = "macos")]
-    {
-        crate::native::open_camera(selected)
+    open_camera(selected)
+}
+
+#[cfg(target_os = "macos")]
+use crate::native::open_camera;
+#[cfg(windows)]
+fn open_camera(selected: &str) -> Result<(Capture, String)> {
+    let names = names()?;
+    let index = if selected.is_empty() {
+        names
+            .iter()
+            .position(|n| n.contains("C920"))
+            .or(Some(0))
+            .filter(|_| !names.is_empty())
+    } else {
+        names.iter().position(|n| n == selected)
     }
-    #[cfg(windows)]
+    .context("找不到所选摄像头")?;
+    // Negotiate the stream type once. Setting properties individually can
+    // restart a UVC device several times before the first frame arrives.
+    let params = Vector::from_slice(&[
+        videoio::CAP_PROP_FRAME_WIDTH,
+        1920,
+        videoio::CAP_PROP_FRAME_HEIGHT,
+        1080,
+        videoio::CAP_PROP_FPS,
+        30,
+    ]);
+    let cap = match videoio::VideoCapture::new_with_params(index as i32, videoio::CAP_MSMF, &params)
     {
-        let names = names()?;
-        let index = if selected.is_empty() {
-            names
-                .iter()
-                .position(|n| n.contains("C920"))
-                .or(Some(0))
-                .filter(|_| !names.is_empty())
-        } else {
-            names.iter().position(|n| n == selected)
-        }
-        .context("找不到所选摄像头")?;
-        // Negotiate the stream type once. Setting properties individually can
-        // restart a UVC device several times before the first frame arrives.
-        let params = Vector::from_slice(&[
-            videoio::CAP_PROP_FRAME_WIDTH,
-            1920,
-            videoio::CAP_PROP_FRAME_HEIGHT,
-            1080,
-            videoio::CAP_PROP_FPS,
-            30,
-        ]);
-        let cap = match videoio::VideoCapture::new_with_params(
-            index as i32,
-            videoio::CAP_MSMF,
-            &params,
-        ) {
-            Ok(cap) if cap.is_opened()? => cap,
-            _ => videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
-        };
-        ensure!(cap.is_opened()?, "无法打开摄像头 {}", names[index]);
-        Ok((cap, names[index].clone()))
-    }
+        Ok(cap) if cap.is_opened()? => cap,
+        _ => videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
+    };
+    ensure!(cap.is_opened()?, "无法打开摄像头 {}", names[index]);
+    Ok((cap, names[index].clone()))
 }
 #[derive(Clone, Default)]
 struct Overlay {

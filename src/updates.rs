@@ -333,6 +333,14 @@ pub async fn install_verified_update(
     state: State<'_, Updates>,
     sessions: State<'_, Sessions>,
 ) -> Result<(), String> {
+    install_pending(&state, &sessions).await?;
+    #[cfg(target_os = "macos")]
+    _app.restart();
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
+}
+
+async fn install_pending(state: &Updates, sessions: &Sessions) -> Result<(), String> {
     sessions
         .while_idle(|| {
             let mut active = state.transfer.lock().unwrap();
@@ -344,11 +352,34 @@ pub async fn install_verified_update(
             *active = None;
             result
         })
-        .await?;
-    #[cfg(target_os = "macos")]
-    _app.restart();
-    #[cfg(not(target_os = "macos"))]
-    Ok(())
+        .await
+}
+
+// Used only by the disposable-key CI build, inside a temporary copy of the app.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub async fn exercise_bundle_update(app: &AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let temp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let bundle = crate::native::contents().ok_or("Missing test bundle")?;
+    if !bundle
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .starts_with(temp)
+        || app.package_info().version.to_string() != "0.1.11-test"
+        || std::env::var_os("STUDYPAL_UPDATE_ENDPOINT").is_none()
+    {
+        return Err("Disposable bundle and loopback sources required".into());
+    }
+    let offer = check_update(app.clone(), app.state(), None)
+        .await?
+        .ok_or("Missing test update")?;
+    if offer.version != "0.1.12-test" {
+        return Err("Unexpected test version".into());
+    }
+    download_and_install_update(app.clone(), app.state(), offer.version).await?;
+    install_pending(&app.state::<Updates>(), &app.state::<Sessions>()).await
 }
 
 #[cfg(test)]
