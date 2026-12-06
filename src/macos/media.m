@@ -13,11 +13,18 @@ void sp_free(void *p) { free(p); }
 char *sp_devices(void) {
     @autoreleasepool {
         NSMutableArray *types = [NSMutableArray arrayWithObjects:AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeDeskViewCamera, nil];
-        if (@available(macOS 14, *)) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSOperatingSystemVersion macos14 = {14, 0, 0};
+        if ([[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:macos14] &&
+            &AVCaptureDeviceTypeExternal != NULL &&
+            &AVCaptureDeviceTypeContinuityCamera != NULL) {
             [types addObjectsFromArray:@[AVCaptureDeviceTypeExternal, AVCaptureDeviceTypeContinuityCamera]];
         } else {
             [types addObject:AVCaptureDeviceTypeExternalUnknown];
         }
+#pragma clang diagnostic pop
         AVCaptureDeviceDiscoverySession *discovery = [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:types mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionUnspecified];
         NSMutableArray *devices = [NSMutableArray array];
         for (AVCaptureDevice *device in discovery.devices)
