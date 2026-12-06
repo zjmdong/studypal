@@ -10,6 +10,14 @@ contents="$app/Contents"
 program="$contents/MacOS/studypal"
 codesign --verify --strict --deep --verbose=2 "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+# Hardened runtime enforces library validation, and ad-hoc signed code has no Team ID,
+# so dyld refuses the bundled dylibs on a real Mac. GitHub runners have SIP disabled and
+# do not enforce this, so check the signing flags directly.
+for f in "$app" "$contents/Frameworks/"*.dylib; do
+  flags=$(codesign -dv --verbose=4 "$f" 2>&1 | sed -n 's/^CodeDirectory .*flags=\(0x[0-9a-f]*([^)]*)\).*/\1/p')
+  echo "$f: $flags"
+  [[ -n $flags && $flags != *runtime* ]] || { echo "Unexpected signing flags on $f" >&2; exit 1; }
+done
 for key in NSCameraUsageDescription NSMicrophoneUsageDescription; do
   /usr/libexec/PlistBuddy -c "Print :$key" "$contents/Info.plist"
   for locale in en zh-Hans; do plutil -extract "$key" raw "$contents/Resources/$locale.lproj/InfoPlist.strings"; done
