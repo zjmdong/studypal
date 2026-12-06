@@ -22,6 +22,8 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
+  MACOS_SDK_SHA256: ""
+  SIGN_UPDATE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing) }}
   # Built by opencv-sdk.yml. Leave the hash empty to compile OpenCV here instead (slow).
   OPENCV_SDK_TAG: deps-opencv-4.12.0
   OPENCV_SDK_ASSET: opencv-sdk-4.12.0-win-x64.zip
@@ -30,14 +32,8 @@ env:
 jobs:
   windows:
     name: Windows x64 installer
-    # Serialize tag publishers so one tag cannot prune while another changes latest.json.
-    concurrency:
-      group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'studypal-tag-publication' || format('studypal-build-{0}', github.run_id) }}
-      queue: max
     runs-on: windows-2022
     timeout-minutes: 90
-    env:
-      SIGN_UPDATE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -120,9 +116,6 @@ jobs:
           "$hash  $($installer.Name)" | Out-File -Encoding ascii "dist/$($installer.Name).sha256"
           if ($env:SIGN_UPDATE -eq 'true') {
             Copy-Item "$($installer.FullName).sig" dist/
-            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-            node scripts/update-manifests.mjs $installer.FullName $version dist
-            if ($LASTEXITCODE) { throw 'Updater self-check failed' }
           }
           "name=$($installer.Name)" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -130,6 +123,115 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: StudyPal-windows-x64
+          path: dist/*
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
+
+  macos:
+    name: Apple Silicon DMG
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-apple-darwin
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global pnpm@9
+      - uses: actions/cache/restore@v4
+        id: sdk
+        with:
+          path: local-data/native-build/opencv-arm64
+          key: opencv-arm64-4.12.0-${{ env.MACOS_SDK_SHA256 }}-${{ hashFiles('setup.sh') }}
+      - name: Download verified OpenCV SDK
+        if: steps.sdk.outputs.cache-hit != 'true' && env.MACOS_SDK_SHA256 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download deps-opencv-4.12.0-macos-arm64 --pattern opencv-sdk-4.12.0-macos-arm64.tar.gz --dir "$RUNNER_TEMP"
+          file="$RUNNER_TEMP/opencv-sdk-4.12.0-macos-arm64.tar.gz"
+          echo "$MACOS_SDK_SHA256  $file" | shasum -a 256 -c
+          mkdir -p local-data/native-build
+          tar -xzf "$file" -C local-data/native-build
+      - name: Prepare native SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: bash setup.sh --opencv-only
+      - uses: actions/cache/save@v4
+        if: steps.sdk.outputs.cache-hit != 'true'
+        with:
+          path: local-data/native-build/opencv-arm64
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            local-data/models
+            local-data/native-build/sherpa-*.tar.bz2
+          key: mac-models-${{ hashFiles('setup.sh') }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-arm64-release
+          cache-on-failure: true
+      - name: Check architecture, formatting, Clippy and Rust tests
+        run: |
+          test "$(uname -m)" = arm64
+          bash setup.sh --test
+      - name: Build DMG
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [[ $SIGN_UPDATE == true ]]; then test -n "$TAURI_SIGNING_PRIVATE_KEY"; fi
+          bash setup.sh --package
+      - name: Verify mounted app and collect packages
+        run: |
+          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
+          mkdir -p dist
+          name="StudyPal_${version}_aarch64"
+          cp "target/release/bundle/dmg/$name.dmg" dist/
+          bash scripts/check-macos-bundle.sh "dist/$name.dmg" "$version"
+          (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
+          if [[ $SIGN_UPDATE == true ]]; then
+            cp target/release/bundle/macos/StudyPal.app.tar.gz "dist/$name.app.tar.gz"
+            cp target/release/bundle/macos/StudyPal.app.tar.gz.sig "dist/$name.app.tar.gz.sig"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyPal-macos-arm64
+          path: dist/*
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
+      - name: Exercise disposable-key app replacement
+        if: github.event_name == 'workflow_dispatch' && inputs.test_signing
+        run: bash tests/macos-update.sh
+
+  publish:
+    needs: [windows, macos]
+    runs-on: windows-2022
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing)
+    concurrency:
+      group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'studypal-tag-publication' || format('studypal-verify-{0}', github.run_id) }}
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: StudyPal-*
+          path: dist
+          merge-multiple: true
+      - name: Verify signed versions and generate both manifests
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          node scripts/update-manifests.mjs $version dist "dist/StudyPal_${version}_x64-setup.exe" "dist/StudyPal_${version}_aarch64.app.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyPal-signed-release
           path: dist/*
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
@@ -142,7 +244,8 @@ jobs:
           $notes = "docs/releases/${{ github.ref_name }}.md"
           $body = if (Test-Path $notes) { Get-Content -Raw $notes } else { "StudyPal ${{ github.ref_name }}" }
           $fence = '```'
-          $lines = @($body.TrimEnd(), '', '---', '', 'SHA-256 (${{ steps.collect.outputs.name }}):', '', $fence, '${{ steps.collect.outputs.sha256 }}', $fence)
+          $hashes = Get-ChildItem dist -Filter '*.sha256' | Sort-Object Name | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() }
+          $lines = @($body.TrimEnd(), '', '---', '', 'SHA-256', '', $fence) + @($hashes) + @($fence)
           $lines -join "`n" | Out-File -Encoding utf8 release-notes.md
           $tag = $env:GITHUB_REF_NAME
           $draft = gh release view $tag --json isDraft --jq '.isDraft' 2>$null

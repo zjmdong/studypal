@@ -35,6 +35,8 @@ fn iou(a: &Palm, b: &Palm) -> f32 {
     area / (a.size.x * a.size.y + b.size.x * b.size.y - area).max(1.)
 }
 pub fn load(name: &str) -> Result<ort::session::Session> {
+    #[cfg(target_os = "macos")]
+    crate::native::init_ort()?;
     Ok(ort::session::Session::builder()?
         .with_intra_threads(3)?
         .commit_from_file(models().join(name))?)

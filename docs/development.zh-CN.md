@@ -112,7 +112,7 @@ pnpm build
 
 R2 清单上传成功后，标签发布流程按主、次、补丁版本号保留最新的三个稳定版目录，并保留桶中 `studypal/latest.json` 实际指向的版本。回滚时可能保留四个稳定版。日志会列出保留、已删除和删除失败的目录。运行 `node --test tests/r2-retention.mjs` 可用模拟桶验证这些规则。
 
-下载源统一在 `src/update_sources.json` 定义。在仓库根目录运行 `node scripts/update-manifests.mjs <安装包路径> X.Y.Z <输出目录>` 可验证同目录的签名并生成双源清单。测试自动更新请在独立构建中使用一次性公钥，将 debug 客户端的 `STUDYPAL_UPDATE_ENDPOINT` 设为逗号分隔的两个本机清单地址。正式构建仅接受 HTTPS。
+下载源统一在 `src/update_sources.json` 定义。在仓库根目录运行 `node scripts/update-manifests.mjs X.Y.Z <输出目录> <Windows安装包> <Mac更新包.app.tar.gz>` 可验证同目录的签名并生成双源清单。测试自动更新请在独立构建中使用一次性公钥，将 debug 客户端的 `STUDYPAL_UPDATE_ENDPOINT` 设为逗号分隔的两个本机清单地址。正式构建仅接受 HTTPS。
 
 `main` 构建会更新共享的 Rust 缓存。`release.yml` 中的 `OPENCV_SDK_SHA256` 有值时，工作流下载并校验 `deps-opencv-4.12.0` 上的 SDK；留空时从源码编译 OpenCV。更改 OpenCV 版本或编译参数后，通过 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml) 刷新 SDK，并在配置中填入摘要里的 SHA-256。
 
@@ -123,3 +123,20 @@ R2 清单上传成功后，标签发布流程按主、次、补丁版本号保�
 - Rust：`cargo fmt` 和 `cargo clippy`。
 - JavaScript/CSS：保持现有的原生 ES 风格，不新增运行时依赖或远程资源（CSP 会阻止）。
 - 每个界面文字都需要中文原文，并在 `frontend/locale.js` 中添加英文翻译。
+
+## Apple Silicon 构建
+
+Release 工作流使用 GitHub 托管的 **macos-15 ARM64**、Xcode SDK、Rust、CMake、Ninja、Node 和 pnpm，部署目标为 macOS 13.0。原 macos-14 运行器已退役。在仓库根目录运行：
+
+```sh
+bash setup.sh --debug
+bash setup.sh --test
+bash setup.sh --release
+bash setup.sh --package
+```
+
+脚本先校验模型与 sherpa-onnx 库，再准备 OpenCV 4.12.0。应用的动态库位于 `Contents/Frameworks`，模型和本地化权限说明位于 `Contents/Resources`。主窗口先申请权限，再以 `--sensors` 启动同一程序。AVFoundation 按设备唯一 ID 打开摄像头，CoreAudio 接入原有的 16 kHz 音频处理流程。PDFKit 渲染 PDF，登录钥匙串按服务与来源保存密钥。
+
+Windows 和 macOS 两个任务并行构建。Mac 任务挂载 DMG，检查 ad-hoc 签名、架构、动态库、模型和权限说明，并在无摄像头环境下启动包内采集自检。签名预演还会用一次性密钥构建两个测试版本，验证损坏包被拒绝，再实际替换临时应用而不重启。最后一个任务验证两种签名及对应版本，生成各含两个平台的 GitHub、Cloudflare 清单。仅版本标签会正式发布，随后向 R2 传版本文件，最后替换清单并清理旧版本。
+
+**合并后维护者操作**：手动运行 **OpenCV SDK**，选择 **platform = macos-arm64**，生成非 Latest 的预发布版本 `deps-opencv-4.12.0-macos-arm64`。将运行摘要中的 SHA-256 通过 PR 填入 `.github/workflows/release.yml` 的 `MACOS_SDK_SHA256`。该值为空时，CI 从固定的源码提交编译并缓存 SDK。

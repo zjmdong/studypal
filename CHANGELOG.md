@@ -4,6 +4,18 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Apple Silicon desktop builds for macOS 13 and later. The app uses PDFKit, Keychain, AVFoundation camera discovery and CoreAudio with the existing paper, hand and voice pipeline.
+- Ad-hoc signed DMGs, signed macOS app updates, and combined Windows/macOS manifests for GitHub and Cloudflare. Publication waits for both platform builds.
+- A stop button next to the listening waveform ends the question and transcribes what was said.
+- A **Listen for a follow-up after each reply** switch in voice settings.
+
+### Changed
+
+- End-of-speech detection follows the speaker's voice instead of overall loudness. It measures steady noise from the pauses between syllables and ignores background voices well below the speaker, so listening stops shortly after you finish even with fans, music or typing nearby.
+- Listening for a follow-up after each reply is now off by default.
+
 ## [0.1.11] - 2026-12-06
 
 ### Added

@@ -149,9 +149,11 @@ const defaultPrefs = {
   rate: 1,
   volume: 80,
   speak: false,
+  followUp: false,
   updateAutomatic: true,
   updateSource: "auto",
 };
+const switchPrefs = ["speak", "followUp", "updateAutomatic"];
 function loadLocal(key, fallback) {
   try {
     return (
@@ -408,7 +410,7 @@ class PreferencesPanel {
     this.api = "chat";
     id("api-service").value = this.api;
     for (const [key, ctrl] of Object.entries(this.controls)) {
-      if (key === "speak" || key === "updateAutomatic") ctrl.selected = this.current[key];
+      if (switchPrefs.includes(key)) ctrl.selected = this.current[key];
       else if (!["camera", "microphone", "configName"].includes(key))
         ctrl.value = this.current[key];
     }
@@ -646,7 +648,7 @@ class PreferencesPanel {
     const values = {};
     for (const [key, ctrl] of Object.entries(this.controls))
       values[key] =
-        key === "speak" || key === "updateAutomatic"
+        switchPrefs.includes(key)
           ? ctrl.selected
           : ["rate", "volume"].includes(key)
             ? Number(ctrl.value)

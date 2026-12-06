@@ -11,7 +11,7 @@ A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 
 [![Release](https://img.shields.io/github/v/release/zjmdong/studypal?style=flat-square&color=398BFF&label=release)](https://github.com/zjmdong/studypal/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache%202.0-2ea44f?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#-installation)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%C2%B7%20macOS%20arm64-0078D4?style=flat-square)](#-installation)
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github&cacheSeconds=3600)](https://github.com/zjmdong/studypal/stargazers)
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -74,7 +74,7 @@ No camera? Drop in a photo or a PDF worksheet and ask in text. Each PDF page bec
 <td valign="top">
 
 ### 🔐 Local first, your own keys
-Camera and microphone are processed locally. Only the question and the relevant crops are sent to the model service *you* configure. Keys live in Windows Credential Manager.
+Camera and microphone are processed locally. Only the question and the relevant crops are sent to the model service *you* configure. Keys are stored in Windows Credential Manager or the macOS Keychain.
 
 </td>
 </tr>
@@ -105,8 +105,8 @@ Camera and microphone are processed locally. Only the question and the relevant 
 
 ```mermaid
 flowchart LR
-    subgraph PC["Your Windows PC (offline)"]
-        CAM["📷 Webcam<br/>Media Foundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
+    subgraph PC["Your computer (offline)"]
+        CAM["📷 Webcam<br/>Media Foundation / AVFoundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
         DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
         HAND --> ROI["Page + fingertip crops"]
         MIC["🎙️ Microphone<br/>WASAPI"] --> KWS["Wake word<br/>sherpa-onnx"]
@@ -126,6 +126,13 @@ Capture and inference run in a separate native process of the same Rust binary, 
 
 ## 📦 Installation
 
+**macOS (Apple Silicon)**
+
+1. Download the latest **`StudyPal_x.y.z_aarch64.dmg`** from [Releases](https://github.com/zjmdong/studypal/releases/latest).
+2. Open the DMG and drag **StudyPal** into **Applications**. Because the app uses an ad-hoc signature without Apple notarization, see [macOS installation](docs/user-guide.md#macos-installation) for first-launch steps and permissions.
+
+**Windows x64**
+
 1. Download the latest **`StudyPal_x.y.z_x64-setup.exe`** from [Releases](https://github.com/zjmdong/studypal/releases/latest).
 2. Run it. The installer asks for administrator rights and installs to `%ProgramFiles%\StudyPal` for all users. It bundles the capture runtime and all offline models; WebView2 is downloaded automatically if it's missing.
 3. Open **Settings → API** and enter your API key (or set the `DEEPSEEK_API_KEY` user environment variable), then click **Save**.
@@ -137,7 +144,7 @@ Capture and inference run in a separate native process of the same Rust binary, 
 > [!TIP]
 > On 0.1.10 or earlier, manually download and install [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11) once. StudyPal then checks for future updates automatically. You can also use **Settings → Software updates → Check for updates**. If you use 0.1.0 or 0.1.1, uninstall the old version first and keep your app data.
 
-**Requirements:** Windows 10 or 11 (x64) · a webcam (a 1080p USB camera like the Logitech C920 works well) · a microphone · speakers · an API key for a supported model service.
+**Requirements:** Windows 10/11 (x64) · macOS 13+ (Apple Silicon) · a webcam (a 1080p USB camera like the Logitech C920 works well) · a microphone · speakers · an API key for a supported model service.
 
 See the [user guide](docs/user-guide.md) for wake-word training, gesture control, service configuration and troubleshooting.
 

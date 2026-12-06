@@ -324,6 +324,8 @@ try {
     await cdp("WebAudio.enable");
     // These fixtures explicitly exercise the spoken wake words while a stationary hand is on screen.
     if (["zh", "en", "follow"].includes(lang)) await evaluate("gestureWake=false");
+    // Follow-up listening is opt-in.
+    if (lang === "follow") await evaluate("prefs.followUp=true");
     await evaluate(`window.observed={};window.__TAURI__.event.listen("tutor",({payload:e})=>{
     const o=window.observed;
     if(e.kind==="listening"){o.wake=e.data.wake;(o.wakes||=[]).push(e.data.wake);}

@@ -610,6 +610,13 @@ svg.ico {
   width: min(53%, 196px);
   height: 36px;
 }
+#stop-listening {
+  flex: none;
+  --md-icon-button-icon-color: var(--sp-brand);
+  --md-icon-button-hover-icon-color: var(--sp-brand);
+  --md-icon-button-focus-icon-color: var(--sp-brand);
+  --md-icon-button-pressed-icon-color: var(--sp-brand);
+}
 #drop-layer {
   border: 1px dashed var(--sp-blue);
   pointer-events: none;

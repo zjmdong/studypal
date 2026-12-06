@@ -2,7 +2,8 @@
 
 **English** · [简体中文](user-guide.zh-CN.md)
 
-- [Install](#install)
+- [Windows installation](#install)
+- [macOS installation](#macos-installation)
 - [Connect a model service](#connect-a-model-service)
 - [Ask in text, with photos or PDFs](#ask-in-text-with-photos-or-pdfs)
 - [Study on paper with the camera](#study-on-paper-with-the-camera)
@@ -26,6 +27,21 @@
 > The installer isn't code-signed. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
 
 **Upgrading from 0.1.0 or 0.1.1:** quit StudyPal, uninstall it from **Settings → Apps → Installed apps** while leaving *Delete app data* unchecked, then install the new version. From 0.1.2 on, newer installers upgrade in place.
+
+## macOS installation
+
+1. On an Apple Silicon Mac running macOS 13 or newer, download **`StudyPal_x.y.z_aarch64.dmg`** from [Releases](https://github.com/zjmdong/studypal/releases/latest). You can verify it with `shasum -a 256 *.dmg` against the SHA-256 listed on the release page.
+2. Open the DMG, drag **StudyPal** into **Applications**, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
+3. If Gatekeeper blocks the first launch on macOS 15 or later, try opening the app once, then choose **System Settings → Privacy & Security → Open Anyway**. On macOS 13 and 14, Control-click StudyPal in Applications and choose **Open**, then confirm. [Apple’s Gatekeeper guide](https://support.apple.com/en-us/102445)
+4. If macOS reports that the app is damaged, download it again and check the DMG checksum. For a verified copy from this project, you can remove its quarantine attribute in Terminal:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/StudyPal.app
+   ```
+
+5. Start a session and allow camera and microphone access. To change a denial, open **System Settings → Privacy & Security → Camera** or **Microphone**, enable StudyPal, then quit and reopen it. Select a device under **StudyPal Settings → General**. A USB webcam works directly. For Continuity Camera, keep a compatible iPhone with iOS 16+ nearby, signed in to the same Apple Account, with Wi-Fi, Bluetooth and Continuity Camera enabled. Choose your iPhone or **Desk View** if supported. [Apple’s Continuity Camera guide](https://support.apple.com/en-us/102546)
+
+StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS may ask again for camera/microphone permissions or Keychain access to saved API keys after an automatic update — choose **Always Allow** when prompted.
 
 ## Connect a model service
 
@@ -65,7 +81,7 @@ A custom speech-recognition service must accept a multipart WAV upload and retur
 
 Remote services must use **HTTPS**. Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`, which makes self-hosted models easy to try. URLs can't contain credentials, query strings or fragments. Use **Test connection** to check a service before saving.
 
-Keys are stored per service and per server origin in **Windows Credential Manager** for your Windows account — never in plain-text files. Clearing the field and saving removes the stored key.
+Keys are stored per service and per server origin in **Windows Credential Manager** or the **macOS login Keychain** for your user account — never in plain-text files. Clearing the field and saving removes the stored key.
 
 ## Ask in text, with photos or PDFs
 
@@ -81,7 +97,8 @@ Keys are stored per service and per server origin in **Windows Credential Manage
 2. Place your worksheet under the camera. When the sheet is found you'll see its outline. Mount the camera above the desk looking down; about 0.6–0.7 m above the paper works well for a 1080p webcam.
 3. **Point and ask.** Hold your index finger still on a spot for **1.5 seconds**. A ring fills around your fingertip, turns green and you hear a chime — now just ask your question, e.g. *“Why can these cancel?”*.
 4. **Or use a wake word.** Say *“小派，这一步怎么来的？”* or *“Hey Pal, why is this step true?”*.
-5. When the answer has finished, you can ask a follow-up straight away without pointing or saying the wake word again.
+5. When you stop talking, StudyPal stops listening and transcribes your question. To finish sooner, click the **×** next to the waveform; what you have said so far is transcribed.
+6. To ask a follow-up right after an answer without pointing or saying the wake word again, turn on **Listen for a follow-up after each reply** in **Settings → Voice** (off by default).
 
 The full page and the fingertip crop are attached above your question in the conversation, so you can always see what the tutor looked at.
 
@@ -124,7 +141,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 
 - **Camera and microphone are processed on your PC.** Paper detection, hand tracking, wake words and end-of-speech detection all run locally.
 - **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, your attachments, recent conversation turns and your tutor settings to the services *you* configured. Nothing is sent to the StudyPal authors.
-- **Stored locally:** conversations and preferences live in the app's WebView storage under `%LOCALAPPDATA%\com.studypal.tutor`. API keys are kept in Windows Credential Manager.
+- **Stored locally:** conversations and preferences live in the app's WebView storage (`%LOCALAPPDATA%\com.studypal.tutor` on Windows, or `~/Library/WebKit/com.studypal.tutor` on macOS). API keys are kept in Windows Credential Manager or the macOS Keychain.
 - Wake-word training recordings are released right after verification.
 
 Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
@@ -133,7 +150,7 @@ Check the privacy policy of the model provider you choose, especially if StudyPa
 
 Open **Settings → Software updates** to see your version, choose a source, or check now. Automatic checks run about ten seconds after startup, at most once every 24 hours. StudyPal waits until a live session ends before showing the release notes. Choose **Update now**, **Later**, or **Skip this version**. A manual check lets you revisit a skipped version.
 
-The download shows its source and progress. You can cancel it or let StudyPal retry the other source if a download or signature check fails. After verification, choose **Install and restart** and approve the Windows administrator prompt.
+The download shows its source and progress. You can cancel it or let StudyPal retry the other source if a download or signature check fails. After verification, choose **Install and restart** (on Windows, approve the administrator prompt; on macOS, the app replaces itself and reopens automatically).
 
 If you have 0.1.10 or earlier, manually download and install [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11) once. StudyPal will then check for future updates in the app.
 
@@ -143,15 +160,17 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | --- | --- |
 | *“Please configure a DeepSeek API key”* | Add a key in **Settings → API** or set `DEEPSEEK_API_KEY`, then restart |
 | Remote service rejected | Make sure the URL starts with `https://` (only localhost may use `http://`) |
-| Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* |
+| Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* or *macOS System Settings → Privacy & Security → Camera* |
 | Paper isn't detected | Use even lighting, avoid glare, keep the whole sheet in view and contrast it against the desk |
 | Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
 | Installer blocked | SmartScreen → **More info → Run anyway** |
 
-Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your Windows version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
+Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your operating system version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
 
 ## Uninstall
 
 Uninstall StudyPal from **Windows Settings → Apps → Installed apps**. Tick *Delete app data* to also remove conversations and settings. Stored keys can be removed in **Credential Manager → Windows Credentials** (entries start with `StudyPal/`).
+
+On macOS, quit StudyPal and move it from Applications to the Trash. Remove individual saved keys from Settings before uninstalling, or use Keychain Access.

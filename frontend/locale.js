@@ -261,6 +261,8 @@ const english = {
   "中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。":
     "Use 1–12 Chinese characters or 1–5 English words for a wake word.",
   聆听中: "Listening",
+  停止聆听并识别: "Stop listening and transcribe",
+  回答后自动聆听追问: "Listen for a follow-up after each reply",
   "本机存储不可用，本次对话仍可查看。":
     "Local storage is unavailable. This chat is still open.",
   设置已保存: "Settings saved",
@@ -362,8 +364,28 @@ Object.assign(english, {
   生成完成: "Generation complete",
   此回复没有耗时记录: "No timing was recorded for this reply.",
 });
+const isMac = navigator.platform.startsWith("Mac");
+Object.assign(english, {
+  "macOS 桌面版": "macOS desktop",
+  "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。": "DeepSeek is the default. Saving settings stores each service’s key in the macOS Keychain.",
+  "安装包已验证。安装后会重新打开 StudyPal。": "The update has been verified. StudyPal will reopen after installation.",
+  "请在系统设置 → 隐私与安全性 → 摄像头中允许 StudyPal。": "Allow StudyPal under System Settings → Privacy & Security → Camera.",
+  "请在系统设置 → 隐私与安全性 → 麦克风中允许 StudyPal。": "Allow StudyPal under System Settings → Privacy & Security → Microphone.",
+  "麦克风连接已断开，请重新选择设备。": "The microphone was disconnected. Select an input device again.",
+  "无法列出摄像头": "Could not list cameras.",
+  "无法打开摄像头": "Could not open the camera.",
+  "找不到所选摄像头": "The selected camera is unavailable.",
+  "安装包缺少推理运行库": "The inference runtime is missing from the app bundle.",
+  "PDF 页面读取不完整": "The PDF page could not be read completely.",
+  "PDF 页面尺寸无效": "Invalid PDF page size.",
+});
+const platformCopy = isMac ? {
+  "Windows 桌面版": "macOS 桌面版",
+  "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 Windows 凭据管理器中。": "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。",
+} : {};
 let uiLanguage = "zh-CN";
 function tr(key, values) {
+  key = platformCopy[key] || key;
   const text =
     uiLanguage === "en" && Object.hasOwn(english, key) ? english[key] : key;
   return values

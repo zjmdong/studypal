@@ -7,6 +7,12 @@ name: OpenCV SDK
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: SDK to build and publish
+        type: choice
+        options: [windows, macos-arm64]
+        default: windows
 
 permissions:
   contents: write
@@ -17,6 +23,7 @@ env:
 
 jobs:
   build:
+    if: inputs.platform == 'windows'
     name: Build OpenCV SDK
     runs-on: windows-2022
     timeout-minutes: 90
@@ -54,3 +61,23 @@ jobs:
           }
           gh release upload $env:OPENCV_SDK_TAG dist/* --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload the SDK' }
+
+  macos:
+    if: inputs.platform == 'macos-arm64'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash setup.sh --opencv-only
+      - name: Package and publish SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=deps-opencv-4.12.0-macos-arm64
+          asset=opencv-sdk-4.12.0-macos-arm64.tar.gz
+          tar -czf "$asset" -C local-data/native-build opencv-arm64
+          shasum -a 256 "$asset" | tee "$asset.sha256" >> "$GITHUB_STEP_SUMMARY"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "OpenCV 4.12.0 macOS arm64 SDK" --notes "Prebuilt OpenCV for StudyPal CI."
+          fi
+          gh release upload "$tag" "$asset" "$asset.sha256" --clobber
