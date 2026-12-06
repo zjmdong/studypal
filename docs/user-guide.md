@@ -18,7 +18,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.1.10_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.11_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -133,7 +133,9 @@ Check the privacy policy of the model provider you choose, especially if StudyPa
 
 Open **Settings → Software updates** to see your version, choose a source, or check now. Automatic checks run about ten seconds after startup, at most once every 24 hours. StudyPal waits until a live session ends before showing the release notes. Choose **Update now**, **Later**, or **Skip this version**. A manual check lets you revisit a skipped version.
 
-The download shows its source and progress. You can cancel it or let StudyPal retry the other source if a download or signature check fails. After verification, choose **Install and restart** and approve the Windows administrator prompt. If you have 0.1.10 or earlier, install the first updater-enabled release manually from [Releases](https://github.com/zjmdong/studypal/releases).
+The download shows its source and progress. You can cancel it or let StudyPal retry the other source if a download or signature check fails. After verification, choose **Install and restart** and approve the Windows administrator prompt.
+
+If you have 0.1.10 or earlier, manually download and install [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11) once. StudyPal will then check for future updates in the app.
 
 ## Troubleshooting
 

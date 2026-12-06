@@ -135,7 +135,7 @@ Capture and inference run in a separate native process of the same Rust binary, 
 > The installer isn't code-signed yet, so Windows SmartScreen may show *“Windows protected your PC”*. Click **More info → Run anyway**. You can verify the download against the SHA-256 published with each release.
 
 > [!TIP]
-> Upgrading from 0.1.0 or 0.1.1? Uninstall it first (keep app data), then install the new version. Later versions upgrade in place.
+> On 0.1.10 or earlier, manually download and install [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11) once. StudyPal then checks for future updates automatically. You can also use **Settings → Software updates → Check for updates**. If you use 0.1.0 or 0.1.1, uninstall the old version first and keep your app data.
 
 **Requirements:** Windows 10 or 11 (x64) · a webcam (a 1080p USB camera like the Logitech C920 works well) · a microphone · speakers · an API key for a supported model service.
 
@@ -175,7 +175,8 @@ setup.ps1            One-stop build, test and packaging script
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition
 - [ ] Study statistics: time spent, focus over the session and mood curves, so students can see their own effort
-- [ ] Signed installer and automatic updates
+- [x] In-app updates with signature verification and two download sources
+- [ ] Windows Authenticode signing for the installer
 - [ ] macOS support
 - [ ] More languages and subjects
 

@@ -4,10 +4,25 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-06
+
 ### Added
 
-- Signed Windows updates with GitHub and optional Cloudflare R2 download sources, automatic fallback, download progress and cancellation. Update prompts wait until the current live session ends.
-- Release workflow signing checks and per-source manifests, with an artifact-only signing rehearsal.
+- In-app Windows updates with automatic daily checks and a manual check in Settings. Prompts wait until a live session ends and offer update, postpone and skip actions.
+- GitHub and Cloudflare R2 download sources with automatic fallback, progress and cancellation.
+- Per-source update manifests and an artifact-only signing rehearsal. The tag workflow retains the three newest stable R2 version directories and the version referenced by the current manifest.
+
+### Changed
+
+- Windows builds reuse a checksum-verified OpenCV SDK and warm Rust caches. The English README now has its own demo GIF.
+
+### Fixed
+
+- Prevented model extraction from stalling on Windows Server runners and restored the native speech libraries when building with cached dependencies.
+
+### Security
+
+- The updater verifies the installer signature and signed version before installation. Production builds use HTTPS update sources.
 
 ## [0.1.10] - 2026-12-05
 
@@ -48,6 +63,7 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10
 [0.1.0]: https://github.com/zjmdong/studypal/releases/tag/v0.1.0
