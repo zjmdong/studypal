@@ -144,6 +144,7 @@ matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
 );
 applyPrefs();
 const settings = new PreferencesPanel(prefs, (next, previous) => {
+  updates.configure(next).catch((err) => toast(uiError(err)));
   prefs = next;
   if (uiLanguage !== next.language) setLanguage(next.language);
   applyPrefs();
@@ -372,6 +373,7 @@ async function beginStudy() {
     if (live) toast(String(err));
   });
   live = true;
+  updates.sessionChanged();
   started = Date.now();
   tick();
   clockTimer = setInterval(tick, 1000);
@@ -385,7 +387,7 @@ function endStudy(record = true) {
   session = 0;
   clearInterval(clockTimer);
   cancelText();
-  runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err)));
+  runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err))).finally(() => updates.sessionChanged());
   slots.camera = { state: "off" };
   slots.microphone = { state: "off" };
   setImage("camera-video", null);
@@ -987,6 +989,7 @@ id("profile").onclick = openSettings;
 id("start-live").onclick = () =>
   tutorReady.then(beginStudy).catch((err) => status(String(err)));
 id("end-live").onclick = () => endStudy();
+const updates = new AppUpdates(prefs);
 id("show-paper").onclick = () =>
   control("example").catch((err) => status(String(err)));
 id("live-note").onclick = () =>

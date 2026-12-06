@@ -40,6 +40,7 @@ const port = socket.address().port;
 await new Promise((resolve) => socket.close(resolve));
 const env = {
   ...process.env,
+  STUDYPAL_UPDATE_ENDPOINT: process.env.STUDYPAL_UPDATE_ENDPOINT || "http://127.0.0.1:1/latest.json,http://127.0.0.1:2/latest.json",
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };

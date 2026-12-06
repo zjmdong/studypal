@@ -23,6 +23,9 @@ export async function settingsChecks(evaluate, until, cdp) {
   await wait(ready);
   await open();
   await visible();
+  await evaluate("settings.tab('updates')");
+  assert.ok(await evaluate("!document.querySelector('[data-page=updates]').hidden && settings.controls.updateAutomatic.selected && settings.controls.updateSource.value==='auto'"));
+  assert.equal(await evaluate("id('update-version').textContent"), await evaluate("window.__TAURI__.app.getVersion()"));
   await evaluate("id('close-settings').click()");
   await wait("!id('settings').open");
   await evaluate("deviceList={camera:['stale camera for test'],microphone:[]}");
@@ -39,6 +42,7 @@ export async function settingsChecks(evaluate, until, cdp) {
   await visible();
   await evaluate("for(const k of ['camera','microphone']) {const s=settings.controls[k]; if(s.options.length>1)s.value=s.options[1].value}");
   const devices = await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)");
+  await evaluate("settings.tab('updates'); settings.controls.updateAutomatic.selected=false; settings.controls.updateSource.value='cloudflare'");
   await evaluate("settings.configs.push({name:'Regression profile',prompt:'Test'});settings.fillConfigs('Regression profile');settings.showConfig()");
   await evaluate("settings.save()");
   await wait("id('settings').open && id('save-note').textContent===tr('设置已保存')");
@@ -53,6 +57,9 @@ export async function settingsChecks(evaluate, until, cdp) {
   await visible();
   assert.deepEqual(await evaluate("['camera','microphone'].map(k=>settings.controls[k].value)"), devices);
   assert.equal(await evaluate("settings.controls.configName.displayText"),"Regression profile");
+  await evaluate("settings.tab('updates')");
+  assert.ok(await evaluate("!settings.controls.updateAutomatic.selected && settings.controls.updateSource.displayText==='Cloudflare'"));
+  assert.deepEqual(await evaluate("invoke('get_update_settings')"), {automatic:false, source:"cloudflare", skipped:null});
   await evaluate("settings.tab('api')");
   assert.equal(await evaluate("id('api-key').querySelectorAll('[slot=trailing-icon]').length"), 1);
   await wait("id('api-key').value.startsWith('•')");

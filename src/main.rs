@@ -7,6 +7,7 @@ mod options;
 mod pdf;
 mod sensors;
 mod session;
+mod updates;
 use tauri::Manager;
 
 fn main() {
@@ -34,6 +35,8 @@ fn main() {
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .manage(sensors::lab::Lab::default())
         .manage(session::Sessions::default())
         .manage(sensors::enrollment::Recordings::default())
@@ -46,6 +49,13 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            updates::get_update_settings,
+            updates::set_update_settings,
+            updates::skip_update_version,
+            updates::check_update,
+            updates::download_and_install_update,
+            updates::install_verified_update,
+            updates::cancel_update,
             session::start_session,
             session::stop_session,
             session::sensor_command,

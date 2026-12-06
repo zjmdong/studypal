@@ -1,0 +1,12 @@
+[
+  {
+    "id": "github",
+    "manifest": "https://github.com/zjmdong/studypal/releases/latest/download/latest.json",
+    "releases": "https://github.com/zjmdong/studypal/releases/download/"
+  },
+  {
+    "id": "cloudflare",
+    "manifest": "https://dl-sp-cf.zjmdo.com/studypal/latest.json",
+    "releases": "https://dl-sp-cf.zjmdo.com/studypal/"
+  }
+]
