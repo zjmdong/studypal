@@ -774,7 +774,8 @@ function finishTurn() {
       live &&
       tag === session &&
       n === turn &&
-      slots.microphone.state === "on"
+      slots.microphone.state === "on" &&
+      prefs.followUp
     ) {
       followTimer = setTimeout(async () => {
         if (session !== tag || turn !== n) return;
@@ -968,6 +969,12 @@ const tutorReady = Promise.all([
   listen("tutor", tutorEvent),
   invoke("stop_session"),
 ]);
+id("stop-listening").onclick = () => {
+  if (!live || statusText !== "聆听中") return;
+  // Stop listening and transcribe what was said; the reply continues as usual.
+  status("正在转写");
+  control("finish").catch((err) => status(String(err)));
+};
 id("menu").onclick = openSidebar;
 id("close-menu").onclick = () => closeSidebar();
 id("sidebar").inert = true;
@@ -1012,7 +1019,7 @@ id("toggle-gesture").onclick = () => {
 id("compose").onsubmit = submitChat;
 wireAttachments();
 document.addEventListener("click", (event) => {
-  const link = event.target.closest(".rich-text a");
+  const link = event.target.closest(".rich-text a, a[data-external]");
   if (!link) return;
   event.preventDefault();
   if (event.isTrusted)

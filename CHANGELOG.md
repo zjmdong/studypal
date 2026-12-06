@@ -4,6 +4,29 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-06
+
+### Changed
+
+- macOS asks for Keychain, camera and microphone access together at launch instead of during a session. All service keys share one Keychain item, so an update triggers one Keychain prompt instead of one per service.
+- The macOS app icon follows the standard icon grid and matches other apps in the Dock.
+- The About page shows the project tagline and a link to the GitHub repository.
+
+## [0.1.12] - 2026-12-06
+
+### Added
+
+- Apple Silicon desktop builds for macOS 13 and later. The app uses PDFKit, Keychain, AVFoundation camera discovery and CoreAudio with the existing paper, hand and voice pipeline.
+- On macOS, an iPhone (Continuity Camera) and its Desk View appear in the camera list.
+- Ad-hoc signed DMGs, signed macOS app updates, and combined Windows/macOS manifests for GitHub and Cloudflare. Publication waits for both platform builds.
+- A stop button next to the listening waveform ends the question and transcribes what was said.
+- A **Listen for a follow-up after each reply** switch in voice settings.
+
+### Changed
+
+- End-of-speech detection follows the speaker's voice instead of overall loudness. It measures steady noise from the pauses between syllables and ignores background voices well below the speaker, so listening stops shortly after you finish even with fans, music or typing nearby.
+- Listening for a follow-up after each reply is now off by default.
+
 ## [0.1.11] - 2026-12-06
 
 ### Added
@@ -63,7 +86,9 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13
+[0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10
 [0.1.0]: https://github.com/zjmdong/studypal/releases/tag/v0.1.0

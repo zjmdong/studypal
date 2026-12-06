@@ -240,6 +240,7 @@ fn train(
         })
     };
     notify(1, "prepare", "")?;
+    #[cfg(windows)]
     let _apartment = super::Apartment::new()?;
     let keywords = Keywords::new(&request.zh, &request.en, &request.custom)?;
     let tag = keywords

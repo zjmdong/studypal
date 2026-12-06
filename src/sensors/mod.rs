@@ -21,8 +21,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+#[cfg(windows)]
 pub struct Apartment(bool);
+#[cfg(windows)]
 impl Apartment {
     pub fn new() -> Result<Self> {
         match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
@@ -32,6 +35,7 @@ impl Apartment {
         }
     }
 }
+#[cfg(windows)]
 impl Drop for Apartment {
     fn drop(&mut self) {
         if self.0 {
@@ -40,6 +44,10 @@ impl Drop for Apartment {
     }
 }
 fn models() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = crate::native::contents() {
+        return contents.join("Resources/models");
+    }
     if cfg!(debug_assertions) {
         crate::chat::root().join("local-data/models")
     } else {
@@ -60,8 +68,15 @@ pub fn emit(kind: &str, mut body: Value) {
 }
 pub fn run() -> Result<()> {
     // Set before OpenCV starts Media Foundation or launches capture threads.
+    #[cfg(windows)]
     std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
     opencv::core::set_num_threads(3)?;
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(2).as_deref() == Some("--self-check") {
+        vision::Flow::new()?;
+        audio::Keywords::new("小派", "Hey Pal", "")?;
+        return Ok(());
+    }
     let mut args = std::env::args().skip(2);
     let mut opts = HashMap::new();
     while let Some(flag) = args.next() {
@@ -166,6 +181,17 @@ pub fn run() -> Result<()> {
                     }
                 }
                 "idle" => recorder.follow_until = 0.,
+                // The user tapped stop: transcribe what has been said so far.
+                "finish" => {
+                    if let Some((_, w)) = &mut mic {
+                        let started = recorder.started;
+                        if deliver(recorder.finish(now)?, &mut pointed_scene, || {
+                            scene(&camera, started, example)
+                        }) {
+                            w.reset();
+                        }
+                    }
+                }
                 "camera_on" | "camera_off" | "example" => {
                     drop(camera.take());
                     pointed_scene = None;
@@ -241,21 +267,36 @@ pub fn run() -> Result<()> {
                 emit("listening", json!({"wake":word}));
             }
         }
-        match recorder.feed(block, now)? {
-            Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
-            Some(audio::Event::Empty) => {
-                pointed_scene = None;
-                emit("empty", json!({}));
-            }
-            Some(audio::Event::Utterance(data, ms)) => {
-                emit(
-                    "utterance",
-                    json!({"wav":STANDARD.encode(data),"scene":pointed_scene.take().unwrap_or_else(||scene(&camera,recorder.started,example)),"endpoint_ms":ms}),
-                );
-                wake.reset();
-            }
-            None => {}
+        let started = recorder.started;
+        if deliver(recorder.feed(block, now)?, &mut pointed_scene, || {
+            scene(&camera, started, example)
+        }) {
+            wake.reset();
         }
     }
     Ok(())
+}
+
+/// Reports a recorder event. Returns true when an utterance was sent for transcription.
+fn deliver(
+    event: Option<audio::Event>,
+    pointed_scene: &mut Option<Value>,
+    scene: impl FnOnce() -> Value,
+) -> bool {
+    match event {
+        Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
+        Some(audio::Event::Empty) => {
+            *pointed_scene = None;
+            emit("empty", json!({}));
+        }
+        Some(audio::Event::Utterance(data, ms)) => {
+            emit(
+                "utterance",
+                json!({"wav":STANDARD.encode(data),"scene":pointed_scene.take().unwrap_or_else(scene),"endpoint_ms":ms}),
+            );
+            return true;
+        }
+        None => {}
+    }
+    false
 }

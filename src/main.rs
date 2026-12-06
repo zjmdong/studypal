@@ -1,14 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod chat;
 mod cloud;
+#[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
 mod math_speech;
 mod options;
+#[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
 mod sensors;
 mod session;
 mod updates;
 use tauri::Manager;
+
+#[cfg(target_os = "macos")]
+#[path = "macos/native.rs"]
+mod native;
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--list-devices") {
@@ -29,12 +35,39 @@ fn main() {
         return;
     }
     let mut context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("StudyPal {}", context.package_info().version);
+        return;
+    }
     if sensors::lab::enabled() {
+        #[cfg(windows)]
         std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
         context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("cv-lab.html".into());
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let builder = if std::env::args().nth(1).as_deref() == Some("--test-bundle-update") {
+        // No real WebView needed; keep the main runloop for the platform updater.
+        context.config_mut().app.windows.clear();
+        builder.setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                match updates::exercise_bundle_update(&handle).await {
+                    Ok(()) => handle.exit(0),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        handle.exit(1);
+                    }
+                }
+            });
+            Ok(())
+        })
+    } else {
+        builder
+    };
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(sensors::lab::Lab::default())
@@ -80,6 +113,18 @@ fn main() {
         .build(context)
         .expect("StudyPal desktop")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready)
+                && std::env::args().nth(1).as_deref() != Some("--test-bundle-update")
+            {
+                // Ask for everything StudyPal needs while it opens, one prompt after
+                // another, so nothing pops up later in the middle of a question.
+                std::thread::spawn(|| {
+                    credentials::preload();
+                    let _ = native::permission(true, true);
+                    let _ = native::permission(false, true);
+                });
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<sensors::enrollment::Recordings>().stop();
                 tauri::async_runtime::block_on(app.state::<session::Sessions>().close());

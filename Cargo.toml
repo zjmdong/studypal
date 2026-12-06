@@ -1,6 +1,6 @@
 [package]
 name = "studypal"
-version = "0.1.11"
+version = "0.1.13"
 edition = "2021"
 description = "A voice-first AI tutor that looks at the paper you are working on"
 license = "Apache-2.0"
@@ -25,8 +25,6 @@ eventsource-stream = "0.2"
 anyhow = "1"
 regex = "1"
 open = "5"
-windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
-windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT"] }
 cpal = "0.15"
 hound = "3.5"
 tempfile = "3"
@@ -44,6 +42,17 @@ tauri-plugin-updater = { version = "2.14", default-features = false, features = 
 package = "reqwest"
 version = "0.13"
 default-features = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["zip"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
 
 [profile.release]
 lto = "thin"

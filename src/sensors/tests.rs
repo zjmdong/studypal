@@ -96,6 +96,104 @@ fn missing_speech_times_out() -> anyhow::Result<()> {
     ));
     Ok(())
 }
+// The bundled voice check, repeated as a 4-second question, over steady pink noise.
+fn noisy_question(voice: &[f32], noise_db: f32) -> (Vec<f32>, f64, f64) {
+    let rate = 16000.;
+    let voice = &voice[1120..9600];
+    let rms = (voice
+        .iter()
+        .filter(|v| v.abs() > 0.01)
+        .map(|v| v * v)
+        .sum::<f32>()
+        / voice.iter().filter(|v| v.abs() > 0.01).count() as f32)
+        .sqrt();
+    let mut x = vec![0f32; 3 * 16000 + 4800];
+    let start = x.len() as f64 / rate;
+    for _ in 0..6 {
+        x.extend(voice.iter().map(|v| v / rms * 0.05));
+        x.resize(x.len() + 2400, 0.);
+    }
+    let end = (x.len() - 2400) as f64 / rate;
+    x.resize(x.len() + 16000 * 12, 0.);
+    // Pink noise (Paul Kellet's filter) from a fixed linear congruential generator.
+    let (mut seed, mut b) = (1u32, [0f32; 3]);
+    let pink: Vec<f32> = (0..x.len())
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.;
+            b[0] = 0.99765 * b[0] + white * 0.099046;
+            b[1] = 0.96300 * b[1] + white * 0.29652;
+            b[2] = 0.57000 * b[2] + white * 1.05269;
+            b[0] + b[1] + b[2] + white * 0.1848
+        })
+        .collect();
+    let power = (pink.iter().map(|v| v * v).sum::<f32>() / pink.len() as f32).sqrt();
+    let level = 0.05 * 10f32.powf(-noise_db / 20.) / power;
+    for (s, n) in x.iter_mut().zip(&pink) {
+        *s += n * level;
+    }
+    (x, start, end)
+}
+
+fn sample_voice() -> anyhow::Result<Vec<f32>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cloud/check-voice.wav");
+    Ok(hound::WavReader::open(path)?
+        .samples::<i16>()
+        .map(|s| s.map(|v| v as f32 / 32768.))
+        .collect::<Result<_, _>>()?)
+}
+fn record(recorder: &mut audio::Recorder, x: &[f32], arm: f64) -> anyhow::Result<Option<f64>> {
+    for (i, chunk) in x.as_chunks::<{ audio::BLOCK }>().0.iter().enumerate() {
+        let now = (i + 1) as f64 * audio::BLOCK as f64 / 16000.;
+        if !recorder.recording() && now >= arm && now - arm < 0.05 {
+            recorder.arm(now, false);
+        }
+        if let Some(audio::Event::Utterance(..)) = recorder.feed(*chunk, now)? {
+            return Ok(Some(now));
+        }
+    }
+    Ok(None)
+}
+#[test]
+fn stops_soon_after_speech_in_steady_noise() -> anyhow::Result<()> {
+    // Noise 7 dB below the voice used to keep the old detector listening until its 28 s cap.
+    let (x, start, end) = noisy_question(&sample_voice()?, 7.);
+    let stopped = record(&mut audio::Recorder::new(), &x, start - 0.3)?.expect("utterance");
+    assert!(
+        (end + 0.3..end + 1.2).contains(&stopped),
+        "stopped {:.2}s after speech",
+        stopped - end
+    );
+    Ok(())
+}
+#[test]
+fn finish_transcribes_what_was_said() -> anyhow::Result<()> {
+    let (x, start, _) = noisy_question(&sample_voice()?, 20.);
+    let mut recorder = audio::Recorder::new();
+    assert!(recorder.finish(0.)?.is_none());
+    let mut now = 0.;
+    for (i, chunk) in x.as_chunks::<{ audio::BLOCK }>().0.iter().enumerate() {
+        now = (i + 1) as f64 * audio::BLOCK as f64 / 16000.;
+        if now >= start - 0.3 && !recorder.recording() && now < start {
+            recorder.arm(now, false);
+        }
+        if now >= start + 1.5 {
+            break;
+        }
+        assert!(recorder.feed(*chunk, now)?.is_none());
+    }
+    let Some(audio::Event::Utterance(wav, _)) = recorder.finish(now)? else {
+        panic!("expected an utterance");
+    };
+    assert!(wav.len() > 16000 * 2 * 3 / 2, "kept the speech so far");
+    assert!(!recorder.recording());
+    recorder.arm(now, false);
+    assert!(matches!(
+        recorder.finish(now + 0.1)?,
+        Some(audio::Event::Empty)
+    ));
+    Ok(())
+}
 #[test]
 fn custom_wake_words() -> anyhow::Result<()> {
     audio::Keywords::new("阿墨", "Hello Friend", "小派")?.detector("", &[])?;

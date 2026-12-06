@@ -140,7 +140,7 @@ class AppUpdates {
       if (total) { bar.max = total; bar.value = received; }
       else bar.removeAttribute("value");
     } else if (verified) {
-      status = tr("安装包已验证。Windows 将请求管理员权限，安装后会重新打开 StudyPal。");
+      status = tr(isMac ? "安装包已验证。安装后会重新打开 StudyPal。" : "安装包已验证。Windows 将请求管理员权限，安装后会重新打开 StudyPal。");
     }
     id("update-status").textContent = status;
     id("update-notes").hidden = downloading || verified;

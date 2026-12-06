@@ -3977,10 +3977,11 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "studypal"
-version = "0.1.11"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cc",
  "cpal",
  "eventsource-stream",
  "futures-util",
@@ -3993,6 +3994,7 @@ dependencies = [
  "regex",
  "reqwest 0.12.28",
  "reqwest 0.13.5",
+ "security-framework",
  "serde",
  "serde_json",
  "sherpa-onnx",
@@ -4318,6 +4320,7 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

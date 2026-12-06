@@ -100,11 +100,28 @@ pub async fn start_session(
     }
     let config = config.unwrap_or_default();
     let cloud = Cloud::new(config.options).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let camera = !config.camera_off && std::env::var_os("STUDYPAL_TEST_VIDEO").is_none();
+        let mic = !config.mic_off && std::env::var_os("STUDYPAL_TEST_WAV").is_none();
+        tokio::task::spawn_blocking(move || {
+            // Request from the UI app. The sensor child reports denied devices independently.
+            if camera {
+                let _ = crate::native::permission(true, true);
+            }
+            if mic {
+                let _ = crate::native::permission(false, true);
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     cmd.arg("--sensors")
         .kill_on_drop(true)
-        .env_remove("DEEPSEEK_API_KEY")
-        .env("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
+        .env_remove("DEEPSEEK_API_KEY");
+    #[cfg(windows)]
+    cmd.env("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
     cmd.args([
@@ -194,6 +211,7 @@ pub async fn sensor_command(
         "ask",
         "follow",
         "idle",
+        "finish",
         "camera_off",
         "camera_on",
         "mic_off",
@@ -213,6 +231,14 @@ pub async fn sensor_command(
     let running = lock.as_ref().filter(|r| r.id == id).ok_or("会话已结束")?;
     let attachments = attachments.unwrap_or_default();
     validate_attachments(&attachments).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    if matches!(action.as_str(), "mic_on" | "camera_on") {
+        let camera = action == "camera_on";
+        tokio::task::spawn_blocking(move || crate::native::permission(camera, true))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    }
     let command = SensorCommand {
         attachments,
         action,

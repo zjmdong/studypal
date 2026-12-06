@@ -1,5 +1,9 @@
-use super::{dwell::Dwell, emit, vision, Apartment};
-use anyhow::{bail, ensure, Context, Result};
+#[cfg(windows)]
+use super::Apartment;
+use super::{dwell::Dwell, emit, vision};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::{bail, ensure, Result};
 use opencv::{
     core::{Mat, Point, Point2f, Scalar, Size, Vector},
     imgproc,
@@ -17,8 +21,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::{Media::MediaFoundation::*, System::Com::CoTaskMemFree};
 
+#[cfg(target_os = "macos")]
+pub use crate::native::camera_names as names;
+#[cfg(windows)]
 pub fn names() -> Result<Vec<String>> {
     let _apartment = Apartment::new()?;
     struct Media;
@@ -183,10 +191,12 @@ impl Drop for Camera {
     }
 }
 
-pub(super) fn open(
-    selected: &str,
-    video: &Option<PathBuf>,
-) -> Result<(videoio::VideoCapture, String)> {
+#[cfg(windows)]
+type Capture = videoio::VideoCapture;
+#[cfg(target_os = "macos")]
+use crate::native::Capture;
+
+pub(super) fn open(selected: &str, video: &Option<PathBuf>) -> Result<(Capture, String)> {
     if let Some(p) = video {
         // The repeatable fixtures are MJPEG AVI. MSMF does not reliably seek
         // back to frame zero at EOF on a short MJPEG stream.
@@ -197,10 +207,20 @@ pub(super) fn open(
         };
         ensure!(cap.is_opened()?, "无法打开回放文件");
         return Ok((
+            #[cfg(windows)]
             cap,
+            #[cfg(target_os = "macos")]
+            Capture::Replay(cap),
             p.file_name().unwrap_or_default().to_string_lossy().into(),
         ));
     }
+    open_camera(selected)
+}
+
+#[cfg(target_os = "macos")]
+use crate::native::open_camera;
+#[cfg(windows)]
+fn open_camera(selected: &str) -> Result<(Capture, String)> {
     let names = names()?;
     let index = if selected.is_empty() {
         names
