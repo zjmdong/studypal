@@ -184,8 +184,10 @@ const english = {
   "输入 API Key": "Enter API key",
   显示密钥: "Show key",
   测试连接: "Test connection",
-  "陪你在纸上想清每一步的语音 AI 老师。":
-    "A voice tutor for the problem on your desk.",
+  "指着那一步，开口问，就讲这一步。":
+    "Point at the step. Ask out loud. Get a hint for that step.",
+  "会看纸面的无感多模态 AI 学习伙伴，陪你在纸上做题。":
+    "A nonintrusive multi-modal AI tutor that looks at the paper you are working on.",
   版本: "Version",
   "Windows 桌面版": "Windows desktop",
   取消: "Cancel",

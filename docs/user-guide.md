@@ -19,7 +19,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.1.12_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.13_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -41,7 +41,7 @@
 
 5. Start a session and allow camera and microphone access. To change a denial, open **System Settings → Privacy & Security → Camera** or **Microphone**, enable StudyPal, then quit and reopen it. Select a device under **StudyPal Settings → General**. A USB webcam works directly. For Continuity Camera, keep a compatible iPhone with iOS 16+ nearby, signed in to the same Apple Account, with Wi-Fi, Bluetooth and Continuity Camera enabled. Choose your iPhone or **Desk View** if supported. [Apple’s Continuity Camera guide](https://support.apple.com/en-us/102546)
 
-StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS may ask again for camera/microphone permissions or Keychain access to saved API keys after an automatic update — choose **Always Allow** when prompted.
+StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS treats each update as a new app and asks once more for Keychain, camera and microphone access. StudyPal asks for all of these one after another when it starts, so nothing pops up mid-session: choose **Always Allow** for the Keychain and **Allow** for the camera and microphone. A version installed through an in-app update does not need **Open Anyway** again; that is only needed after downloading a new DMG from the web.
 
 ## Connect a model service
 

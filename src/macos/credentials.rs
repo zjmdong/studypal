@@ -1,8 +1,18 @@
 use crate::options::Endpoint;
-use anyhow::{ensure, Result};
+use anyhow::{anyhow, ensure, Result};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
+use std::{collections::BTreeMap, sync::Mutex};
+
+// All keys live in one keychain item. An ad-hoc signed app is a new app to the
+// keychain after every update, and macOS asks once per item, so one item means
+// one prompt. The item is read once at launch and kept in memory.
+const SERVICE: &str = "StudyPal";
+const ITEM: &str = "service-keys";
+const NOT_FOUND: i32 = -25300; // errSecItemNotFound
+
+static KEYS: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
 
 fn account(service: &str, endpoint: &Endpoint) -> Result<String> {
     ensure!(matches!(service, "chat" | "asr" | "tts"), "未知服务");
@@ -12,12 +22,57 @@ fn account(service: &str, endpoint: &Endpoint) -> Result<String> {
     ))
 }
 
-pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
-    match get_generic_password("StudyPal", &account(service, endpoint)?) {
-        Ok(bytes) => Ok(Some(String::from_utf8(bytes)?)),
-        Err(e) if e.code() == -25300 => Ok(None), // errSecItemNotFound
-        Err(e) => Err(e.into()),
+fn read() -> Result<BTreeMap<String, String>> {
+    match get_generic_password(SERVICE, ITEM) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.code() == NOT_FOUND => Ok(BTreeMap::new()),
+        Err(e) => Err(anyhow!("无法读取钥匙串：{e}")),
     }
+}
+
+fn with_keys<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<T>) -> Result<T> {
+    let mut cache = KEYS.lock().unwrap();
+    if cache.is_none() {
+        *cache = Some(read()?);
+    }
+    f(cache.as_mut().unwrap())
+}
+
+/// Reads the keychain at launch, so any access prompt appears then rather than mid-session.
+pub fn preload() {
+    let _ = with_keys(|_| Ok(()));
+}
+
+fn store(keys: &BTreeMap<String, String>) -> Result<()> {
+    if keys.is_empty() {
+        return match delete_generic_password(SERVICE, ITEM) {
+            Err(e) if e.code() != NOT_FOUND => Err(anyhow!("无法更新钥匙串：{e}")),
+            _ => Ok(()),
+        };
+    }
+    set_generic_password(SERVICE, ITEM, &serde_json::to_vec(keys)?)
+        .map_err(|e| anyhow!("无法更新钥匙串：{e}"))
+}
+
+pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
+    let account = account(service, endpoint)?;
+    with_keys(|keys| {
+        if let Some(key) = keys.get(&account) {
+            return Ok(Some(key.clone()));
+        }
+        // 0.1.12 kept one keychain item per service. Move it into the shared item once.
+        match get_generic_password(SERVICE, &account) {
+            Ok(bytes) => {
+                let key = String::from_utf8(bytes)?;
+                keys.insert(account.clone(), key.clone());
+                store(keys)?;
+                let _ = delete_generic_password(SERVICE, &account);
+                Ok(Some(key))
+            }
+            Err(e) if e.code() == NOT_FOUND => Ok(None),
+            Err(e) => Err(anyhow!("无法读取钥匙串：{e}")),
+        }
+    })
 }
 
 #[tauri::command]
@@ -30,13 +85,19 @@ pub fn save_service_key(service: String, url: String, key: String) -> Result<(),
         },
     )
     .map_err(|e| e.to_string())?;
-    let result = if key.is_empty() {
-        delete_generic_password("StudyPal", &account)
-    } else {
-        set_generic_password("StudyPal", &account, key.as_bytes())
-    };
-    match result {
-        Err(e) if key.is_empty() && e.code() == -25300 => Ok(()),
-        result => result.map_err(|e| e.to_string()),
-    }
+    with_keys(|keys| {
+        let mut next = keys.clone();
+        if key.is_empty() {
+            next.remove(&account);
+        } else {
+            next.insert(account.clone(), key);
+        }
+        if next != *keys {
+            store(&next)?;
+            *keys = next;
+        }
+        let _ = delete_generic_password(SERVICE, &account);
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
 }

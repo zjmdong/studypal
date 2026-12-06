@@ -1,6 +1,22 @@
 {
   "bundle": {
-    "icon": ["icons/icon.png"],
-    "macOS": { "minimumSystemVersion": "13.0", "signingIdentity": "-", "hardenedRuntime": false, "infoPlist": "macos/Info.plist" }
+    "icon": [
+      "icons/macos/icon_128x128.png",
+      "icons/macos/icon_128x128@2x.png",
+      "icons/macos/icon_16x16.png",
+      "icons/macos/icon_16x16@2x.png",
+      "icons/macos/icon_256x256.png",
+      "icons/macos/icon_256x256@2x.png",
+      "icons/macos/icon_32x32.png",
+      "icons/macos/icon_32x32@2x.png",
+      "icons/macos/icon_512x512.png",
+      "icons/macos/icon_512x512@2x.png"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "infoPlist": "macos/Info.plist"
+    }
   }
 }

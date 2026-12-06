@@ -4,6 +4,14 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-06
+
+### Changed
+
+- macOS asks for Keychain, camera and microphone access together at launch instead of during a session. All service keys share one Keychain item, so an update triggers one Keychain prompt instead of one per service.
+- The macOS app icon follows the standard icon grid and matches other apps in the Dock.
+- The About page shows the project tagline and a link to the GitHub repository.
+
 ## [0.1.12] - 2026-12-06
 
 ### Added
@@ -78,7 +86,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10

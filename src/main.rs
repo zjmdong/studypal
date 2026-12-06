@@ -113,6 +113,18 @@ fn main() {
         .build(context)
         .expect("StudyPal desktop")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready)
+                && std::env::args().nth(1).as_deref() != Some("--test-bundle-update")
+            {
+                // Ask for everything StudyPal needs while it opens, one prompt after
+                // another, so nothing pops up later in the middle of a question.
+                std::thread::spawn(|| {
+                    credentials::preload();
+                    let _ = native::permission(true, true);
+                    let _ = native::permission(false, true);
+                });
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<sensors::enrollment::Recordings>().stop();
                 tauri::async_runtime::block_on(app.state::<session::Sessions>().close());

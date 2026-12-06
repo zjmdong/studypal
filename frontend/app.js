@@ -1019,7 +1019,7 @@ id("toggle-gesture").onclick = () => {
 id("compose").onsubmit = submitChat;
 wireAttachments();
 document.addEventListener("click", (event) => {
-  const link = event.target.closest(".rich-text a");
+  const link = event.target.closest(".rich-text a, a[data-external]");
   if (!link) return;
   event.preventDefault();
   if (event.isTrusted)
