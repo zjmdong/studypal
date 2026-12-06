@@ -19,7 +19,7 @@
 1. 从[最新版本](https://github.com/zjmdong/studypal/releases/latest)下载 `StudyPal_<版本>_x64-setup.exe`。
 2. 可选：用发布说明里的 SHA-256 校验文件：
    ```powershell
-   Get-FileHash .\StudyPal_0.1.11_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.12_x64-setup.exe -Algorithm SHA256
    ```
 3. 双击安装。安装程序需要管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时、纸面检测模型和双语唤醒模型，无需另外下载；只有极少数缺少 Microsoft Edge WebView2 的电脑会联网补装。
 

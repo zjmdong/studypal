@@ -179,11 +179,11 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Offline bilingual wake words and custom wake-word calibration
 - [x] Configurable chat / ASR / TTS endpoints, with presets for DeepSeek, Zhipu, SiliconFlow, Bailian and Doubao speech
 - [x] In-app updates with signature verification and two download sources
+- [x] macOS support (Apple Silicon)
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition
 - [ ] Study statistics: time spent, focus over the session and mood curves, so students can see their own effort
-- [ ] macOS support
 - [ ] More languages and subjects
 
 Have an idea? [Open a feature request](https://github.com/zjmdong/studypal/issues/new/choose).
