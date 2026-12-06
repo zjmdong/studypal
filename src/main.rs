@@ -17,14 +17,6 @@ use tauri::Manager;
 mod native;
 
 fn main() {
-    #[cfg(target_os = "macos")]
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!(
-            "StudyPal {}",
-            tauri::generate_context!().package_info().version
-        );
-        return;
-    }
     if std::env::args().nth(1).as_deref() == Some("--list-devices") {
         match sensors::devices() {
             Ok(list) => println!("{list}"),
@@ -43,6 +35,11 @@ fn main() {
         return;
     }
     let mut context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("StudyPal {}", context.package_info().version);
+        return;
+    }
     if sensors::lab::enabled() {
         #[cfg(windows)]
         std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");

@@ -106,7 +106,7 @@ Camera and microphone are processed locally. Only the question and the relevant 
 ```mermaid
 flowchart LR
     subgraph PC["Your computer (offline)"]
-        CAM["📷 Webcam<br/>Media Foundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
+        CAM["📷 Webcam<br/>Media Foundation / AVFoundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
         DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
         HAND --> ROI["Page + fingertip crops"]
         MIC["🎙️ Microphone<br/>WASAPI"] --> KWS["Wake word<br/>sherpa-onnx"]
@@ -126,7 +126,10 @@ Capture and inference run in a separate native process of the same Rust binary, 
 
 ## 📦 Installation
 
-**Apple Silicon Mac.** Sign in to GitHub, open the branch’s [Release workflow](https://github.com/zjmdong/studypal/actions/workflows/release.yml), and download the **StudyPal-macos-arm64** artifact from a successful run. Unzip it, open the DMG and drag StudyPal to Applications. See [first launch and permissions](docs/user-guide.md#macos-installation).
+**macOS (Apple Silicon)**
+
+1. Download the latest **`StudyPal_x.y.z_aarch64.dmg`** from [Releases](https://github.com/zjmdong/studypal/releases/latest).
+2. Open the DMG and drag **StudyPal** into **Applications**. Because the app uses an ad-hoc signature without Apple notarization, see [macOS installation](docs/user-guide.md#macos-installation) for first-launch steps and permissions.
 
 **Windows x64**
 

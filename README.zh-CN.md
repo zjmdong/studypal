@@ -106,7 +106,7 @@
 ```mermaid
 flowchart LR
     subgraph PC["你的电脑（离线）"]
-        CAM["📷 摄像头<br/>Media Foundation"] --> DOC["纸面检测<br/>YOLO + OpenCV"]
+        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>YOLO + OpenCV"]
         DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
         HAND --> ROI["整页 + 指尖局部图"]
         MIC["🎙️ 麦克风<br/>WASAPI"] --> KWS["唤醒词<br/>sherpa-onnx"]
@@ -126,7 +126,10 @@ flowchart LR
 
 ## 📦 安装
 
-**Apple Silicon Mac**：登录 GitHub，在本分支成功的 [Release 工作流](https://github.com/zjmdong/studypal/actions/workflows/release.yml) 的 Artifacts 中下载 **StudyPal-macos-arm64**。解压后打开 DMG，将 StudyPal 拖入「应用程序」。首次打开及权限设置见[使用文档](docs/user-guide.zh-CN.md#macos-安装)。
+**macOS（Apple Silicon）**
+
+1. 从 [Releases](https://github.com/zjmdong/studypal/releases/latest) 下载最新的 **`StudyPal_x.y.z_aarch64.dmg`**。
+2. 打开 DMG，将 **StudyPal** 拖入「应用程序」。应用采用 ad-hoc 签名且未经过 Apple 公证，首次打开与权限设置见 [macOS 安装](docs/user-guide.zh-CN.md#macos-安装)。
 
 **Windows x64**
 

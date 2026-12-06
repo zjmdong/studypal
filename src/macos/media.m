@@ -83,7 +83,10 @@ void *sp_open(const char *uniqueID) {
         [camera.session addOutput:out];
         [out setSampleBufferDelegate:camera queue:dispatch_queue_create("com.studypal.camera", DISPATCH_QUEUE_SERIAL)];
         [camera.session startRunning];
-        if (!camera.session.running) return NULL;
+        if (!camera.session.running) {
+            [out setSampleBufferDelegate:nil queue:NULL];
+            return NULL;
+        }
         return (__bridge_retained void *)camera;
     }
 }
