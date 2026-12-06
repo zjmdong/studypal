@@ -23,7 +23,7 @@
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
 > [!NOTE]
-> The installer isn't code-signed yet. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
+> The installer isn't code-signed. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
 
 **Upgrading from 0.1.0 or 0.1.1:** quit StudyPal, uninstall it from **Settings → Apps → Installed apps** while leaving *Delete app data* unchecked, then install the new version. From 0.1.2 on, newer installers upgrade in place.
 

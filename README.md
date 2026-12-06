@@ -132,7 +132,7 @@ Capture and inference run in a separate native process of the same Rust binary, 
 4. Click the camera icon in the input box and start studying.
 
 > [!NOTE]
-> The installer isn't code-signed yet, so Windows SmartScreen may show *“Windows protected your PC”*. Click **More info → Run anyway**. You can verify the download against the SHA-256 published with each release.
+> The installer isn't code-signed, so Windows SmartScreen may show *“Windows protected your PC”*. Click **More info → Run anyway**. You can verify the download against the SHA-256 published with each release. In-app updates are checked against StudyPal's update signature before they install.
 
 > [!TIP]
 > On 0.1.10 or earlier, manually download and install [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11) once. StudyPal then checks for future updates automatically. You can also use **Settings → Software updates → Check for updates**. If you use 0.1.0 or 0.1.1, uninstall the old version first and keep your app data.
@@ -171,12 +171,11 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Live paper tracking with fingertip pointing and dwell-to-ask
 - [x] Offline bilingual wake words and custom wake-word calibration
 - [x] Configurable chat / ASR / TTS endpoints, with presets for DeepSeek, Zhipu, SiliconFlow, Bailian and Doubao speech
+- [x] In-app updates with signature verification and two download sources
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition
 - [ ] Study statistics: time spent, focus over the session and mood curves, so students can see their own effort
-- [x] In-app updates with signature verification and two download sources
-- [ ] Windows Authenticode signing for the installer
 - [ ] macOS support
 - [ ] More languages and subjects
 
