@@ -1,0 +1,56 @@
+name: OpenCV SDK
+
+# Builds the trimmed OpenCV SDK once and stores it as a release asset, so the
+# installer build downloads it in seconds instead of compiling it every time.
+# Run it manually after changing the OpenCV version or flags in setup.ps1, then
+# update OPENCV_SDK_TAG and OPENCV_SDK_SHA256 in release.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  OPENCV_SDK_TAG: deps-opencv-4.12.0
+  OPENCV_SDK_ASSET: opencv-sdk-4.12.0-win-x64.zip
+
+jobs:
+  build:
+    name: Build OpenCV SDK
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build OpenCV
+        shell: pwsh
+        run: .\setup.ps1 -OpenCvOnly
+
+      - name: Package SDK
+        id: pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = "dist/$env:OPENCV_SDK_ASSET"
+          Compress-Archive -Path local-data/native-build/sdk-small -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $env:OPENCV_SDK_ASSET" | Out-File -Encoding ascii "$zip.sha256"
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "### OpenCV SDK`n`nSet ``OPENCV_SDK_SHA256: $hash`` in release.yml." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish as a non-latest pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A pre-release that is never marked latest, so releases/latest/download keeps pointing at the app.
+          gh release view $env:OPENCV_SDK_TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:OPENCV_SDK_TAG --target $env:GITHUB_SHA --prerelease --latest=false `
+              --title "Build dependency: OpenCV 4.12.0 SDK" `
+              --notes "Prebuilt trimmed OpenCV SDK used by the release workflow. Not an app release."
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create the release' }
+          }
+          gh release upload $env:OPENCV_SDK_TAG dist/* --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not upload the SDK' }

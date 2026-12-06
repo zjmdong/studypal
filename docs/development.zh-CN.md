@@ -109,6 +109,8 @@ pnpm build
 2. 提交到 `dev` 并验证，然后快进合并到 `main`。
 3. 推送 `vX.Y.Z` 标签。[发布工作流](../.github/workflows/release.yml) 会在 Windows 运行器上构建安装包、计算 SHA-256 并发布 GitHub Release。
 
+每次向 `main` 推送代码时，同一个工作流也会构建一次（不发布），让共享的 Rust 缓存保持最新，这样打标签后的构建约 15 分钟完成。工作流不再编译 OpenCV，而是下载预发布版本 `deps-opencv-4.12.0` 中预编译好的 SDK。修改 `setup.ps1` 里的 OpenCV 版本或编译参数后，需要手动运行 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml)，并把运行摘要里的 SHA-256 填到 `release.yml` 的 `OPENCV_SDK_SHA256`。
+
 ## 代码风格
 
 - Rust：`cargo fmt` 和 `cargo clippy`。

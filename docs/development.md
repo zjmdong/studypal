@@ -109,6 +109,8 @@ This regenerates `frontend/vendor/*` and `LICENSES.txt`. Commit the result toget
 2. Commit to `dev`, verify, then fast-forward `main`.
 3. Push a tag `vX.Y.Z`. The [release workflow](../.github/workflows/release.yml) builds the installer on a Windows runner, computes its SHA-256 and publishes a GitHub Release.
 
+The same workflow also builds (without publishing) on every code push to `main`, which keeps the shared Rust cache warm so a tag build takes about 15 minutes. OpenCV is not compiled there: it comes from a prebuilt SDK attached to the `deps-opencv-4.12.0` pre-release. After changing the OpenCV version or flags in `setup.ps1`, run the [OpenCV SDK workflow](../.github/workflows/opencv-sdk.yml) by hand and copy the SHA-256 from its summary into `OPENCV_SDK_SHA256` in `release.yml`.
+
 ## Code style
 
 - Rust: `cargo fmt` and `cargo clippy`.

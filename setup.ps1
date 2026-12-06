@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Package, [switch]$Release, [switch]$Test, [switch]$Fixtures)
+param([switch]$Package, [switch]$Release, [switch]$Test, [switch]$Fixtures, [switch]$OpenCvOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $cache = Join-Path $PSScriptRoot 'local-data/native-build'
@@ -46,6 +46,7 @@ if (!(Test-Path -LiteralPath $dll)) {
     Run $cmake (@('-S',$source,'-B',"$cache/obj-small") + $flags)
     Run $cmake @('--build',"$cache/obj-small",'--config','Release','--target','INSTALL','--parallel','6')
 }
+if ($OpenCvOnly) { return }
 $env:OPENCV_INCLUDE_PATHS="$sdk/include"
 $env:OPENCV_LINK_PATHS="$sdk/x64/vc17/lib"
 $env:OPENCV_LINK_LIBS='opencv_world4120'
