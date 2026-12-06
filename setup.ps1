@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Package, [switch]$Release, [switch]$Test, [switch]$Fixtures, [switch]$OpenCvOnly)
+param([switch]$Package, [switch]$Release, [switch]$Test, [switch]$Fixtures, [switch]$OpenCvOnly, [switch]$ModelsOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $cache = Join-Path $PSScriptRoot 'local-data/native-build'
@@ -7,6 +7,7 @@ $models = Join-Path $PSScriptRoot 'local-data/models'
 New-Item -ItemType Directory -Force $cache,$models | Out-Null
 
 function Run([string]$Exe, [string[]]$Arguments) {
+    Write-Host "Running $Exe"
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Exe failed ($LASTEXITCODE)" }
 }
@@ -26,7 +27,13 @@ Fetch "$models/yolo_doc_v1.onnx" 'https://huggingface.co/7rplus/pagescan-weights
 $kws = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 Fetch "$models/$kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$kws.tar.bz2" '68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6'
 $voiceFiles = @('en.phone','tokens.txt') + @('encoder','decoder','joiner' | ForEach-Object { "$_-epoch-13-avg-2-chunk-8-left-64.onnx" })
-Run tar.exe (@('-xf', "$models/$kws.tar.bz2", '-C', $models) + @($voiceFiles | ForEach-Object { "$kws/$_" }))
+# CI images also ship GNU tar, which can interpret a Windows drive letter as a remote host.
+Push-Location -LiteralPath $models
+try {
+    $archiveTool = Join-Path $env:SystemRoot 'System32/tar.exe'
+    Run $archiveTool (@('-xf', "./$kws.tar.bz2") + @($voiceFiles | ForEach-Object { "$kws/$_" }))
+} finally { Pop-Location }
+if ($ModelsOnly) { return }
 $source = Join-Path $cache 'opencv'
 $sdk = Join-Path $cache 'sdk-small'
 $dll = "$sdk/x64/vc17/bin/opencv_world4120.dll"
