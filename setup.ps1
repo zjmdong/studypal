@@ -27,26 +27,41 @@ Fetch "$models/yolo_doc_v1.onnx" 'https://huggingface.co/7rplus/pagescan-weights
 $kws = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 Fetch "$models/$kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$kws.tar.bz2" '68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6'
 $voiceFiles = @('en.phone','tokens.txt') + @('encoder','decoder','joiner' | ForEach-Object { "$_-epoch-13-avg-2-chunk-8-left-64.onnx" })
-# The Windows Server 2022 runner's inbox tar hangs on this bzip2 archive.
+# The Windows Server 2022 runner's inbox tar hangs on bzip2 archives.
 # Unpack both layers with 7-Zip when available. Desktop Windows also has bsdtar.
-$members = @($voiceFiles | ForEach-Object { "$kws/$_" })
-$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
-if ($sevenZip) {
-    $staging = New-Item -ItemType Directory (Join-Path $cache ([guid]::NewGuid().ToString()))
-    $tarball = Join-Path $staging.FullName "$kws.tar"
-    try {
-        Run $sevenZip.Source @('e','-y','-bso0',"-o$($staging.FullName)","$models/$kws.tar.bz2")
-        Run $sevenZip.Source (@('x','-y','-bso0',"-o$models",$tarball) + $members)
-    } finally {
-        [IO.File]::Delete($tarball)
-        [IO.Directory]::Delete($staging.FullName)
+function Expand-Bz2([string]$Archive,[string]$Destination,[string[]]$Members) {
+    $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+    if ($sevenZip) {
+        $staging = New-Item -ItemType Directory (Join-Path $cache ([guid]::NewGuid().ToString()))
+        $tarball = Join-Path $staging.FullName ([IO.Path]::GetFileNameWithoutExtension($Archive))
+        try {
+            Run $sevenZip.Source @('e','-y','-bso0',"-o$($staging.FullName)",$Archive)
+            Run $sevenZip.Source (@('x','-y','-bso0',"-o$Destination",$tarball) + $Members)
+        } finally {
+            if (Test-Path -LiteralPath $tarball) { [IO.File]::Delete($tarball) }
+            [IO.Directory]::Delete($staging.FullName)
+        }
+    } else {
+        $full = (Resolve-Path -LiteralPath $Archive).Path
+        Push-Location -LiteralPath $Destination
+        try {
+            # Relative path: CI images also ship GNU tar, which reads a drive letter as a remote host.
+            Copy-Item -LiteralPath $full -Destination './.extract.tar.bz2'
+            Run (Join-Path $env:SystemRoot 'System32/tar.exe') (@('-xf','./.extract.tar.bz2') + $Members)
+        } finally { Remove-Item -Force -LiteralPath './.extract.tar.bz2' -ErrorAction SilentlyContinue; Pop-Location }
     }
-} else {
-    Push-Location -LiteralPath $models
-    try {
-        Run (Join-Path $env:SystemRoot 'System32/tar.exe') (@('-xf', "./$kws.tar.bz2") + $members)
-    } finally { Pop-Location }
 }
+Expand-Bz2 "$models/$kws.tar.bz2" $models @($voiceFiles | ForEach-Object { "$kws/$_" })
+
+# sherpa-onnx native libraries. Pinned and unpacked outside target/ so builds that reuse a
+# cached target/ (whose build-script side effects are gone) still find them.
+$sherpa = 'sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib'
+$sherpaLib = Join-Path $cache "$sherpa/lib"
+if (!(Test-Path -LiteralPath "$sherpaLib/sherpa-onnx-c-api.lib")) {
+    Fetch "$cache/$sherpa.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$sherpa.tar.bz2" '61a0b0371b54554c65068f994c83de482e78928fa9d0b7dfb7c35a451595e7fb'
+    Expand-Bz2 "$cache/$sherpa.tar.bz2" $cache @()
+}
+$env:SHERPA_ONNX_LIB_DIR = $sherpaLib
 if ($ModelsOnly) { return }
 $source = Join-Path $cache 'opencv'
 $sdk = Join-Path $cache 'sdk-small'
@@ -81,6 +96,8 @@ if ($Package) {
 } else { Run cargo $arguments }
 $bin = Join-Path $PSScriptRoot "target/$mode"
 Copy-Item -Force -LiteralPath $dll -Destination $bin
+# Do not rely on the sherpa-onnx build script having copied these on this run.
+Copy-Item -Force -Path "$sherpaLib/*.dll" -Destination $bin
 if ($Test -or $Fixtures) {
     # Cargo can place test executables in a nested build directory. Windows
     # must resolve our ONNX Runtime beside the executable before its system copy.
