@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  MACOS_SDK_SHA256: ""
+  MACOS_SDK_SHA256: 653f4cc3c6234c00a7d51e3e5d8e7dafbfb940df63eed833f1318396451a8d41
   SIGN_UPDATE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing) }}
   # Built by opencv-sdk.yml. Leave the hash empty to compile OpenCV here instead (slow).
   OPENCV_SDK_TAG: deps-opencv-4.12.0

@@ -4,9 +4,12 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-06
+
 ### Added
 
 - Apple Silicon desktop builds for macOS 13 and later. The app uses PDFKit, Keychain, AVFoundation camera discovery and CoreAudio with the existing paper, hand and voice pipeline.
+- On macOS, an iPhone (Continuity Camera) and its Desk View appear in the camera list.
 - Ad-hoc signed DMGs, signed macOS app updates, and combined Windows/macOS manifests for GitHub and Cloudflare. Publication waits for both platform builds.
 - A stop button next to the listening waveform ends the question and transcribes what was said.
 - A **Listen for a follow-up after each reply** switch in voice settings.
@@ -75,7 +78,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10
 [0.1.0]: https://github.com/zjmdong/studypal/releases/tag/v0.1.0
