@@ -1,8 +1,12 @@
 name: Release
 
+# Tags build and publish the installer. Pushes to main build it too, without
+# publishing, which keeps the shared Rust cache warm for the next tag.
 on:
   push:
     tags: ["v*.*.*"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
   workflow_dispatch:
 
 permissions:
@@ -10,13 +14,19 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # Built by opencv-sdk.yml. Leave the hash empty to compile OpenCV here instead (slow).
+  OPENCV_SDK_TAG: deps-opencv-4.12.0
+  OPENCV_SDK_ASSET: opencv-sdk-4.12.0-win-x64.zip
+  OPENCV_SDK_SHA256: ""
 
 jobs:
   windows:
     name: Windows x64 installer
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -40,15 +50,30 @@ jobs:
       - name: Install pnpm
         run: npm install --global pnpm@9
 
-      - name: Cache models and OpenCV
+      - name: Download prebuilt OpenCV SDK
+        if: env.OPENCV_SDK_SHA256 != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:OPENCV_SDK_TAG --pattern $env:OPENCV_SDK_ASSET --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the OpenCV SDK' }
+          $zip = Join-Path $env:RUNNER_TEMP $env:OPENCV_SDK_ASSET
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $env:OPENCV_SDK_SHA256) { throw 'OpenCV SDK checksum mismatch' }
+          New-Item -ItemType Directory -Force local-data/native-build | Out-Null
+          Expand-Archive -Path $zip -DestinationPath local-data/native-build -Force
+
+      - name: Cache models
         uses: actions/cache@v4
         with:
-          path: |
-            local-data/models
-            local-data/native-build/sdk-small
-          key: native-${{ runner.os }}-${{ hashFiles('setup.ps1') }}
+          path: local-data/models
+          key: models-${{ runner.os }}-${{ hashFiles('setup.ps1') }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          # Tag runs can read caches from main but not share theirs, so only main saves.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build installer
         shell: pwsh
@@ -73,6 +98,7 @@ jobs:
         with:
           name: StudyPal-windows-x64
           path: dist/*
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/')
