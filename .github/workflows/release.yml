@@ -20,7 +20,7 @@ env:
   # Built by opencv-sdk.yml. Leave the hash empty to compile OpenCV here instead (slow).
   OPENCV_SDK_TAG: deps-opencv-4.12.0
   OPENCV_SDK_ASSET: opencv-sdk-4.12.0-win-x64.zip
-  OPENCV_SDK_SHA256: ""
+  OPENCV_SDK_SHA256: a35fbdfd2442c2e3d62550816e4670446678644260ee60c2bc5ece8f4dc2eeb4
 
 jobs:
   windows:
@@ -67,7 +67,9 @@ jobs:
         id: models
         uses: actions/cache@v4
         with:
-          path: local-data/models
+          path: |
+            local-data/models
+            local-data/native-build/sherpa-onnx-*-lib
           key: models-${{ runner.os }}-${{ hashFiles('setup.ps1') }}
 
       - name: Prepare models on a cache miss

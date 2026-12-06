@@ -68,6 +68,22 @@ if (!(Test-Path -LiteralPath $dll)) {
     Run $cmake @('--build',"$cache/obj-small",'--config','Release','--target','INSTALL','--parallel','6')
 }
 if ($OpenCvOnly) { return }
+# sherpa-onnx native libraries. Pinned and unpacked outside target/ so builds that reuse a
+# cached target/ (whose build-script side effects are gone) still find them.
+$sherpa = 'sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib'
+$sherpaLib = Join-Path $cache "$sherpa/lib"
+if (!(Test-Path -LiteralPath "$sherpaLib/sherpa-onnx-c-api.lib")) {
+    Fetch "$cache/$sherpa.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$sherpa.tar.bz2" '61a0b0371b54554c65068f994c83de482e78928fa9d0b7dfb7c35a451595e7fb'
+    if ($sevenZip) {
+        Run $sevenZip.Source @('e','-y','-bso0',"-o$cache","$cache/$sherpa.tar.bz2")
+        Run $sevenZip.Source @('x','-y','-bso0',"-o$cache","$cache/$sherpa.tar")
+        [IO.File]::Delete("$cache/$sherpa.tar")
+    } else {
+        Push-Location -LiteralPath $cache
+        try { Run (Join-Path $env:SystemRoot 'System32/tar.exe') @('-xf', "./$sherpa.tar.bz2") } finally { Pop-Location }
+    }
+}
+$env:SHERPA_ONNX_LIB_DIR = $sherpaLib
 $env:OPENCV_INCLUDE_PATHS="$sdk/include"
 $env:OPENCV_LINK_PATHS="$sdk/x64/vc17/lib"
 $env:OPENCV_LINK_LIBS='opencv_world4120'
@@ -81,6 +97,8 @@ if ($Package) {
 } else { Run cargo $arguments }
 $bin = Join-Path $PSScriptRoot "target/$mode"
 Copy-Item -Force -LiteralPath $dll -Destination $bin
+# Do not rely on the sherpa-onnx build script having copied these on this run.
+Copy-Item -Force -Path "$sherpaLib/*.dll" -Destination $bin
 if ($Test -or $Fixtures) {
     # Cargo can place test executables in a nested build directory. Windows
     # must resolve our ONNX Runtime beside the executable before its system copy.
