@@ -2,6 +2,7 @@
 set -euo pipefail
 # Use the current user's macOS temp directory, separate from all installed apps.
 temp=$(mktemp -d "${TMPDIR:-/tmp}/studypal-updater.XXXXXXXX")
+temp=$(cd "$temp" && pwd -P)
 trap 'rm -rf -- "$temp"' EXIT
 umask 077
 pnpm dlx @tauri-apps/cli@2.13.0 signer generate --ci --password "" --write-keys "$temp/disposable.key" > /dev/null

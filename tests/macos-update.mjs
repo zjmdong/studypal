@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {once} from "node:events";
-import {readFile} from "node:fs/promises";
+import {readFile, realpath} from "node:fs/promises";
 import {join} from "node:path";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 const run = promisify(execFile);
-const dir = process.argv[2];
+const dir = await realpath(process.argv[2]);
 const exe = join(dir,"StudyPal.app/Contents/MacOS/studypal");
 const v="0.1.12-test", file="StudyPal_"+v+"_aarch64.app.tar.gz";
 const bytes=await readFile(join(dir,file));
