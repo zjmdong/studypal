@@ -181,6 +181,17 @@ pub fn run() -> Result<()> {
                     }
                 }
                 "idle" => recorder.follow_until = 0.,
+                // The user tapped stop: transcribe what has been said so far.
+                "finish" => {
+                    if let Some((_, w)) = &mut mic {
+                        let started = recorder.started;
+                        if deliver(recorder.finish(now)?, &mut pointed_scene, || {
+                            scene(&camera, started, example)
+                        }) {
+                            w.reset();
+                        }
+                    }
+                }
                 "camera_on" | "camera_off" | "example" => {
                     drop(camera.take());
                     pointed_scene = None;
@@ -256,21 +267,36 @@ pub fn run() -> Result<()> {
                 emit("listening", json!({"wake":word}));
             }
         }
-        match recorder.feed(block, now)? {
-            Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
-            Some(audio::Event::Empty) => {
-                pointed_scene = None;
-                emit("empty", json!({}));
-            }
-            Some(audio::Event::Utterance(data, ms)) => {
-                emit(
-                    "utterance",
-                    json!({"wav":STANDARD.encode(data),"scene":pointed_scene.take().unwrap_or_else(||scene(&camera,recorder.started,example)),"endpoint_ms":ms}),
-                );
-                wake.reset();
-            }
-            None => {}
+        let started = recorder.started;
+        if deliver(recorder.feed(block, now)?, &mut pointed_scene, || {
+            scene(&camera, started, example)
+        }) {
+            wake.reset();
         }
     }
     Ok(())
+}
+
+/// Reports a recorder event. Returns true when an utterance was sent for transcription.
+fn deliver(
+    event: Option<audio::Event>,
+    pointed_scene: &mut Option<Value>,
+    scene: impl FnOnce() -> Value,
+) -> bool {
+    match event {
+        Some(audio::Event::Listening) => emit("listening", json!({"wake":"follow"})),
+        Some(audio::Event::Empty) => {
+            *pointed_scene = None;
+            emit("empty", json!({}));
+        }
+        Some(audio::Event::Utterance(data, ms)) => {
+            emit(
+                "utterance",
+                json!({"wav":STANDARD.encode(data),"scene":pointed_scene.take().unwrap_or_else(scene),"endpoint_ms":ms}),
+            );
+            return true;
+        }
+        None => {}
+    }
+    false
 }

@@ -261,6 +261,8 @@ const english = {
   "中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。":
     "Use 1–12 Chinese characters or 1–5 English words for a wake word.",
   聆听中: "Listening",
+  停止聆听并识别: "Stop listening and transcribe",
+  回答后自动聆听追问: "Listen for a follow-up after each reply",
   "本机存储不可用，本次对话仍可查看。":
     "Local storage is unavailable. This chat is still open.",
   设置已保存: "Settings saved",

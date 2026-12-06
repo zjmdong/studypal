@@ -402,11 +402,29 @@ pub struct Recorder {
     pub started: f64,
     after: f64,
     last: Option<f64>,
+    strong: f64,
     pub follow_until: f64,
     noise: f32,
     voices: u8,
+    strongs: u8,
+    // Rolling block energies. Their minimum is the noise floor: pauses between syllables
+    // reach it even under steady noise, so loud fans or music do not count as speech.
+    recent: VecDeque<f32>,
+    short: f32,
+    talk: f32,
+    peak: f32,
     vad: Vad,
 }
+// Tuned against speech mixed with white, pink, mains hum, music, keyboard and
+// background-talk noise at 3–25 dB below the talker.
+const FLOOR_BLOCKS: usize = 50;
+const FLOOR_MARGIN: f32 = 3.;
+const PEAK_RATIO: f32 = 0.3;
+const PEAK_DECAY: f32 = 0.98;
+const TALK_DROP: f32 = 0.25;
+const SILENCE: f64 = 0.56;
+const QUIET_TAIL: f64 = 1.5;
+const LONGEST: f64 = 28.;
 impl Recorder {
     pub fn new() -> Self {
         Self {
@@ -415,9 +433,15 @@ impl Recorder {
             started: 0.,
             after: 0.,
             last: None,
+            strong: 0.,
             follow_until: 0.,
             noise: 0.0015,
             voices: 0,
+            strongs: 0,
+            recent: VecDeque::new(),
+            short: 0.,
+            talk: 0.,
+            peak: 0.,
             vad: Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::Aggressive),
         }
     }
@@ -430,6 +454,20 @@ impl Recorder {
         self.after = now + if keyword { 0.25 } else { 0. };
         self.last = None;
         self.follow_until = 0.;
+        self.voices = 0;
+        self.strongs = 0;
+        self.talk = 0.;
+        self.peak = 0.;
+    }
+    /// Ends the current recording now, as if the speaker had stopped.
+    pub fn finish(&mut self, now: f64) -> Result<Option<Event>> {
+        let Some(clip) = self.clip.take() else {
+            return Ok(None);
+        };
+        if self.last.is_none() && now - self.started < 0.3 {
+            return Ok(Some(Event::Empty));
+        }
+        Ok(Some(Event::Utterance(encode_wav(clip)?, 0)))
     }
     pub fn feed(&mut self, block: Samples, now: f64) -> Result<Option<Event>> {
         if self.history.len() == 70 {
@@ -437,21 +475,23 @@ impl Recorder {
         }
         self.history.push_back(block);
         let e = energy(&block);
+        if self.recent.len() == FLOOR_BLOCKS {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(e);
+        // About 300 ms of smoothed power, to tell the talker from quieter background voices.
+        self.short += 0.064 * (e * e - self.short);
         let speech = self
             .vad
             .is_voice_segment(&block.map(|v| ((2. * v).clamp(-1., 1.) * 32767.) as i16))
             .unwrap_or(false);
-        let voiced = speech
-            && e > if self.recording() {
-                0.0012f32.max(self.noise * 0.85)
-            } else {
-                0.0017f32.max(self.noise * 1.55)
-            };
-        self.voices = ((self.voices << 1) | voiced as u8) & 7;
         let Some(clip) = &mut self.clip else {
+            let voiced = speech && e > 0.0017f32.max(self.noise * 1.55);
+            self.voices = ((self.voices << 1) | voiced as u8) & 7;
             if now < self.follow_until && voiced && self.voices.count_ones() >= 2 {
                 self.arm(now, false);
                 self.last = Some(now);
+                self.strong = now;
                 return Ok(Some(Event::Listening));
             }
             if !speech {
@@ -460,8 +500,31 @@ impl Recorder {
             return Ok(None);
         };
         clip.push(block);
-        if voiced && now >= self.after {
-            self.last = Some(now)
+        let floor = self.recent.iter().copied().fold(f32::MAX, f32::min);
+        let voiced =
+            speech && e > 0.0012f32.max(floor * FLOOR_MARGIN) && e > self.peak * PEAK_RATIO;
+        let strong = voiced && self.short > TALK_DROP * self.talk;
+        if voiced {
+            self.peak = e.max(self.peak * PEAK_DECAY);
+            // Follow the talker's level, but not down to a quieter background voice.
+            if self.short > 0.5 * self.talk {
+                self.talk = if self.talk == 0. {
+                    self.short
+                } else {
+                    self.talk + 0.03 * (self.short - self.talk)
+                };
+            }
+        }
+        self.voices = ((self.voices << 1) | voiced as u8) & 7;
+        self.strongs = ((self.strongs << 1) | strong as u8) & 7;
+        if self.voices.count_ones() >= 2 && now >= self.after {
+            if self.last.is_none() {
+                self.strong = now;
+            }
+            self.last = Some(now);
+        }
+        if self.strongs.count_ones() >= 2 && now >= self.after {
+            self.strong = now;
         }
         let Some(last) = self.last else {
             if now - self.started >= 6. {
@@ -470,28 +533,34 @@ impl Recorder {
             }
             return Ok(None);
         };
-        if now - last < 0.56 && now - self.started < 28. {
+        // Stop after a short silence, or a longer stretch with only quieter voices left.
+        if now - last < SILENCE && now - self.strong < QUIET_TAIL && now - self.started < LONGEST {
             return Ok(None);
         }
-        let mut out = Cursor::new(Vec::new());
-        let mut w = hound::WavWriter::new(
-            &mut out,
-            hound::WavSpec {
-                channels: 1,
-                sample_rate: RATE,
-                bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
-            },
-        )?;
-        for block in self.clip.take().unwrap() {
-            for sample in block {
-                w.write_sample((sample.clamp(-1., 1.) * 32767.) as i16)?
-            }
-        }
-        w.finalize()?;
+        let clip = self.clip.take().unwrap();
         Ok(Some(Event::Utterance(
-            out.into_inner(),
+            encode_wav(clip)?,
             ((now - last) * 1000.).round() as u64,
         )))
     }
+}
+
+fn encode_wav(clip: Vec<Samples>) -> Result<Vec<u8>> {
+    let mut out = Cursor::new(Vec::new());
+    let mut w = hound::WavWriter::new(
+        &mut out,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    for block in clip {
+        for sample in block {
+            w.write_sample((sample.clamp(-1., 1.) * 32767.) as i16)?
+        }
+    }
+    w.finalize()?;
+    Ok(out.into_inner())
 }

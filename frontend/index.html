@@ -315,6 +315,14 @@
               </div>
               <div hidden id="listen-layer">
                 <canvas aria-hidden="true" id="voice-wave"></canvas>
+                <md-icon-button
+                  aria-label="停止聆听并识别"
+                  id="stop-listening"
+                  title="停止聆听并识别"
+                  type="button"
+                >
+                  <i data-icon="close"></i>
+                </md-icon-button>
               </div>
               <div hidden id="drop-layer">
                 <i data-icon="plus"></i>
@@ -560,6 +568,10 @@
             </div>
             <p id="wake-training-note" class="section-note" role="status"></p>
             <div id="wake-profiles" hidden></div>
+            <label class="setting">
+              <span>回答后自动聆听追问</span>
+              <md-switch aria-label="回答后自动聆听追问" name="followUp"></md-switch>
+            </label>
             <label class="setting">
               <span>音色</span>
               <md-outlined-select

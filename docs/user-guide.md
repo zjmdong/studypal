@@ -97,7 +97,8 @@ Keys are stored per service and per server origin in **Windows Credential Manage
 2. Place your worksheet under the camera. When the sheet is found you'll see its outline. Mount the camera above the desk looking down; about 0.6–0.7 m above the paper works well for a 1080p webcam.
 3. **Point and ask.** Hold your index finger still on a spot for **1.5 seconds**. A ring fills around your fingertip, turns green and you hear a chime — now just ask your question, e.g. *“Why can these cancel?”*.
 4. **Or use a wake word.** Say *“小派，这一步怎么来的？”* or *“Hey Pal, why is this step true?”*.
-5. When the answer has finished, you can ask a follow-up straight away without pointing or saying the wake word again.
+5. When you stop talking, StudyPal stops listening and transcribes your question. To finish sooner, click the **×** next to the waveform; what you have said so far is transcribed.
+6. To ask a follow-up right after an answer without pointing or saying the wake word again, turn on **Listen for a follow-up after each reply** in **Settings → Voice** (off by default).
 
 The full page and the fingertip crop are attached above your question in the conversation, so you can always see what the tutor looked at.
 

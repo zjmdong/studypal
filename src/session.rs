@@ -211,6 +211,7 @@ pub async fn sensor_command(
         "ask",
         "follow",
         "idle",
+        "finish",
         "camera_off",
         "camera_on",
         "mic_off",
