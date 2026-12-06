@@ -19,7 +19,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.1.12_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.13_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
