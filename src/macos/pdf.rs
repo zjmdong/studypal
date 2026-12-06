@@ -27,10 +27,19 @@ mod tests {
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>"),
         ];
+        // A landscape page shifted away from the origin, rotated clockwise for display.
+        // Only its bottom-left quarter is black.
+        let content = pages + 3;
         for _ in 0..pages {
-            objects
-                .push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1000 500] /Rotate 90 >>".into());
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [100 50 1100 550] /Rotate 90 /Contents {content} 0 R >>"
+            ));
         }
+        let ink = "0 g 100 50 500 250 re f";
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{ink}\nendstream",
+            ink.len()
+        ));
         let mut pdf = String::from("%PDF-1.4\n");
         let mut offsets = vec![];
         for (id, obj) in objects.iter().enumerate() {
@@ -61,7 +70,27 @@ mod tests {
                 .unwrap();
             let image =
                 imgcodecs::imdecode(&Vector::from_slice(&bytes), imgcodecs::IMREAD_COLOR).unwrap();
+            // 1000x500 points at 1.4x, shown upright as 700x1400 pixels.
             assert_eq!((image.cols(), image.rows()), (700, 1400));
+            // The page must fill the bitmap, and the bottom-left quarter of the
+            // unrotated page must end up in the top-left after a clockwise turn.
+            let luma = |x: i32, y: i32| {
+                let px = image.at_2d::<opencv::core::Vec3b>(y, x).unwrap();
+                px.0.iter().map(|&c| c as u32).sum::<u32>() / 3
+            };
+            for (x, y) in [(6, 6), (344, 694), (175, 350)] {
+                assert!(luma(x, y) < 60, "expected ink at {x},{y}");
+            }
+            for (x, y) in [
+                (694, 6),
+                (6, 1393),
+                (694, 1393),
+                (525, 1050),
+                (360, 350),
+                (175, 710),
+            ] {
+                assert!(luma(x, y) > 200, "expected paper at {x},{y}");
+            }
         }
         assert!(render(&document(7))
             .unwrap_err()

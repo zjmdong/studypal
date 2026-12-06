@@ -146,11 +146,13 @@ char *sp_pdf(const uint8_t *bytes, size_t len) {
             CGPDFPageRef page = [document pageAtIndex:i].pageRef;
             if (!page) return NULL;
             CGRect box = CGPDFPageGetBoxRect(page,kCGPDFCropBox);
-            BOOL sideways = CGPDFPageGetRotationAngle(page) % 180 != 0;
+            int rotation = ((CGPDFPageGetRotationAngle(page) % 360) + 360) % 360;
+            BOOL sideways = rotation % 180 != 0;
             double w = sideways ? box.size.height : box.size.width;
             double h = sideways ? box.size.width : box.size.height;
             if (!isfinite(w) || !isfinite(h) || w<=0 || h<=0) return strdup("PDF 页面尺寸无效");
-            double scale = fmin(2.0, 1400.0 / fmax(w,h));
+            // Same limits as the Windows renderer.
+            double scale = fmin(1.5, 1400.0 / fmax(w,h));
             NSInteger width = MAX(1,lround(w*scale)), height = MAX(1,lround(h*scale));
             NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
             CGContextRef ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap].CGContext;
@@ -158,7 +160,19 @@ char *sp_pdf(const uint8_t *bytes, size_t len) {
             CGRect target = CGRectMake(0,0,width,height);
             CGContextSetRGBFillColor(ctx,1,1,1,1);
             CGContextFillRect(ctx,target);
-            CGContextConcatCTM(ctx,CGPDFPageGetDrawingTransform(page,kCGPDFCropBox,target,0,true));
+            // CGPDFPageGetDrawingTransform never scales up, which would leave small pages
+            // floating in a white margin. Map the crop box to the full bitmap explicitly.
+            // The last CTM call applies first: move the crop box to the origin, apply the
+            // page's clockwise /Rotate, then scale to the bitmap.
+            double pw = box.size.width, ph = box.size.height;
+            CGContextScaleCTM(ctx, width / w, height / h);
+            switch (rotation) {
+                case 90: CGContextTranslateCTM(ctx, 0, pw); CGContextRotateCTM(ctx, -M_PI_2); break;
+                case 180: CGContextTranslateCTM(ctx, pw, ph); CGContextRotateCTM(ctx, M_PI); break;
+                case 270: CGContextTranslateCTM(ctx, ph, 0); CGContextRotateCTM(ctx, M_PI_2); break;
+            }
+            CGContextTranslateCTM(ctx, -box.origin.x, -box.origin.y);
+            CGContextClipToRect(ctx, box);
             CGContextDrawPDFPage(ctx,page);
             CGContextFlush(ctx);
             NSData *jpeg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor:@0.9}];
