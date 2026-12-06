@@ -18,7 +18,7 @@
 1. 从[最新版本](https://github.com/zjmdong/studypal/releases/latest)下载 `StudyPal_<版本>_x64-setup.exe`。
 2. 可选：用发布说明里的 SHA-256 校验文件：
    ```powershell
-   Get-FileHash .\StudyPal_0.1.10_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.1.11_x64-setup.exe -Algorithm SHA256
    ```
 3. 双击安装。安装程序需要管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时、纸面检测模型和双语唤醒模型，无需另外下载；只有极少数缺少 Microsoft Edge WebView2 的电脑会联网补装。
 
@@ -133,7 +133,9 @@ StudyPal 使用三项由你自己掌控的云端服务：
 
 打开 **设置 → 软件更新** 可查看当前版本、选择更新源或立即检查。自动检查在启动约十秒后进行，每 24 小时最多一次。实时学习结束后才会弹出更新说明，可选择 **立即更新**、**稍后** 或 **跳过此版本**。手动检查可以重新查看跳过的版本。
 
-下载时会显示来源和进度，可随时取消。某个源下载失败或签名无效时，应用会尝试另一个源。校验成功后，点击 **安装并重启**，在 Windows 提示时同意以管理员权限安装。0.1.10 及更早版本的用户需要先从 [Releases](https://github.com/zjmdong/studypal/releases) 手动安装首个支持自动更新的版本。
+下载时会显示来源和进度，可随时取消。某个源下载失败或签名无效时，应用会尝试另一个源。校验成功后，点击 **安装并重启**，在 Windows 提示时同意以管理员权限安装。
+
+使用 0.1.10 或更早版本，请先手动下载安装一次 [0.1.11](https://github.com/zjmdong/studypal/releases/tag/v0.1.11)。此后 StudyPal 就能在应用内自动检查新版本。
 
 ## 常见问题
 
