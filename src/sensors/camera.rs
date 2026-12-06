@@ -1,4 +1,6 @@
-use super::{dwell::Dwell, emit, vision, Apartment};
+#[cfg(windows)]
+use super::Apartment;
+use super::{dwell::Dwell, emit, vision};
 use anyhow::{bail, ensure, Context, Result};
 use opencv::{
     core::{Mat, Point, Point2f, Scalar, Size, Vector},
@@ -17,8 +19,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::{Media::MediaFoundation::*, System::Com::CoTaskMemFree};
 
+#[cfg(target_os = "macos")]
+pub use crate::native::camera_names as names;
+#[cfg(windows)]
 pub fn names() -> Result<Vec<String>> {
     let _apartment = Apartment::new()?;
     struct Media;
@@ -183,10 +189,12 @@ impl Drop for Camera {
     }
 }
 
-pub(super) fn open(
-    selected: &str,
-    video: &Option<PathBuf>,
-) -> Result<(videoio::VideoCapture, String)> {
+#[cfg(windows)]
+type Capture = videoio::VideoCapture;
+#[cfg(target_os = "macos")]
+use crate::native::Capture;
+
+pub(super) fn open(selected: &str, video: &Option<PathBuf>) -> Result<(Capture, String)> {
     if let Some(p) = video {
         // The repeatable fixtures are MJPEG AVI. MSMF does not reliably seek
         // back to frame zero at EOF on a short MJPEG stream.
@@ -197,38 +205,51 @@ pub(super) fn open(
         };
         ensure!(cap.is_opened()?, "无法打开回放文件");
         return Ok((
+            #[cfg(windows)]
             cap,
+            #[cfg(target_os = "macos")]
+            Capture::Replay(cap),
             p.file_name().unwrap_or_default().to_string_lossy().into(),
         ));
     }
-    let names = names()?;
-    let index = if selected.is_empty() {
-        names
-            .iter()
-            .position(|n| n.contains("C920"))
-            .or(Some(0))
-            .filter(|_| !names.is_empty())
-    } else {
-        names.iter().position(|n| n == selected)
-    }
-    .context("找不到所选摄像头")?;
-    // Negotiate the stream type once. Setting properties individually can
-    // restart a UVC device several times before the first frame arrives.
-    let params = Vector::from_slice(&[
-        videoio::CAP_PROP_FRAME_WIDTH,
-        1920,
-        videoio::CAP_PROP_FRAME_HEIGHT,
-        1080,
-        videoio::CAP_PROP_FPS,
-        30,
-    ]);
-    let cap = match videoio::VideoCapture::new_with_params(index as i32, videoio::CAP_MSMF, &params)
+    #[cfg(target_os = "macos")]
     {
-        Ok(cap) if cap.is_opened()? => cap,
-        _ => videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
-    };
-    ensure!(cap.is_opened()?, "无法打开摄像头 {}", names[index]);
-    Ok((cap, names[index].clone()))
+        crate::native::open_camera(selected)
+    }
+    #[cfg(windows)]
+    {
+        let names = names()?;
+        let index = if selected.is_empty() {
+            names
+                .iter()
+                .position(|n| n.contains("C920"))
+                .or(Some(0))
+                .filter(|_| !names.is_empty())
+        } else {
+            names.iter().position(|n| n == selected)
+        }
+        .context("找不到所选摄像头")?;
+        // Negotiate the stream type once. Setting properties individually can
+        // restart a UVC device several times before the first frame arrives.
+        let params = Vector::from_slice(&[
+            videoio::CAP_PROP_FRAME_WIDTH,
+            1920,
+            videoio::CAP_PROP_FRAME_HEIGHT,
+            1080,
+            videoio::CAP_PROP_FPS,
+            30,
+        ]);
+        let cap = match videoio::VideoCapture::new_with_params(
+            index as i32,
+            videoio::CAP_MSMF,
+            &params,
+        ) {
+            Ok(cap) if cap.is_opened()? => cap,
+            _ => videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
+        };
+        ensure!(cap.is_opened()?, "无法打开摄像头 {}", names[index]);
+        Ok((cap, names[index].clone()))
+    }
 }
 #[derive(Clone, Default)]
 struct Overlay {

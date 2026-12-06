@@ -123,6 +123,11 @@ impl Input {
             });
         }
         let host = cpal::default_host();
+        #[cfg(target_os = "macos")]
+        crate::native::permission(
+            false,
+            std::env::args().nth(1).as_deref() != Some("--sensors"),
+        )?;
         let device = if selected.is_empty() {
             host.default_input_device()
         } else {

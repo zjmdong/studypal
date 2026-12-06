@@ -362,8 +362,24 @@ Object.assign(english, {
   生成完成: "Generation complete",
   此回复没有耗时记录: "No timing was recorded for this reply.",
 });
+const isMac = navigator.platform.startsWith("Mac");
+Object.assign(english, {
+  "macOS 桌面版": "macOS desktop",
+  "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。": "DeepSeek is the default. Saving settings stores each service’s key in the macOS Keychain.",
+  "安装包已验证。安装后会重新打开 StudyPal。": "The update has been verified. StudyPal will reopen after installation.",
+  "请在系统设置 → 隐私与安全性 → 摄像头中允许 StudyPal。": "Allow StudyPal under System Settings → Privacy & Security → Camera.",
+  "请在系统设置 → 隐私与安全性 → 麦克风中允许 StudyPal。": "Allow StudyPal under System Settings → Privacy & Security → Microphone.",
+  "安装包缺少推理运行库": "The inference runtime is missing from the app bundle.",
+  "PDF 页面读取不完整": "The PDF page could not be read completely.",
+  "PDF 页面尺寸无效": "Invalid PDF page size.",
+});
+const platformCopy = isMac ? {
+  "Windows 桌面版": "macOS 桌面版",
+  "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 Windows 凭据管理器中。": "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。",
+} : {};
 let uiLanguage = "zh-CN";
 function tr(key, values) {
+  key = platformCopy[key] || key;
   const text =
     uiLanguage === "en" && Object.hasOwn(english, key) ? english[key] : key;
   return values

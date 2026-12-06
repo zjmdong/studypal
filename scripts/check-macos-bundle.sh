@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+dmg=$1
+version=$2
+mount=$(mktemp -d)
+trap 'hdiutil detach "$mount" -quiet || true; rmdir "$mount"' EXIT
+hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount" -quiet
+app="$mount/StudyPal.app"
+contents="$app/Contents"
+program="$contents/MacOS/studypal"
+codesign --verify --strict --deep --verbose=2 "$app"
+codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+for key in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+  /usr/libexec/PlistBuddy -c "Print :$key" "$contents/Info.plist"
+  for locale in en zh-Hans; do plutil -extract "$key" raw "$contents/Resources/$locale.lproj/InfoPlist.strings"; done
+done
+test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$contents/Info.plist")" = '13.0'
+for f in "$program" "$contents/Frameworks/"*.dylib; do
+  test "$(lipo -archs "$f")" = arm64
+  while read -r dep; do
+    case "$dep" in
+      /usr/lib/*|/System/Library/*) ;;
+      @rpath/*) test -f "$contents/Frameworks/${dep#@rpath/}" ;;
+      @executable_path/*) test -f "$contents/MacOS/${dep#@executable_path/}" ;;
+      *) echo "Unbundled dependency $dep in $f" >&2; exit 1 ;;
+    esac
+  done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
+  vtool -show-build "$f" | awk '/minos/ {seen++; if ($2+0 > 13) exit 1} END {if (!seen) exit 1}'
+done
+otool -l "$program" | grep -F '@executable_path/../Frameworks'
+models="$contents/Resources/models"
+for f in yolo_doc_v1 palm_detection_mediapipe_2023feb handpose_estimation_mediapipe_2023feb; do test -s "$models/$f.onnx"; done
+for f in en.phone tokens.txt {encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx; do
+  test -s "$models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/$f"
+done
+unset ORT_DYLIB_PATH DYLD_LIBRARY_PATH
+test "$("$program" --version)" = "StudyPal $version"
+"$program" --sensors --self-check

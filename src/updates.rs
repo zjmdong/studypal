@@ -66,10 +66,15 @@ fn update_error(error: tauri_plugin_updater::Error) -> String {
     }
 }
 
+#[cfg(windows)]
+const UPDATE_SUFFIX: &str = "x64-setup.exe";
+#[cfg(target_os = "macos")]
+const UPDATE_SUFFIX: &str = "aarch64.app.tar.gz";
+
 impl Source {
-    fn installer(&self, version: &str) -> Result<Url, String> {
+    fn installer(&self, version: &str, file_suffix: &str) -> Result<Url, String> {
         self.releases
-            .join(&format!("v{version}/StudyPal_{version}_x64-setup.exe"))
+            .join(&format!("v{version}/StudyPal_{version}_{file_suffix}"))
             .map_err(|e| e.to_string())
     }
 
@@ -94,7 +99,7 @@ impl Source {
         let updater = builder.build().map_err(|e| e.to_string())?;
         let mut update = updater.check().await.map_err(update_error)?;
         if let Some(item) = &mut update {
-            if item.download_url != self.installer(&item.version)? {
+            if item.download_url != self.installer(&item.version, UPDATE_SUFFIX)? {
                 return Err("安装包地址与更新源不符".into());
             }
             item.timeout = Some(Duration::from_secs(180));
@@ -324,6 +329,7 @@ pub fn cancel_update(state: State<'_, Updates>) {
 
 #[tauri::command]
 pub async fn install_verified_update(
+    _app: AppHandle,
     state: State<'_, Updates>,
     sessions: State<'_, Sessions>,
 ) -> Result<(), String> {
@@ -338,7 +344,11 @@ pub async fn install_verified_update(
             *active = None;
             result
         })
-        .await
+        .await?;
+    #[cfg(target_os = "macos")]
+    _app.restart();
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
 }
 
 #[cfg(test)]
@@ -367,17 +377,22 @@ mod tests {
             "https://dl-sp-cf.zjmdo.com/studypal/",
         ];
         for (source, prefix) in list.iter().zip(expected) {
-            let url = format!("{prefix}v0.1.11-test/StudyPal_0.1.11-test_x64-setup.exe");
-            let manifest: RemoteRelease = serde_json::from_value(serde_json::json!({
-                "version":"0.1.11-test", "notes":"Changes", "pub_date":"2026-12-05T12:00:00Z",
-                "platforms":{"windows-x86_64":{"signature":"encoded", "url":url}}
-            }))
-            .unwrap();
-            assert_eq!(
-                manifest.download_url("windows-x86_64").unwrap(),
-                &source.installer("0.1.11-test").unwrap()
-            );
-            assert_eq!(manifest.signature("windows-x86_64").unwrap(), "encoded");
+            for (platform, suffix) in [
+                ("windows-x86_64", "x64-setup.exe"),
+                ("darwin-aarch64", "aarch64.app.tar.gz"),
+            ] {
+                let url = format!("{prefix}v0.1.11-test/StudyPal_0.1.11-test_{suffix}");
+                let manifest: RemoteRelease = serde_json::from_value(serde_json::json!({
+                    "version":"0.1.11-test", "notes":"Changes", "pub_date":"2026-12-05T12:00:00Z",
+                    "platforms":{(platform):{"signature":"encoded","url":url}}
+                }))
+                .unwrap();
+                assert_eq!(
+                    manifest.download_url(platform).unwrap(),
+                    &source.installer("0.1.11-test", suffix).unwrap()
+                );
+                assert_eq!(manifest.signature(platform).unwrap(), "encoded");
+            }
         }
     }
 }

@@ -1,16 +1,30 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod chat;
 mod cloud;
+#[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
 mod math_speech;
 mod options;
+#[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
 mod sensors;
 mod session;
 mod updates;
 use tauri::Manager;
 
+#[cfg(target_os = "macos")]
+#[path = "macos/native.rs"]
+mod native;
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!(
+            "StudyPal {}",
+            tauri::generate_context!().package_info().version
+        );
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--list-devices") {
         match sensors::devices() {
             Ok(list) => println!("{list}"),
@@ -30,6 +44,7 @@ fn main() {
     }
     let mut context = tauri::generate_context!();
     if sensors::lab::enabled() {
+        #[cfg(windows)]
         std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
         context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("cv-lab.html".into());
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();

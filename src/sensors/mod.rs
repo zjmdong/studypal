@@ -21,8 +21,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+#[cfg(windows)]
 pub struct Apartment(bool);
+#[cfg(windows)]
 impl Apartment {
     pub fn new() -> Result<Self> {
         match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
@@ -32,6 +35,7 @@ impl Apartment {
         }
     }
 }
+#[cfg(windows)]
 impl Drop for Apartment {
     fn drop(&mut self) {
         if self.0 {
@@ -40,6 +44,10 @@ impl Drop for Apartment {
     }
 }
 fn models() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = crate::native::contents() {
+        return contents.join("Resources/models");
+    }
     if cfg!(debug_assertions) {
         crate::chat::root().join("local-data/models")
     } else {
@@ -60,8 +68,15 @@ pub fn emit(kind: &str, mut body: Value) {
 }
 pub fn run() -> Result<()> {
     // Set before OpenCV starts Media Foundation or launches capture threads.
+    #[cfg(windows)]
     std::env::set_var("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0");
     opencv::core::set_num_threads(3)?;
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(2).as_deref() == Some("--self-check") {
+        vision::Flow::new()?;
+        audio::Keywords::new("小派", "Hey Pal", "")?;
+        return Ok(());
+    }
     let mut args = std::env::args().skip(2);
     let mut opts = HashMap::new();
     while let Some(flag) = args.next() {
