@@ -88,7 +88,10 @@ class AppUpdates {
   }
   fail(err) {
     this.result = "更新失败 · {detail}";
-    this.detail = uiError(err);
+    this.detail = String(err).split(" · ").map(part => {
+      const source = /^(\w+): (.+)$/.exec(part);
+      return source ? source[1] + ": " + uiError(source[2]) : uiError(part);
+    }).join(" · ");
     this.paint();
   }
   async download() {

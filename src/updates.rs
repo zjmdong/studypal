@@ -46,6 +46,26 @@ fn ordered(mut list: Vec<Source>, preferred: &str) -> Vec<Source> {
     list
 }
 
+fn update_error(error: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    match error {
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::MissingSignedVersion
+        | Error::SignedVersionMismatch { .. } => "安装包签名或签名版本无效".into(),
+        Error::Reqwest(e) if e.is_timeout() => "连接更新源超时".into(),
+        Error::Reqwest(e) if e.is_connect() => "无法连接更新源".into(),
+        Error::ReleaseNotFound | Error::Serialization(_) => "更新清单不可用".into(),
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => "没有适用的安装包".into(),
+        Error::Network(message) => message
+            .strip_prefix("Download request failed with status: ")
+            .map(|s| format!("HTTP {s}"))
+            .unwrap_or(message),
+        other => other.to_string(),
+    }
+}
+
 impl Source {
     fn installer(&self, version: &str) -> Result<Url, String> {
         self.releases
@@ -60,17 +80,22 @@ impl Source {
             .map_err(|e| e.to_string())?
             .timeout(Duration::from_secs(8));
         // Apply to the entire redirect chain, including GitHub's asset CDN.
-        let https_only = true;
+        let builder = builder.configure_client(|client| client.https_only(true));
         #[cfg(debug_assertions)]
-        let https_only = https_only && self.manifest.scheme() == "https";
-        let updater = builder
-            .configure_client(move |client| client.https_only(https_only))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut update = updater.check().await.map_err(|e| e.to_string())?;
+        let builder = if self.manifest.scheme() == "http" {
+            builder.configure_client(|client| {
+                client
+                    .no_proxy()
+                    .redirect(updater_http::redirect::Policy::none())
+            })
+        } else {
+            builder
+        };
+        let updater = builder.build().map_err(|e| e.to_string())?;
+        let mut update = updater.check().await.map_err(update_error)?;
         if let Some(item) = &mut update {
             if item.download_url != self.installer(&item.version)? {
-                return Err("Unexpected installer URL".into());
+                return Err("安装包地址与更新源不符".into());
             }
             item.timeout = Some(Duration::from_secs(180));
         }
@@ -120,7 +145,7 @@ pub fn set_update_settings(
     settings: UpdateSettings,
 ) -> Result<(), String> {
     if settings.source != "auto" && !sources()?.iter().any(|s| s.id == settings.source) {
-        return Err("Unknown update source".into());
+        return Err("未知更新源".into());
     }
     *state.settings.lock().unwrap() = settings;
     Ok(())
@@ -217,7 +242,7 @@ async fn download(app: &AppHandle, offer: &Offer) -> Result<(Update, Vec<u8>), S
             match source.check(app).await {
                 Ok(Some(item)) if item.version == offer.update.version => item,
                 Ok(_) => {
-                    errors.push(format!("{}: version unavailable", source.id));
+                    errors.push(format!("{}: 该源缺少此版本", source.id));
                     continue;
                 }
                 Err(e) => {
@@ -242,7 +267,7 @@ async fn download(app: &AppHandle, offer: &Offer) -> Result<(Update, Vec<u8>), S
             .await;
         match result {
             Ok(bytes) => return Ok((update, bytes)),
-            Err(error) => errors.push(format!("{}: {error}", source.id)),
+            Err(error) => errors.push(format!("{}: {}", source.id, update_error(error))),
         }
     }
     Err(errors.join(" · "))
@@ -309,7 +334,7 @@ pub async fn install_verified_update(
                 .as_ref()
                 .and_then(|t| t.verified.as_ref())
                 .ok_or("更新信息已过期")?;
-            let result = update.install(bytes).map_err(|e| e.to_string());
+            let result = update.install(bytes).map_err(update_error);
             *active = None;
             result
         })

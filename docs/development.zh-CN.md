@@ -105,11 +105,16 @@ pnpm build
 
 ## 发布流程
 
-1. 修改 `Cargo.toml` 中的 `version`（运行 `cargo check` 同步 `Cargo.lock`）。
-2. 提交到 `dev` 并验证，然后快进合并到 `main`。
-3. 推送 `vX.Y.Z` 标签。[发布工作流](../.github/workflows/release.yml) 会在 Windows 运行器上构建安装包、计算 SHA-256 并发布 GitHub Release。
+1. 同步修改 `Cargo.toml` 和 `Cargo.lock` 的版本，在 `docs/releases/vX.Y.Z.md` 编写中英文更新说明，通过 PR 合并到 `main`。
+2. 在 **Actions → Release → Run workflow** 选择分支。勾选 `test_signing` 后，工作流会用内置公钥校验安装包，可在 Actions 产物里检查两份更新清单。普通手动构建和 `main` 构建只输出安装包与校验和。
+3. 准备正式发布时推送对应的 `vX.Y.Z` 标签。工作流先向草稿上传安装包、分离签名、校验和及 GitHub 更新清单，再公开 Release。签名中的版本号必须与清单一致。在 Actions Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。本机运行 `.\setup.ps1 -Package` 时可不提供签名密钥。
+4. 如需启用 R2 镜像，创建 bucket（建议名称 `studypal-downloads`），绑定公开域名 `dl-sp-cf.zjmdo.com`，并生成仅作用于该 bucket 的对象读写凭据。在仓库 Variables 中设置 `R2_ACCOUNT_ID`、`R2_BUCKET`，在 Secrets 中设置 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。标签发布会先将长期缓存的文件上传到 `studypal/vX.Y.Z/`，最后替换禁止缓存的 `studypal/latest.json`。镜像不可用时会在 Actions 中显示警告。手动运行工作流仅上传 Actions 产物。
 
-每次向 `main` 推送代码时，同一个工作流也会构建一次（不发布），让共享的 Rust 缓存保持最新，这样打标签后的构建约 15 分钟完成。工作流不再编译 OpenCV，而是下载预发布版本 `deps-opencv-4.12.0` 中预编译好的 SDK。修改 `setup.ps1` 里的 OpenCV 版本或编译参数后，需要手动运行 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml)，并把运行摘要里的 SHA-256 填到 `release.yml` 的 `OPENCV_SDK_SHA256`。
+下载源统一在 `src/update_sources.json` 定义。在仓库根目录运行 `node scripts/update-manifests.mjs <安装包路径> X.Y.Z <输出目录>` 可验证同目录的签名并生成双源清单。测试自动更新请在独立构建中使用一次性公钥，将 debug 客户端的 `STUDYPAL_UPDATE_ENDPOINT` 设为逗号分隔的两个本机清单地址。正式构建仅接受 HTTPS。
+
+`main` 构建会更新共享的 Rust 缓存。`release.yml` 中的 `OPENCV_SDK_SHA256` 有值时，工作流下载并校验 `deps-opencv-4.12.0` 上的 SDK；留空时从源码编译 OpenCV。更改 OpenCV 版本或编译参数后，通过 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml) 刷新 SDK，并在配置中填入摘要里的 SHA-256。
+
+双源端到端测试使用内置一次性公钥的 0.1.10 debug 客户端和与其匹配签名的 0.1.11-test NSIS 安装包。请在临时工作区构建这两个版本，将 `STUDYPAL_TEST_EXE` 指向 debug 客户端，`STUDYPAL_TEST_INSTALLER` 指向测试安装包。生成常规回放样本后运行 `node tests/smoke.mjs updates`，脚本会启动两个回环 HTTP 服务，通过真实 WebView 验证下载、签名和安装确认，在 Windows 请求提权前结束。测试后删除一次性密钥。
 
 ## 代码风格
 

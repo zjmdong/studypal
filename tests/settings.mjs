@@ -26,6 +26,7 @@ export async function settingsChecks(evaluate, until, cdp) {
   await evaluate("settings.tab('updates')");
   assert.ok(await evaluate("!document.querySelector('[data-page=updates]').hidden && settings.controls.updateAutomatic.selected && settings.controls.updateSource.value==='auto'"));
   assert.equal(await evaluate("id('update-version').textContent"), await evaluate("window.__TAURI__.app.getVersion()"));
+  assert.ok(await evaluate("id('check-update').matches(':defined') && !!id('check-update').shadowRoot"));
   await evaluate("id('close-settings').click()");
   await wait("!id('settings').open");
   await evaluate("deviceList={camera:['stale camera for test'],microphone:[]}");

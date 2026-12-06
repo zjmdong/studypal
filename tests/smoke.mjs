@@ -9,6 +9,7 @@ import { writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
 import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
+import { updateChecks, updateFixtures } from "./updates.mjs";
 import { providerChecks } from "./providers.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
@@ -29,6 +30,7 @@ assert(
     "text",
     "devices",
     "settings",
+    "updates",
     "providers",
     "lab",
     "fps",
@@ -44,12 +46,17 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (["settings", "workspace", "providers"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
+const mirrors = lang === "updates" ? await updateFixtures(process.env.STUDYPAL_TEST_INSTALLER) : [];
+if (mirrors.length) {
+  env.STUDYPAL_UPDATE_ENDPOINT = mirrors.map(m => m.origin + "/latest.json").join(",");
+  env.WEBVIEW2_USER_DATA_FOLDER = await mkdtemp(resolve(dir, "update-webview-"));
+}
+if (["settings", "workspace", "providers", "updates"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
 if (!["hardware", "devices", "text", "fps"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
-      (["workspace", "interface", "lab"].includes(lang)
+      (["workspace", "interface", "lab", "updates"].includes(lang)
         ? "quiet"
         : lang === "follow"
           ? "zh"
@@ -178,6 +185,8 @@ try {
     await trainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV, cdp);
   } else if (lang === "training-zh") {
     await chineseTrainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV);
+  } else if (lang === "updates") {
+    await updateChecks(evaluate, until, mirrors);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
   } else if (lang === "providers") {
@@ -423,6 +432,7 @@ try {
   }
   throw err;
 } finally {
+  for (const mirror of mirrors) await mirror.stop();
   if (ws?.readyState === 1) {
     ws.send(JSON.stringify({ id: ++id, method: "Page.close" }));
     ws.close();
