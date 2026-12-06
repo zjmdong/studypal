@@ -141,6 +141,11 @@ if ($Package) {
     $config = @{ bundle=@{ active=$true; targets=@('nsis'); publisher='StudyPal'; resources=$resources;
         windows=@{ webviewInstallMode=@{type='downloadBootstrapper';silent=$true};
         nsis=@{ compression='lzma'; languages=@('SimpChinese','English');installerIcon='icons/icon.ico' } } } }
+    if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+        $config.bundle.createUpdaterArtifacts = $true
+    } else {
+        Write-Warning 'No updater signing key. Building the regular Windows installer.'
+    }
     $overlay=Join-Path $cache 'installer.json'
     [IO.File]::WriteAllText($overlay,($config | ConvertTo-Json -Depth 8))
     Run pnpm.cmd @('dlx','@tauri-apps/cli@2.13.0','bundle','--config',$overlay,'--bundles','nsis')

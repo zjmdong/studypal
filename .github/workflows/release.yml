@@ -8,12 +8,17 @@ on:
     branches: [main]
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
   workflow_dispatch:
+    inputs:
+      test_signing:
+        description: Sign and verify the Actions artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.test_signing || false }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -25,13 +30,19 @@ env:
 jobs:
   windows:
     name: Windows x64 installer
+    # Serialize tag publishers so one tag cannot prune while another changes latest.json.
+    concurrency:
+      group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'studypal-tag-publication' || format('studypal-build-{0}', github.run_id) }}
+      queue: max
     runs-on: windows-2022
     timeout-minutes: 90
+    env:
+      SIGN_UPDATE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing) }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check version matches tag
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -46,6 +57,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - name: Test R2 retention with a simulated bucket
+        run: node --test tests/r2-retention.mjs
 
       - name: Install pnpm
         run: npm install --global pnpm@9
@@ -86,7 +100,11 @@ jobs:
 
       - name: Build installer
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
+          if ($env:SIGN_UPDATE -eq 'true' -and !$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing updater signing key' }
           $env:LIBCLANG_PATH = Join-Path $env:LLVM_PATH 'bin'
           .\setup.ps1 -Package
 
@@ -100,6 +118,12 @@ jobs:
           Copy-Item $installer.FullName dist/
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($installer.Name)" | Out-File -Encoding ascii "dist/$($installer.Name).sha256"
+          if ($env:SIGN_UPDATE -eq 'true') {
+            Copy-Item "$($installer.FullName).sig" dist/
+            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            node scripts/update-manifests.mjs $installer.FullName $version dist
+            if ($LASTEXITCODE) { throw 'Updater self-check failed' }
+          }
           "name=$($installer.Name)" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
 
@@ -110,7 +134,7 @@ jobs:
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,4 +144,42 @@ jobs:
           $fence = '```'
           $lines = @($body.TrimEnd(), '', '---', '', 'SHA-256 (${{ steps.collect.outputs.name }}):', '', $fence, '${{ steps.collect.outputs.sha256 }}', $fence)
           $lines -join "`n" | Out-File -Encoding utf8 release-notes.md
-          gh release create "${{ github.ref_name }}" dist/* --title "StudyPal ${{ github.ref_name }}" --notes-file release-notes.md --verify-tag
+          $tag = $env:GITHUB_REF_NAME
+          $draft = gh release view $tag --json isDraft --jq '.isDraft' 2>$null
+          if ($LASTEXITCODE) {
+            gh release create $tag --draft --title "StudyPal $tag" --notes-file release-notes.md --verify-tag
+            if ($LASTEXITCODE) { throw 'Could not create draft' }
+          } elseif ($draft -ne 'true') { throw 'This version is already published' }
+          $assets = @(Get-ChildItem dist -File | ForEach-Object FullName) + @('dist/github/latest.json')
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE) { throw 'Could not upload all release assets' }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE) { throw 'Could not publish the completed release' }
+
+      - name: Mirror published update to R2
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true
+        shell: pwsh
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          AWS_MAX_ATTEMPTS: 2
+        run: |
+          if (!$env:AWS_ACCESS_KEY_ID -or !$env:AWS_SECRET_ACCESS_KEY -or !$env:R2_ACCOUNT_ID -or !$env:R2_BUCKET) {
+            Write-Output '::warning::R2 mirror is not configured. GitHub download is available.'
+            exit 0
+          }
+          $endpoint = "https://$($env:R2_ACCOUNT_ID).r2.cloudflarestorage.com"
+          $common = @('--endpoint-url', $endpoint, '--region', 'auto', '--only-show-errors', '--cli-connect-timeout', '5', '--cli-read-timeout', '15')
+          $prefix = "s3://$($env:R2_BUCKET)/studypal"
+          foreach ($asset in Get-ChildItem dist -File) {
+            aws s3 cp $asset.FullName "$prefix/$env:GITHUB_REF_NAME/$($asset.Name)" @common --cache-control 'public, max-age=31536000, immutable'
+            if ($LASTEXITCODE) { Write-Output '::warning::R2 asset upload failed. Previous mirror manifest retained.'; exit 0 }
+          }
+          aws s3 cp dist/cloudflare/latest.json "$prefix/latest.json" @common --content-type application/json --cache-control no-cache
+          if ($LASTEXITCODE) { Write-Output '::warning::R2 manifest upload failed. GitHub download is available.'; exit 0 }
+
+          node scripts/prune-r2-versions.mjs $env:R2_BUCKET $endpoint
+          if ($LASTEXITCODE) { Write-Output '::warning::R2 cleanup failed. The published update is available.'; exit 0 }

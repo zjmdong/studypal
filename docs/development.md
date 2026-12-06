@@ -105,11 +105,18 @@ This regenerates `frontend/vendor/*` and `LICENSES.txt`. Commit the result toget
 
 ## Releasing
 
-1. Bump `version` in `Cargo.toml` (and `Cargo.lock`, via `cargo check`).
-2. Commit to `dev`, verify, then fast-forward `main`.
-3. Push a tag `vX.Y.Z`. The [release workflow](../.github/workflows/release.yml) builds the installer on a Windows runner, computes its SHA-256 and publishes a GitHub Release.
+1. Update the version in `Cargo.toml` and `Cargo.lock`. Write bilingual notes in `docs/releases/vX.Y.Z.md` and merge the reviewed PR into `main`.
+2. To check the release pipeline, run **Actions → Release → Run workflow** on the branch. Turn on `test_signing` to verify the installer signature against the embedded public key and inspect the two source manifests in the Actions artifact. Ordinary main and manual builds produce the installer and checksum only.
+3. When ready to publish, push the matching `vX.Y.Z` tag. The workflow stages the installer, detached signature, checksum and GitHub manifest in a draft before publishing the release. The signed version must match the manifest. Configure `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` as Actions secrets. Locally, `.\setup.ps1 -Package` also works without a signing key.
+4. To enable the optional R2 mirror, create a bucket (suggested name `studypal-downloads`), connect `dl-sp-cf.zjmdo.com` as its public domain, and create an object read/write token scoped to that bucket. Set repository variables `R2_ACCOUNT_ID` and `R2_BUCKET` and secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Tag publishing uploads immutable assets to `studypal/vX.Y.Z/` before replacing `studypal/latest.json` with no-cache. An unavailable mirror produces a workflow warning. Manual workflows never write to the bucket.
 
-The same workflow also builds (without publishing) on every code push to `main`, which keeps the shared Rust cache warm so a tag build takes about 15 minutes. OpenCV is not compiled there: it comes from a prebuilt SDK attached to the `deps-opencv-4.12.0` pre-release. After changing the OpenCV version or flags in `setup.ps1`, run the [OpenCV SDK workflow](../.github/workflows/opencv-sdk.yml) by hand and copy the SHA-256 from its summary into `OPENCV_SDK_SHA256` in `release.yml`.
+After a successful R2 manifest upload, the tag workflow keeps the three newest stable `vX.Y.Z/` directories by numeric version and the version referenced by the bucket’s `studypal/latest.json`. A rollback can therefore retain four stable versions. The workflow logs the retained directories, successful deletions and any failures. Run `node --test tests/r2-retention.mjs` to exercise the rules against a simulated bucket.
+
+The source registry is `src/update_sources.json`. To reproduce manifest generation locally, run `node scripts/update-manifests.mjs <installer-path> X.Y.Z <output-dir>` from the repo root with the matching `.sig` beside the installer. For a local update test, use a separate build with a disposable public key and set `STUDYPAL_UPDATE_ENDPOINT` to two comma-separated loopback manifest URLs in the debug client. Release builds accept HTTPS only.
+
+Builds on `main` warm the shared Rust cache. If `OPENCV_SDK_SHA256` is set in `release.yml`, the workflow downloads and verifies the SDK attached to `deps-opencv-4.12.0`. With an empty hash it compiles OpenCV from source. After changing OpenCV or its build flags, refresh the SDK and pin the checksum from the [OpenCV SDK workflow](../.github/workflows/opencv-sdk.yml).
+
+For the dual-source smoke test, use a debug 0.1.10 client built with a disposable public key and a matching signed 0.1.11-test NSIS installer. Generate the two packages in a throwaway checkout so production configuration stays intact. Set `STUDYPAL_TEST_EXE` to the debug client and `STUDYPAL_TEST_INSTALLER` to the test installer, generate the normal replay fixtures, then run `node tests/smoke.mjs updates`. It starts both HTTP mirrors on loopback and exercises the real WebView, download verification and install confirmation. The test stops before Windows requests elevation. Delete the disposable key after the run.
 
 ## Code style
 

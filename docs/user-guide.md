@@ -9,6 +9,7 @@
 - [Wake words and voice](#wake-words-and-voice)
 - [Settings reference](#settings-reference)
 - [Privacy and your data](#privacy-and-your-data)
+- [Updates](#updates)
 - [Troubleshooting](#troubleshooting)
 - [Uninstall](#uninstall)
 
@@ -116,6 +117,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 | **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model |
 | **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
 | **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
+| **Software updates** | Automatic checks, preferred download source and manual update checks |
 | **About** | Version information |
 
 ## Privacy and your data
@@ -126,6 +128,12 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 - Wake-word training recordings are released right after verification.
 
 Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
+
+## Updates
+
+Open **Settings → Software updates** to see your version, choose a source, or check now. Automatic checks run about ten seconds after startup, at most once every 24 hours. StudyPal waits until a live session ends before showing the release notes. Choose **Update now**, **Later**, or **Skip this version**. A manual check lets you revisit a skipped version.
+
+The download shows its source and progress. You can cancel it or let StudyPal retry the other source if a download or signature check fails. After verification, choose **Install and restart** and approve the Windows administrator prompt. If you have 0.1.10 or earlier, install the first updater-enabled release manually from [Releases](https://github.com/zjmdong/studypal/releases).
 
 ## Troubleshooting
 

@@ -2,6 +2,13 @@
 
 All notable changes to StudyPal are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Signed Windows updates with GitHub and optional Cloudflare R2 download sources, automatic fallback, download progress and cancellation. Update prompts wait until the current live session ends.
+- Release workflow signing checks and per-source manifests, with an artifact-only signing rehearsal.
+
 ## [0.1.10] - 2026-12-05
 
 First open-source release under the Apache License 2.0.
@@ -41,5 +48,6 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.10...HEAD
 [0.1.10]: https://github.com/zjmdong/studypal/compare/v0.1.0...v0.1.10
 [0.1.0]: https://github.com/zjmdong/studypal/releases/tag/v0.1.0

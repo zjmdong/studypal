@@ -33,6 +33,17 @@ struct Running {
 }
 
 impl Sessions {
+    pub async fn while_idle(
+        &self,
+        install: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let running = self.0.lock().await;
+        if running.as_ref().is_some_and(|r| !r.job.is_finished()) {
+            return Err("请先结束实时学习".into());
+        }
+        install()
+    }
+
     pub async fn close(&self) {
         let mut lock = self.0.lock().await;
         if let Some(old) = lock.take() {

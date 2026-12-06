@@ -1026,6 +1026,18 @@ md-filled-icon-button > svg {
   justify-content: space-between;
   padding: 0 24px;
 }
+#update-dialog {
+  max-inline-size: min(560px, 92vw);
+}
+#update-dialog .rich-text {
+  max-block-size: 45vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#update-progress {
+  width: 100%;
+  accent-color: var(--md-sys-color-primary);
+}
 .settings-nav {
   display: flex;
   flex-direction: column;
