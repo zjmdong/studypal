@@ -27,12 +27,26 @@ Fetch "$models/yolo_doc_v1.onnx" 'https://huggingface.co/7rplus/pagescan-weights
 $kws = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 Fetch "$models/$kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$kws.tar.bz2" '68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6'
 $voiceFiles = @('en.phone','tokens.txt') + @('encoder','decoder','joiner' | ForEach-Object { "$_-epoch-13-avg-2-chunk-8-left-64.onnx" })
-# CI images also ship GNU tar, which can interpret a Windows drive letter as a remote host.
-Push-Location -LiteralPath $models
-try {
-    $archiveTool = Join-Path $env:SystemRoot 'System32/tar.exe'
-    Run $archiveTool (@('-xf', "./$kws.tar.bz2") + @($voiceFiles | ForEach-Object { "$kws/$_" }))
-} finally { Pop-Location }
+# The Windows Server 2022 runner's inbox tar hangs on this bzip2 archive.
+# Unpack both layers with 7-Zip when available. Desktop Windows also has bsdtar.
+$members = @($voiceFiles | ForEach-Object { "$kws/$_" })
+$sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+if ($sevenZip) {
+    $staging = New-Item -ItemType Directory (Join-Path $cache ([guid]::NewGuid().ToString()))
+    $tarball = Join-Path $staging.FullName "$kws.tar"
+    try {
+        Run $sevenZip.Source @('e','-y','-bso0',"-o$($staging.FullName)","$models/$kws.tar.bz2")
+        Run $sevenZip.Source (@('x','-y','-bso0',"-o$models",$tarball) + $members)
+    } finally {
+        [IO.File]::Delete($tarball)
+        [IO.Directory]::Delete($staging.FullName)
+    }
+} else {
+    Push-Location -LiteralPath $models
+    try {
+        Run (Join-Path $env:SystemRoot 'System32/tar.exe') (@('-xf', "./$kws.tar.bz2") + $members)
+    } finally { Pop-Location }
+}
 if ($ModelsOnly) { return }
 $source = Join-Path $cache 'opencv'
 $sdk = Join-Path $cache 'sdk-small'
