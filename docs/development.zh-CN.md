@@ -110,6 +110,8 @@ pnpm build
 3. 准备正式发布时推送对应的 `vX.Y.Z` 标签。工作流先向草稿上传安装包、分离签名、校验和及 GitHub 更新清单，再公开 Release。签名中的版本号必须与清单一致。在 Actions Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。本机运行 `.\setup.ps1 -Package` 时可不提供签名密钥。
 4. 如需启用 R2 镜像，创建 bucket（建议名称 `studypal-downloads`），绑定公开域名 `dl-sp-cf.zjmdo.com`，并生成仅作用于该 bucket 的对象读写凭据。在仓库 Variables 中设置 `R2_ACCOUNT_ID`、`R2_BUCKET`，在 Secrets 中设置 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。标签发布会先将长期缓存的文件上传到 `studypal/vX.Y.Z/`，最后替换禁止缓存的 `studypal/latest.json`。镜像不可用时会在 Actions 中显示警告。手动运行工作流仅上传 Actions 产物。
 
+R2 清单上传成功后，标签发布流程按主、次、补丁版本号保留最新的三个稳定版目录，并保留桶中 `studypal/latest.json` 实际指向的版本。回滚时可能保留四个稳定版。日志会列出保留、已删除和删除失败的目录。运行 `node --test tests/r2-retention.mjs` 可用模拟桶验证这些规则。
+
 下载源统一在 `src/update_sources.json` 定义。在仓库根目录运行 `node scripts/update-manifests.mjs <安装包路径> X.Y.Z <输出目录>` 可验证同目录的签名并生成双源清单。测试自动更新请在独立构建中使用一次性公钥，将 debug 客户端的 `STUDYPAL_UPDATE_ENDPOINT` 设为逗号分隔的两个本机清单地址。正式构建仅接受 HTTPS。
 
 `main` 构建会更新共享的 Rust 缓存。`release.yml` 中的 `OPENCV_SDK_SHA256` 有值时，工作流下载并校验 `deps-opencv-4.12.0` 上的 SDK；留空时从源码编译 OpenCV。更改 OpenCV 版本或编译参数后，通过 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml) 刷新 SDK，并在配置中填入摘要里的 SHA-256。
