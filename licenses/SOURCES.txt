@@ -8,6 +8,9 @@ The OpenCV build uses libjpeg-turbo, SoftFloat and zlib. Their notices are inclu
 YOLO document model, 7R+ GmbH, Apache-2.0
 https://huggingface.co/7rplus/pagescan-weights/tree/045db66468235bebc541a2ba3b78d201e3ec6252
 
+PP-LCNet_x1_0_doc_ori document orientation model, PaddlePaddle, Apache-2.0
+https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/tree/7330ab7039123e46af2dc03154b9969aa412c61d
+
 sherpa-onnx 2.0.3 and bilingual streaming keyword spotter
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models

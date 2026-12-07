@@ -66,6 +66,7 @@ fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
 pub struct LiveOptions {
     options: Options,
     camera: String,
+    resolution: String,
     microphone: String,
     camera_off: bool,
     mic_off: bool,
@@ -79,6 +80,14 @@ pub struct LiveOptions {
 #[tauri::command]
 pub async fn list_devices() -> Result<Value, String> {
     tokio::task::spawn_blocking(crate::sensors::devices)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_camera_modes(camera: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || crate::sensors::camera_modes(&camera))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -135,6 +144,8 @@ pub async fn start_session(
         &serde_json::to_string(&config.wake_profiles).map_err(|e| e.to_string())?,
         "--camera",
         &config.camera,
+        "--resolution",
+        &config.resolution,
         "--microphone",
         &config.microphone,
     ])

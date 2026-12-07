@@ -52,7 +52,7 @@ Models and the native build cache live in `local-data/`, which is git-ignored. L
 ## Configuration for development
 
 - **API key:** set `DEEPSEEK_API_KEY`, or save a key in **Settings → API**. Debug builds additionally read `DEEPSEEK_API_KEY=…` from `.env.local` or a bare key from `API_KEY.txt` in the repository root. Both files are git-ignored, and this lookup is compiled out of release builds.
-- **Camera rotation:** `STUDYPAL_CAMERA_ROTATION` = `0`, `90` (default), `180` or `270`.
+- **Camera rotation:** `STUDYPAL_CAMERA_ROTATION` = `0`, `90`, `180` or `270` fixes the rotation. Unset means automatic.
 - **Test inputs:** `STUDYPAL_TEST_WAV`, `STUDYPAL_TEST_FOLLOW_WAV` and `STUDYPAL_TEST_VIDEO` replace the microphone/camera with recorded files; they are used by the regression suite.
 
 ## Vision workbench

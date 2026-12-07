@@ -96,6 +96,8 @@ const english = {
   界面语言: "Language",
   默认摄像头: "Default camera",
   系统默认摄像头: "System default camera",
+  分辨率: "Resolution",
+  "（默认）": " (default)",
   默认麦克风: "Default microphone",
   系统默认麦克风: "System default microphone",
   "未能更新设备列表，重新打开设置可重试。": "Couldn’t update devices. Reopen settings to try again.",

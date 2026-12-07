@@ -3,7 +3,7 @@ const { invoke, Channel } = window.__TAURI__.core;
 const el = id => document.getElementById(id);
 const buttons = Array.from(document.querySelectorAll("nav button"));
 const captions = ["透视矫正", "手部关键点与食指指尖", "指尖局部图", "纸面准星与 ROI", "停留两秒后抓拍"];
-let mode = 0, rotation = 90, generation = 0, saved = "";
+let mode = 0, rotation = null, generation = 0, saved = "";
 async function select(i) {
   mode = i;
   buttons.forEach((button, index) => button.setAttribute("aria-pressed", String(index === i)));
@@ -30,7 +30,11 @@ async function start() {
   await invoke("lab_start", {camera: el("camera").value, events});
 }
 buttons.forEach((button, i) => button.onclick = () => select(i).catch(report));
-el("rotate").onclick = () => { rotation = (rotation + 90) % 360; select(mode).catch(report); };
+el("rotate").onclick = () => {
+  rotation = rotation === null ? 0 : rotation === 270 ? null : rotation + 90;
+  el("rotate").textContent = "纸面旋转：" + (rotation === null ? "自动" : rotation + "°");
+  select(mode).catch(report);
+};
 el("edges").onchange = () => select(mode).catch(report);
 el("folder").onclick = () => invoke("lab_folder").catch(report);
 el("camera").onchange = () => start().catch(report);

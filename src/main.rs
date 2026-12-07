@@ -93,6 +93,7 @@ fn main() {
             session::stop_session,
             session::sensor_command,
             session::list_devices,
+            session::list_camera_modes,
             sensors::enrollment::validate_wake_words,
             sensors::enrollment::train_wake_word,
             sensors::enrollment::cancel_wake_training,

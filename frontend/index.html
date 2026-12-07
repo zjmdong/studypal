@@ -98,6 +98,7 @@
               <i data-icon="camera"></i>
               纸面画面
             </h2>
+            <span class="timer" id="camera-mode"></span>
             <span class="timer" id="elapsed">00:00</span>
           </div>
           <div class="viewfinder" id="viewfinder">
@@ -425,6 +426,14 @@
                   <span slot="headline">系统默认摄像头</span>
                 </md-select-option>
               </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>分辨率</span>
+              <md-outlined-select
+                aria-label="分辨率"
+                id="camera-resolution"
+                menu-positioning="popover"
+              ></md-outlined-select>
             </label>
             <label class="setting">
               <span>默认麦克风</span>

@@ -1,4 +1,7 @@
-use super::hands;
+use super::{
+    hands,
+    orientation::{self, turned},
+};
 use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use opencv::{
@@ -66,6 +69,18 @@ fn sort_quad(mut q: Quad) -> Quad {
         .unwrap();
     q.rotate_left(start);
     q
+}
+/// Keeps each corner's identity when the page is detected again. Sorting by
+/// position alone picks another first corner near 45 degrees. Also returns how
+/// far the corners moved.
+fn align(q: Quad, old: Quad) -> (Quad, f32) {
+    (0..4)
+        .map(|turn| {
+            let q = turned(q, turn);
+            (q, (0..4).map(|i| dist(q[i], old[i])).sum::<f32>() / 4.)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
 }
 fn inside(q: Quad, p: Point2f) -> bool {
     (0..4).all(|i| cross(q[(i + 1) % 4] - q[i], p - q[i]) >= -0.5)
@@ -222,6 +237,9 @@ fn proposal(net: &mut ort::session::Session, frame: &Mat) -> Result<Option<Rect>
 }
 struct Paper {
     previous: Option<Quad>,
+    last: Option<(Quad, f64)>,
+    /// The current page could not be followed from the previous one.
+    fresh: bool,
     net: ort::session::Session,
     until: f64,
     proposal: Option<Rect>,
@@ -239,7 +257,10 @@ impl Paper {
         if let Some(old) = self.previous {
             if hint.is_none_or(|p| inside(old, p)) {
                 if let Some(q) = tracked(old.map(|p| p * s), &smooth, &edges)? {
-                    self.previous = Some(q.map(|p| p * (1. / s)));
+                    let q = q.map(|p| p * (1. / s));
+                    self.previous = Some(q);
+                    self.last = Some((q, now));
+                    self.fresh = false;
                     return Ok(self.previous);
                 }
             }
@@ -328,10 +349,21 @@ impl Paper {
                 }
             }
         }
+        if let Some(q) = &mut best {
+            self.fresh = true;
+            if let Some((old, _)) = self.last.filter(|(_, t)| now - t <= 1.) {
+                let (aligned, moved) = align(*q, old);
+                *q = aligned;
+                self.fresh = moved > 0.3 * area(old).sqrt();
+            }
+            self.last = Some((*q, now));
+        }
         self.previous = best;
         Ok(best)
     }
 }
+/// Square, so a page that turns can still be compared with itself.
+pub const SIGNATURE: i32 = 64;
 pub struct LabPage {
     pub plain: Mat,
     pub crop: Option<Mat>,
@@ -347,6 +379,8 @@ pub struct Snapshot {
     pub signature: Vec<u8>,
     pub edges: Vec<u8>,
     pub hand_visible: bool,
+    /// Quarter turns clockwise since the previous snapshot of the same page.
+    pub turned: usize,
 }
 fn mark(image: &mut Mat, pos: Point, side: i32) -> Result<()> {
     let (w, h) = (image.cols(), image.rows());
@@ -412,14 +446,7 @@ pub(super) fn dwell_point(quad: Option<Quad>, tip: Option<Point2f>) -> Result<Op
     Ok(Some(Point::new(p.x.round() as i32, p.y.round() as i32)))
 }
 
-pub(super) fn snapshot(
-    frame: &Mat,
-    mut quad: Quad,
-    tip: Option<Point2f>,
-    rotation: usize,
-    lab: bool,
-) -> Result<Snapshot> {
-    quad.rotate_right(rotation / 90 % 4);
+fn snapshot(frame: &Mat, quad: Quad, tip: Option<Point2f>, lab: bool) -> Result<Snapshot> {
     let w = 1 + dist(quad[0], quad[1]).max(dist(quad[2], quad[3])).round() as i32;
     let h = 1 + dist(quad[1], quad[2]).max(dist(quad[3], quad[0])).round() as i32;
     ensure!(w > 1 && h > 1, "无效纸面");
@@ -438,7 +465,7 @@ pub(super) fn snapshot(
     imgproc::resize(
         &page,
         &mut thumb,
-        Size::new(64, 80),
+        Size::new(SIGNATURE, SIGNATURE),
         0.,
         0.,
         imgproc::INTER_AREA,
@@ -454,7 +481,7 @@ pub(super) fn snapshot(
     imgproc::resize(
         &edges,
         &mut edge_thumb,
-        Size::new(32, 40),
+        Size::new(SIGNATURE / 2, SIGNATURE / 2),
         0.,
         0.,
         imgproc::INTER_AREA,
@@ -505,12 +532,20 @@ pub(super) fn snapshot(
         signature,
         edges: edge_thumb.data_bytes()?.to_vec(),
         hand_visible: tip.is_some(),
+        turned: 0,
     })
 }
 pub struct Flow {
     paper: Paper,
     pub hands: hands::Hands,
     pub lab: bool,
+    /// A fixed rotation in degrees for development. Pages turn upright by themselves otherwise.
+    pub rotation: Option<usize>,
+    /// Quarter turns clockwise that show the camera picture with the page upright.
+    pub view: usize,
+    reader: orientation::Reader,
+    decision: orientation::Decision,
+    saved_turn: Option<usize>,
     recent: VecDeque<Point2f>,
     filtered: Option<(Point2f, f64)>,
 }
@@ -520,23 +555,103 @@ impl Flow {
         Ok(Self {
             paper: Paper {
                 previous: None,
+                last: None,
+                fresh: true,
                 net: hands::load("yolo_doc_v1.onnx")?,
                 until: 0.,
                 proposal: None,
             },
             hands: hands::Hands::new()?,
             lab: false,
+            rotation: None,
+            view: 0,
+            reader: orientation::Reader::new()?,
+            decision: Default::default(),
+            saved_turn: None,
             recent: VecDeque::new(),
             filtered: None,
         })
     }
-    pub fn analyze(
+    /// Finds the page and fingertip on at most 1920 pixels, whatever the camera
+    /// delivers. Only the page image itself is cut from the full frame.
+    pub fn analyze(&mut self, frame: &Mat, now: f64, save: bool) -> Result<Observation> {
+        if frame.cols().max(frame.rows()) <= 1920 {
+            let (seen, q, tip) = self.track(frame, now)?;
+            return self.finish(frame, now, save, (seen, q, tip));
+        }
+        let (small, scale) = resize(frame, 1920)?;
+        let (seen, q, tip) = self.track(&small, now)?;
+        let full = |p: Point2f| p * (1. / scale);
+        for (joints, _) in &mut self.hands.skeletons {
+            *joints = joints.map(full);
+        }
+        self.finish(
+            frame,
+            now,
+            save,
+            (seen, q.map(|q| q.map(full)), tip.map(full)),
+        )
+    }
+    fn finish(
         &mut self,
         frame: &Mat,
         now: f64,
-        rotation: usize,
         save: bool,
+        (seen, q, tip): (bool, Option<Quad>, Option<Point2f>),
     ) -> Result<Observation> {
+        let Some(quad) = q else {
+            return Ok((None, tip, None));
+        };
+        if self.rotation.is_none() {
+            self.orient(frame, quad, now, save)?;
+        }
+        let mut image = save.then(|| self.snapshot(frame, quad, tip)).transpose()?;
+        if let Some(snapshot) = &mut image {
+            snapshot.hand_visible |= seen;
+        }
+        Ok((q, tip, image))
+    }
+    fn orient(&mut self, frame: &Mat, quad: Quad, now: f64, save: bool) -> Result<()> {
+        if self.paper.fresh {
+            self.decision.restart();
+            self.saved_turn = None;
+        }
+        if save && self.decision.due(now) {
+            let text = self.reader.read(frame, quad)?;
+            // From the wrist towards the fingers. Two hands at odds cancel out.
+            let reach = self
+                .hands
+                .skeletons
+                .iter()
+                .map(|(joints, _)| joints[9] - joints[0])
+                .fold(pt(0., 0.), |a, v| {
+                    a + v * (1. / dist(v, pt(0., 0.)).max(1.))
+                });
+            let hand = (dist(reach, pt(0., 0.)) > 0.5).then_some(reach);
+            self.decision.observe(text, quad, hand, now);
+        }
+        if self.decision.sure {
+            let up = orientation::up(turned(quad, self.decision.turn()));
+            let needed = -90. - up.y.atan2(up.x).to_degrees();
+            // Past the halfway point, so a page lying at 45 degrees does not flip the view.
+            let off = (needed - 90. * self.view as f32 + 180.).rem_euclid(360.) - 180.;
+            if off.abs() > 60. {
+                self.view = (needed / 90.).round().rem_euclid(4.) as usize;
+            }
+        }
+        Ok(())
+    }
+    pub fn snapshot(&mut self, frame: &Mat, quad: Quad, tip: Option<Point2f>) -> Result<Snapshot> {
+        if let Some(degrees) = self.rotation {
+            return snapshot(frame, turned(sort_quad(quad), degrees / 90), tip, self.lab);
+        }
+        let turn = self.decision.turn();
+        let mut image = snapshot(frame, turned(quad, turn), tip, self.lab)?;
+        image.turned = (turn + 4 - self.saved_turn.unwrap_or(turn)) % 4;
+        self.saved_turn = Some(turn);
+        Ok(image)
+    }
+    fn track(&mut self, frame: &Mat, now: f64) -> Result<(bool, Option<Quad>, Option<Point2f>)> {
         let (seen, hint) = self.hands.locate(frame, now)?;
         let q = self.paper.find(frame, now, hint)?;
         let raw = match (seen, q) {
@@ -568,16 +683,6 @@ impl Flow {
             self.filtered = Some((filtered, now));
             filtered
         });
-        let image = if save {
-            q.map(|quad| snapshot(frame, quad, tip, rotation, self.lab))
-                .transpose()?
-        } else {
-            None
-        };
-        let mut image = image;
-        if let Some(snapshot) = &mut image {
-            snapshot.hand_visible |= seen;
-        }
-        Ok((q, tip, image))
+        Ok((seen, q, tip))
     }
 }

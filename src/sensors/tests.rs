@@ -85,6 +85,99 @@ fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
     }
     Ok(())
 }
+/// A printed page lying on a dark desk, turned clockwise by any angle.
+fn desk(angle: f64, width: i32) -> anyhow::Result<(Mat, core::Point2f)> {
+    let mut page = Mat::new_rows_cols_with_default(990, 700, core::CV_8UC3, Scalar::all(240.))?;
+    for (i, text) in [
+        "Find the derivative of the function",
+        "and show every step of your work.",
+        "1. Solve for x when 2x + 6 = 14",
+        "2. Divide both sides by two",
+        "3. Explain why the slope is equal",
+        "to the rate of change over time.",
+        "4. Draw the graph of the line",
+        "5. Write the answer in the box",
+    ]
+    .into_iter()
+    .cycle()
+    .take(16)
+    .enumerate()
+    {
+        imgproc::put_text(
+            &mut page,
+            text,
+            Point::new(50, 80 + 54 * i as i32),
+            imgproc::FONT_HERSHEY_COMPLEX,
+            0.95,
+            Scalar::all(35.),
+            2,
+            imgproc::LINE_AA,
+            false,
+        )?;
+    }
+    let height = width * 9 / 16;
+    let scale = 0.72 * height as f64 / 1212.;
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let place = |x: f64, y: f64| {
+        let (x, y) = ((x - 350.) * scale, (y - 495.) * scale);
+        vision::pt(
+            (x * cos - y * sin + width as f64 / 2.) as f32,
+            (x * sin + y * cos + height as f64 / 2.) as f32,
+        )
+    };
+    let matrix = imgproc::get_affine_transform_slice(
+        [
+            vision::pt(0., 0.),
+            vision::pt(700., 0.),
+            vision::pt(0., 990.),
+        ],
+        [place(0., 0.), place(700., 0.), place(0., 990.)],
+    )?;
+    let mut frame = Mat::default();
+    imgproc::warp_affine(
+        &page,
+        &mut frame,
+        &matrix,
+        Size::new(width, height),
+        imgproc::INTER_AREA,
+        core::BORDER_CONSTANT,
+        Scalar::new(45., 47., 50., 0.),
+    )?;
+    Ok((frame, place(0., 0.)))
+}
+#[test]
+fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
+    let mut flow = vision::Flow::new()?;
+    flow.lab = true;
+    for (i, angle) in (0..360).step_by(20).enumerate() {
+        // Far enough apart in time that each angle is a new page. Every third frame is 4K.
+        let width = if i % 3 == 0 { 3840 } else { 1920 };
+        let (frame, corner) = desk(angle as f64, width)?;
+        let (_, _, image) = flow.analyze(&frame, 5. * i as f64, true)?;
+        let page = image.expect("page").lab.unwrap();
+        let off = vision::dist(page.corners[0], corner) / width as f32;
+        assert!(
+            off < 0.02,
+            "{angle} degrees at {width}: top-left off by {off}"
+        );
+    }
+    Ok(())
+}
+#[test]
+fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
+    let mut flow = vision::Flow::new()?;
+    flow.lab = true;
+    for i in 0..=90 {
+        let (frame, corner) = desk(4. * i as f64, 1920)?;
+        let (_, _, image) = flow.analyze(&frame, 0.1 * i as f64, true)?;
+        let image = image.expect("page");
+        assert_eq!(image.turned, 0, "flipped at step {i}");
+        let off = vision::dist(image.lab.unwrap().corners[0], corner) / 1920.;
+        assert!(off < 0.03, "step {i}: top-left off by {off}");
+    }
+    assert_eq!(flow.view, 0);
+    Ok(())
+}
 #[test]
 fn missing_speech_times_out() -> anyhow::Result<()> {
     let mut recorder = audio::Recorder::new();

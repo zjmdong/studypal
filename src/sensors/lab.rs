@@ -25,7 +25,7 @@ use tauri::{ipc::Channel, AppHandle, State};
 #[derive(Default, Clone, Copy)]
 struct View {
     mode: u8,
-    rotation: usize,
+    rotation: Option<usize>,
     edges: bool,
     revision: u64,
 }
@@ -69,10 +69,10 @@ fn captures(_app: &AppHandle) -> Result<PathBuf, String> {
 pub fn lab_view(
     state: State<'_, Lab>,
     mode: u8,
-    rotation: usize,
+    rotation: Option<usize>,
     edges: bool,
 ) -> Result<(), String> {
-    if !enabled() || mode > 4 || ![0, 90, 180, 270].contains(&rotation) {
+    if !enabled() || mode > 4 || rotation.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
         return Err("无效实验视图".into());
     }
     let mut view = state.view.lock().unwrap();
@@ -177,7 +177,7 @@ fn run(
     captures_dir: &Path,
 ) -> Result<()> {
     let video = std::env::var_os("STUDYPAL_TEST_VIDEO").map(PathBuf::from);
-    let (mut cap, name) = camera::open(selected, &video)?;
+    let (mut cap, name) = camera::open(selected, None, &video)?;
     let mut flow = vision::Flow::new()?;
     flow.lab = true;
     let start = Instant::now();
@@ -201,7 +201,8 @@ fn run(
             dwell = Dwell::default();
             revision = v.revision;
         }
-        let (quad, tip, snapshot) = flow.analyze(&frame, now, v.rotation, true)?;
+        flow.rotation = v.rotation;
+        let (quad, tip, snapshot) = flow.analyze(&frame, now, true)?;
         let (mut left, s) = vision::resize(&frame, 800)?;
         let pix = |p: Point2f| Point::new((p.x * s).round() as i32, (p.y * s).round() as i32);
         if let Some(q) = quad {

@@ -40,6 +40,7 @@ zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51f
 fetch "$zoo/palm_detection_mediapipe/palm_detection_mediapipe_2023feb.onnx" "$models/palm_detection_mediapipe_2023feb.onnx" 78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c
 fetch "$zoo/handpose_estimation_mediapipe/handpose_estimation_mediapipe_2023feb.onnx" "$models/handpose_estimation_mediapipe_2023feb.onnx" db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c
 fetch https://huggingface.co/7rplus/pagescan-weights/resolve/045db66468235bebc541a2ba3b78d201e3ec6252/yolo_doc_v1.onnx "$models/yolo_doc_v1.onnx" ff0764cfadd1b69c9eabb9a60b99e0e78532e73299b220ae10b7f5f1fcee5083
+fetch https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx "$models/pp_lcnet_x1_0_doc_ori.onnx" af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92
 kws=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
 fetch "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$kws.tar.bz2" "$models/$kws.tar.bz2" 68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6
 tar -xjf "$models/$kws.tar.bz2" -C "$models" "$kws/en.phone" "$kws/tokens.txt" "$kws/"{encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx

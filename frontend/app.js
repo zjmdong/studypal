@@ -157,7 +157,8 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
       JSON.stringify(next.wakeProfiles) !== JSON.stringify(previous.wakeProfiles)) {
       restartLive(cameraOff, micOff);
     } else {
-      if (!cameraOff && next.camera !== previous.camera)
+      if (!cameraOff && (next.camera !== previous.camera ||
+        next.resolutions[next.camera] !== previous.resolutions[next.camera]))
         setDevice("camera", true);
       if (!micOff && next.microphone !== previous.microphone)
         setDevice("microphone", true);
@@ -193,6 +194,7 @@ function renderDevices() {
     camera.error || "可以开启摄像头，或使用示例题面。",
   );
   id("camera-video").title = camera.name || "";
+  if (camera.state !== "on") id("camera-mode").textContent = "";
   for (const [kind, label, key] of [
     ["camera", "摄像头", "toggle-camera"],
     ["microphone", "麦克风", "toggle-mic"],
@@ -265,7 +267,8 @@ function setDevice(kind, on) {
   }
   renderDevices();
   const tag = session;
-  control(action, prefs[kind]).catch((err) => {
+  const value = kind === "camera" ? prefs.camera + "\n" + (prefs.resolutions[prefs.camera] || "") : prefs[kind];
+  control(action, value).catch((err) => {
     if (session === tag) {
       slots[kind] = { state: "error", error: String(err) };
       renderDevices();
@@ -338,6 +341,7 @@ function restartLive(cameraOff = false, micOff = false) {
     options,
     history: [],
     camera: prefs.camera,
+    resolution: prefs.resolutions[prefs.camera] || "",
     microphone: prefs.microphone,
     camera_off: cameraOff,
     mic_off: micOff,
@@ -893,6 +897,9 @@ function tutorEvent({ payload: e }) {
       if (slots.camera.state !== "on") return;
       setImage("camera-video", d.image);
       if (id("camera-empty").hidden === false) renderDevices();
+      return;
+    case "camera_stats":
+      if (slots.camera.state === "on") id("camera-mode").textContent = d.width + " × " + d.height + " · " + Math.round(d.fps) + " fps";
       return;
     case "meter":
       id("mic-meter").value = d.level;

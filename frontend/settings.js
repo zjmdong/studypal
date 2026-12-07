@@ -171,6 +171,11 @@ function storeLocal(key, value) {
     return false;
   }
 }
+// The chosen size per camera, such as {"HD Webcam": "3840x2160"}. 1080p is not stored.
+function validResolutions(stored) {
+  return Object.fromEntries(Object.entries(stored && typeof stored === "object" ? stored : {})
+    .filter(([, size]) => /^\d{3,5}x\d{3,5}$/.test(size)));
+}
 function readPrefs() {
   const stored = loadLocal("prefs", {}),
     prefs = { ...defaultPrefs };
@@ -180,6 +185,7 @@ function readPrefs() {
   prefs.rate = Math.max(0.6, Math.min(1.6, prefs.rate));
   prefs.volume = Math.max(0, Math.min(100, prefs.volume));
   prefs.wakeProfiles = validWakeProfiles(stored.wakeProfiles);
+  prefs.resolutions = validResolutions(stored.resolutions);
   prefs.apis = {};
   for (const type of apiTypes) {
     const item = stored?.apis?.[type];
@@ -330,6 +336,12 @@ class PreferencesPanel {
         id(key).textContent = "";
     };
     this.controls.configName.onchange = () => this.showConfig();
+    this.controls.camera.addEventListener("change", () => this.fillResolutions());
+    id("camera-resolution").onchange = () => {
+      const size = id("camera-resolution").value;
+      if (size === "1920x1080") delete this.resolutions[this.controls.camera.value];
+      else this.resolutions[this.controls.camera.value] = size;
+    };
     this.controls.voice.onchange = () => {
       id("other-voice-field").hidden = this.controls.voice.value !== "custom";
     };
@@ -402,6 +414,7 @@ class PreferencesPanel {
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
     this.wakeProfiles = [...this.current.wakeProfiles];
+    this.resolutions = { ...this.current.resolutions };
     this.training.summary();
     this.draftKeys = {};
     this.editedKeys = new Set();
@@ -427,6 +440,7 @@ class PreferencesPanel {
     this.openOrigin = origin;
     this.dialog.show();
     this.populateDevices(true);
+    this.fillResolutions();
   }
   showConfig() {
     id("config-prompt").value = this.configs.find(
@@ -553,6 +567,25 @@ class PreferencesPanel {
       ? tr("由 DeepSeek 语音服务提供")
       : tr("服务的模型标识");
   }
+  async fillResolutions() {
+    const run = (this.modeRun = (this.modeRun || 0) + 1),
+      select = id("camera-resolution"),
+      camera = this.controls.camera.value,
+      saved = this.resolutions[camera] || "1920x1080";
+    const label = (size, fps) => size.replace("x", " × ") + (fps ? " · " + Math.round(fps) + " fps" : "") +
+      (size === "1920x1080" ? tr("（默认）") : "");
+    this.fillOptions(select, [[saved, label(saved)]], saved);
+    select.setAttribute("aria-busy", "true");
+    const modes = (await invoke("list_camera_modes", { camera }).catch(() => null)) || [];
+    if (run !== this.modeRun) return;
+    select.removeAttribute("aria-busy");
+    if (!modes.length) return;
+    const options = modes.map(([w, h, fps]) => [w + "x" + h, label(w + "x" + h, fps)]);
+    // The menu may have been used while the camera was being read.
+    const wanted = this.resolutions[camera] || "1920x1080";
+    this.fillOptions(select, options, options.some(([size]) => size === wanted) ? wanted : options[0][0]);
+    select.onchange();
+  }
   async populateDevices(initial = false) {
     const run = ++this.deviceRun;
     const kinds = [["camera", "系统默认摄像头"], ["microphone", "系统默认麦克风"]];
@@ -656,7 +689,7 @@ class PreferencesPanel {
     values.nickname ||= "本地用户";
     if (values.voice === "custom")
       values.voice = id("other-voice").value.trim();
-    return { ...values, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, apis: this.draftApis };
+    return { ...values, resolutions: { ...this.resolutions }, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, apis: this.draftApis };
   }
   async save() {
     const saveButton = id("save-settings");

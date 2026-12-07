@@ -114,7 +114,7 @@ The full page and the fingertip crop are attached above your question in the con
 
 No camera yet? Click **View sample page** in the empty paper view to try the flow with a built-in worksheet.
 
-**Camera orientation.** If your camera is mounted sideways the image can be rotated. The default rotation is 90° (for a C920 mounted horizontally). Advanced users can set the environment variable `STUDYPAL_CAMERA_ROTATION` to `0`, `90`, `180` or `270`.
+**Camera orientation and resolution.** Place the paper at any angle and mount the camera any way round: StudyPal flattens the page and turns it upright by its text. On a page with little text it follows the previous page or your hand. The camera opens at 1080p. If yours is sharper, pick a higher mode under **Settings → General → Resolution**. The actual resolution and frame rate are shown above the live view.
 
 ## Wake words and voice
 

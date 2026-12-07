@@ -4,6 +4,7 @@ mod dwell;
 pub mod enrollment;
 mod hands;
 pub mod lab;
+mod orientation;
 #[cfg(test)]
 mod tests;
 mod vision;
@@ -57,6 +58,10 @@ fn models() -> PathBuf {
 pub fn devices() -> Result<Value> {
     Ok(json!({"camera":camera::names()?,"microphone":audio::microphones()?}))
 }
+/// Resolutions to offer for a camera, or for the default one when the name is empty.
+pub fn camera_modes(name: &str) -> Result<Value> {
+    Ok(json!(camera::usable(camera::modes(name)?)))
+}
 pub fn emit(kind: &str, mut body: Value) {
     body["kind"] = kind.into();
     let mut out = std::io::stdout().lock();
@@ -106,16 +111,17 @@ pub fn run() -> Result<()> {
     });
     let mut camera = None;
     let mut example = false;
-    let start_camera = |name: &str| {
+    let start_camera = |name: &str, size: &str| {
         camera::Camera::start(
             name.to_owned(),
+            camera::parse_size(size),
             path("--video").map(Path::to_owned),
-            arg("--rotation").parse().unwrap_or(90),
+            arg("--rotation").parse().ok(),
             origin,
         )
     };
     if !opts.contains_key("--camera-off") {
-        camera = Some(start_camera(arg("--camera")))
+        camera = Some(start_camera(arg("--camera"), arg("--resolution")))
     } else {
         emit("camera_off", json!({}));
     }
@@ -197,7 +203,8 @@ pub fn run() -> Result<()> {
                     pointed_scene = None;
                     example = cmd == "example";
                     if cmd == "camera_on" {
-                        let cam = start_camera(value);
+                        let (name, size) = value.split_once('\n').unwrap_or((value, ""));
+                        let cam = start_camera(name, size);
                         cam.set_gesture(gesture_enabled && mic.is_some(), now);
                         camera = Some(cam);
                     } else {

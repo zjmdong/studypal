@@ -4,6 +4,16 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Pages are turned upright automatically, however the paper lies and however the camera is mounted. The camera preview turns with them.
+- A resolution setting under the camera in **Settings → General**. It lists the modes the camera supports at 1080p or higher and 15 fps or faster, and remembers the choice for each camera. The live view shows the actual resolution and frame rate.
+
+### Changed
+
+- Page and hand detection work on at most 1920 pixels, so higher camera resolutions sharpen the page image without slowing detection in proportion.
+- `STUDYPAL_CAMERA_ROTATION` now fixes the rotation for development. Leave it unset for automatic orientation.
+
 ## [0.1.13] - 2026-12-06
 
 ### Changed

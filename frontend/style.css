@@ -286,6 +286,9 @@ svg.ico {
 .camera-head h2 .ico {
   color: var(--sp-brand);
 }
+#camera-mode {
+  margin: 0 12px 0 auto;
+}
 .timer {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
