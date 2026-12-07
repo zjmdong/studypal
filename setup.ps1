@@ -23,7 +23,7 @@ function Fetch([string]$File,[string]$Url,[string]$Hash) {
 $zoo='https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models'
 Fetch "$models/palm_detection_mediapipe_2023feb.onnx" "$zoo/palm_detection_mediapipe/palm_detection_mediapipe_2023feb.onnx" '78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c'
 Fetch "$models/handpose_estimation_mediapipe_2023feb.onnx" "$zoo/handpose_estimation_mediapipe/handpose_estimation_mediapipe_2023feb.onnx" 'db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c'
-Fetch "$models/yolo_doc_v1.onnx" 'https://huggingface.co/7rplus/pagescan-weights/resolve/045db66468235bebc541a2ba3b78d201e3ec6252/yolo_doc_v1.onnx' 'ff0764cfadd1b69c9eabb9a60b99e0e78532e73299b220ae10b7f5f1fcee5083'
+Copy-Item -Force -LiteralPath "$PSScriptRoot/models/studypal_page_v1.onnx" -Destination $models
 Fetch "$models/pp_lcnet_x1_0_doc_ori.onnx" 'https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx' 'af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92'
 $kws = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
 Fetch "$models/$kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$kws.tar.bz2" '68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6'
@@ -130,7 +130,7 @@ foreach ($file in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','conc
 }
 $resources=@{}
 foreach ($file in $dlls) { $resources["target/$mode/$file"]=$file }
-$weights = @('yolo_doc_v1.onnx','pp_lcnet_x1_0_doc_ori.onnx','handpose_estimation_mediapipe_2023feb.onnx','palm_detection_mediapipe_2023feb.onnx') + @($voiceFiles | ForEach-Object { "$kws/$_" })
+$weights = @('studypal_page_v1.onnx','pp_lcnet_x1_0_doc_ori.onnx','handpose_estimation_mediapipe_2023feb.onnx','palm_detection_mediapipe_2023feb.onnx') + @($voiceFiles | ForEach-Object { "$kws/$_" })
 foreach ($file in $weights) {
     $dest = "$bin/models/$file"
     New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null

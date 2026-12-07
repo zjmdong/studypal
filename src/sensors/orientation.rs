@@ -67,7 +67,7 @@ impl Decision {
         let ups: [Point2f; 4] = std::array::from_fn(|t| up(turned(quad, t)));
         let (likely, lead) = best(text);
         if let Some(current) = self.turn.filter(|_| self.sure) {
-            // A settled page only turns after three clear readings in a row agree.
+            // A settled page only turns after three clear readings in a row agree, within about a second.
             self.against = if likely == current || lead < 2.5 {
                 (current, 0)
             } else if self.against.0 == likely {
@@ -105,9 +105,9 @@ impl Decision {
         }
         self.next = now
             + if self.sure && self.against.1 == 0 {
-                2.
+                0.8
             } else {
-                0.4
+                0.2
             };
     }
 }
@@ -205,7 +205,7 @@ mod tests {
     fn text_wins_and_one_bad_reading_is_ignored() {
         let mut d = Decision::default();
         d.observe(text(2, 9.), SHEET, None, 0.);
-        assert!(d.sure && d.turn() == 2 && !d.due(1.9));
+        assert!(d.sure && d.turn() == 2 && !d.due(0.7));
         d.observe(text(1, 9.), SHEET, None, 2.);
         d.observe(text(2, 9.), SHEET, None, 2.4);
         d.observe(text(1, 9.), SHEET, None, 4.4);

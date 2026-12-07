@@ -44,6 +44,7 @@ version = "0.13"
 default-features = false
 
 [target.'cfg(windows)'.dependencies]
+zune-jpeg = "0.5"
 windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
 windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT"] }
 

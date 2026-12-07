@@ -140,6 +140,10 @@ const defaultPrefs = {
   theme: "system",
   motion: "system",
   camera: "",
+  viewMode: "page",
+  viewTurn: "0",
+  imageStyle: "enhanced",
+  autoExposure: true,
   microphone: "",
   nickname: "本地用户",
   configName: "小派老师",
@@ -153,7 +157,7 @@ const defaultPrefs = {
   updateAutomatic: true,
   updateSource: "auto",
 };
-const switchPrefs = ["speak", "followUp", "updateAutomatic"];
+const switchPrefs = ["autoExposure", "speak", "followUp", "updateAutomatic"];
 function loadLocal(key, fallback) {
   try {
     return (
@@ -336,6 +340,9 @@ class PreferencesPanel {
         id(key).textContent = "";
     };
     this.controls.configName.onchange = () => this.showConfig();
+    // macOS does not let apps set a USB camera's exposure.
+    id("auto-exposure").hidden = isMac;
+    this.controls.viewMode.addEventListener("change", () => this.showTurn());
     this.controls.camera.addEventListener("change", () => this.fillResolutions());
     id("camera-resolution").onchange = () => {
       const size = id("camera-resolution").value;
@@ -441,6 +448,7 @@ class PreferencesPanel {
     this.dialog.show();
     this.populateDevices(true);
     this.fillResolutions();
+    this.showTurn();
   }
   showConfig() {
     id("config-prompt").value = this.configs.find(
@@ -566,6 +574,10 @@ class PreferencesPanel {
     id("api-model").placeholder = native
       ? tr("由 DeepSeek 语音服务提供")
       : tr("服务的模型标识");
+  }
+  // Detected pages turn upright by themselves. The whole picture needs a fixed rotation.
+  showTurn() {
+    id("view-turn").hidden = this.controls.viewMode.value !== "whole";
   }
   async fillResolutions() {
     const run = (this.modeRun = (this.modeRun || 0) + 1),

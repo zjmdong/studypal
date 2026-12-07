@@ -106,7 +106,7 @@ Camera and microphone are processed locally. Only the question and the relevant 
 ```mermaid
 flowchart LR
     subgraph PC["Your computer (offline)"]
-        CAM["📷 Webcam<br/>Media Foundation / AVFoundation"] --> DOC["Paper detection<br/>YOLO + OpenCV"]
+        CAM["📷 Webcam<br/>Media Foundation / AVFoundation"] --> DOC["Paper detection<br/>ONNX + OpenCV"]
         DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
         HAND --> ROI["Page + fingertip crops"]
         MIC["🎙️ Microphone<br/>WASAPI"] --> KWS["Wake word<br/>sherpa-onnx"]

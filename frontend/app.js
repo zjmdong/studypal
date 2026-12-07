@@ -157,8 +157,7 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
       JSON.stringify(next.wakeProfiles) !== JSON.stringify(previous.wakeProfiles)) {
       restartLive(cameraOff, micOff);
     } else {
-      if (!cameraOff && (next.camera !== previous.camera ||
-        next.resolutions[next.camera] !== previous.resolutions[next.camera]))
+      if (!cameraOff && cameraValue(next) !== cameraValue(previous))
         setDevice("camera", true);
       if (!micOff && next.microphone !== previous.microphone)
         setDevice("microphone", true);
@@ -166,6 +165,18 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
   }
 });
 let activeConfig = "";
+// Everything that needs the camera to reopen when it changes.
+function cameraOptions(p) {
+  return {
+    camera: p.camera,
+    resolution: p.resolutions[p.camera] || "",
+    // Degrees to turn the whole picture, or empty to look for the page in it.
+    whole_view: p.viewMode === "whole" ? p.viewTurn : "",
+    image_style: p.imageStyle,
+    auto_exposure: p.autoExposure ? "on" : "off",
+  };
+}
+const cameraValue = (p) => Object.values(cameraOptions(p)).join("\n");
 function control(action, value = "", attachments = []) {
   return invoke("sensor_command", {
     id: session,
@@ -267,7 +278,7 @@ function setDevice(kind, on) {
   }
   renderDevices();
   const tag = session;
-  const value = kind === "camera" ? prefs.camera + "\n" + (prefs.resolutions[prefs.camera] || "") : prefs[kind];
+  const value = kind === "camera" ? cameraValue(prefs) : prefs[kind];
   control(action, value).catch((err) => {
     if (session === tag) {
       slots[kind] = { state: "error", error: String(err) };
@@ -340,8 +351,7 @@ function restartLive(cameraOff = false, micOff = false) {
   const config = {
     options,
     history: [],
-    camera: prefs.camera,
-    resolution: prefs.resolutions[prefs.camera] || "",
+    ...cameraOptions(prefs),
     microphone: prefs.microphone,
     camera_off: cameraOff,
     mic_off: micOff,

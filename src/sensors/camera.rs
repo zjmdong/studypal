@@ -1,4 +1,10 @@
-use super::{dwell::Dwell, emit, vision};
+use super::{
+    dwell::Dwell,
+    emit,
+    enhance::Style,
+    exposure::{Change, Exposure, Meter},
+    vision,
+};
 #[cfg(windows)]
 use anyhow::Context;
 use anyhow::{bail, ensure, Result};
@@ -74,7 +80,8 @@ struct Scenes {
     last: f64,
     signature: Vec<u8>,
     edges: Vec<u8>,
-    frames: VecDeque<(f64, String, Option<String>)>,
+    frames: VecDeque<(f64, vision::Shot)>,
+    style: Style,
 }
 /// Turns a square thumbnail clockwise.
 fn turn_square(mut pixels: Vec<u8>, turns: usize) -> Vec<u8> {
@@ -117,22 +124,30 @@ impl Scenes {
             self.signature = image.signature
         }
         self.last = now;
-        self.frames.push_back((now, image.page, image.roi));
-        while self.frames.front().is_some_and(|(t, _, _)| now - t > 32.) || self.frames.len() > 165
-        {
+        self.frames.push_back((now, image.shot));
+        while self.frames.front().is_some_and(|(t, _)| now - t > 32.) || self.frames.len() > 165 {
             self.frames.pop_front();
         }
     }
     fn select(&self, start: f64, now: f64) -> Value {
         if now - self.last <= 1. {
-            if let Some((_, page, roi)) = self
+            if let Some((time, chosen)) = self
                 .frames
                 .iter()
                 .rev()
-                .find(|(t, _, r)| *t >= start - 2. && r.is_some())
+                .find(|(t, s)| *t >= start - 2. && s.pointed())
                 .or_else(|| self.frames.back())
             {
-                return json!({"page":page,"roi":roi,"page_id":self.page_id});
+                // The sharpest shot of the same moment, in case the hand or focus moved.
+                let best = self
+                    .frames
+                    .iter()
+                    .filter(|(t, s)| (t - time).abs() <= 0.8 && s.same_spot(chosen))
+                    .max_by(|a, b| a.1.sharpness().total_cmp(&b.1.sharpness()))
+                    .map_or(chosen, |(_, s)| s);
+                if let Ok((page, roi)) = best.render(self.style) {
+                    return json!({"page":page,"roi":roi,"page_id":self.page_id});
+                }
             }
         }
         json!({"page":null,"roi":null,"page_id":0})
@@ -166,15 +181,27 @@ impl Camera {
     pub fn start(
         name: String,
         size: Option<(i32, i32)>,
+        whole: Option<usize>,
+        (style, auto_exposure): (Style, bool),
         video: Option<PathBuf>,
         rotation: Option<usize>,
         origin: Instant,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let scenes = Arc::new(Mutex::new(Scenes::default()));
+        let scenes = Arc::new(Mutex::new(Scenes {
+            style,
+            ..Default::default()
+        }));
         let (end, history) = (stop.clone(), scenes.clone());
         let thread = thread::spawn(move || {
-            if let Err(e) = capture((&name, size), video, rotation, origin, &end, history) {
+            if let Err(e) = capture(
+                (&name, size),
+                video,
+                (rotation, whole, auto_exposure),
+                origin,
+                &end,
+                history,
+            ) {
                 emit("camera_error", json!({"message":format!("{e:#}")}));
             }
         });
@@ -197,8 +224,76 @@ impl Drop for Camera {
     }
 }
 
+/// Media Foundation converts frames to BGR. Its MJPEG path rejects some large modes
+/// (12 MP on a camera that streams 4K fine), so those are read raw and decoded here.
 #[cfg(windows)]
-type Capture = videoio::VideoCapture;
+pub struct Capture {
+    source: videoio::VideoCapture,
+    raw: bool,
+    first: Option<Mat>,
+}
+#[cfg(windows)]
+impl Capture {
+    fn camera(index: i32, (width, height): (i32, i32), raw: bool) -> Result<Self> {
+        // Negotiate the stream type once. Setting properties individually can
+        // restart a UVC device several times before the first frame arrives.
+        let params = Vector::from_slice(&[
+            videoio::CAP_PROP_FRAME_WIDTH,
+            width,
+            videoio::CAP_PROP_FRAME_HEIGHT,
+            height,
+            videoio::CAP_PROP_FPS,
+            30,
+            videoio::CAP_PROP_CONVERT_RGB,
+            i32::from(!raw),
+        ]);
+        let source = videoio::VideoCapture::new_with_params(index, videoio::CAP_MSMF, &params)?;
+        ensure!(source.is_opened()?, "无法打开摄像头");
+        let mut capture = Self {
+            source,
+            raw,
+            first: None,
+        };
+        // A mode can open and still never deliver a picture.
+        let mut frame = Mat::default();
+        ensure!(
+            capture.read(&mut frame)? && !frame.empty(),
+            "摄像头没有返回画面"
+        );
+        capture.first = Some(frame);
+        Ok(capture)
+    }
+    pub fn read(&mut self, frame: &mut Mat) -> Result<bool> {
+        if let Some(first) = self.first.take() {
+            *frame = first;
+            return Ok(true);
+        }
+        if !self.raw {
+            return Ok(self.source.read(frame)?);
+        }
+        let mut packet = Mat::default();
+        if !self.source.read(&mut packet)? || packet.empty() {
+            return Ok(false);
+        }
+        let options = zune_jpeg::zune_core::options::DecoderOptions::new_fast()
+            .jpeg_set_out_colorspace(zune_jpeg::zune_core::colorspace::ColorSpace::BGR);
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
+            std::io::Cursor::new(packet.data_bytes()?),
+            options,
+        );
+        let pixels = decoder
+            .decode()
+            .map_err(|e| anyhow::anyhow!("无法解码摄像头画面：{e:?}"))?;
+        let (_, height) = decoder.dimensions().context("无法解码摄像头画面")?;
+        Mat::from_slice(&pixels)?
+            .reshape(3, height as i32)?
+            .copy_to(frame)?;
+        Ok(true)
+    }
+    pub fn set(&mut self, property: i32, value: f64) -> Result<bool> {
+        Ok(self.source.set(property, value)?)
+    }
+}
 #[cfg(target_os = "macos")]
 use crate::native::Capture;
 
@@ -218,7 +313,11 @@ pub(super) fn open(
         ensure!(cap.is_opened()?, "无法打开回放文件");
         return Ok((
             #[cfg(windows)]
-            cap,
+            Capture {
+                source: cap,
+                raw: false,
+                first: None,
+            },
             #[cfg(target_os = "macos")]
             Capture::Replay(cap),
             p.file_name().unwrap_or_default().to_string_lossy().into(),
@@ -233,25 +332,24 @@ use crate::native::open_camera;
 fn open_camera(selected: &str, size: Option<(i32, i32)>) -> Result<(Capture, String)> {
     let names = names()?;
     let index = devices::choose(&names, selected).context("找不到所选摄像头")?;
-    let (width, height) = size.unwrap_or((1920, 1080));
-    // Negotiate the stream type once. Setting properties individually can
-    // restart a UVC device several times before the first frame arrives.
-    let params = Vector::from_slice(&[
-        videoio::CAP_PROP_FRAME_WIDTH,
-        width,
-        videoio::CAP_PROP_FRAME_HEIGHT,
-        height,
-        videoio::CAP_PROP_FPS,
-        30,
-    ]);
-    let cap = match videoio::VideoCapture::new_with_params(index as i32, videoio::CAP_MSMF, &params)
-    {
-        Ok(cap) if cap.is_opened()? => cap,
-        _ => videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
+    let size = size.unwrap_or((1920, 1080));
+    // A resolution that does not work must not cost the student the camera.
+    let cap = [(size, false), (size, true), ((1920, 1080), false)]
+        .into_iter()
+        .find_map(|(size, raw)| Capture::camera(index as i32, size, raw).ok());
+    let cap = match cap {
+        Some(cap) => cap,
+        None => Capture {
+            source: videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
+            raw: false,
+            first: None,
+        },
     };
-    ensure!(cap.is_opened()?, "无法打开摄像头 {}", names[index]);
+    ensure!(cap.source.is_opened()?, "无法打开摄像头 {}", names[index]);
     Ok((cap, names[index].clone()))
 }
+/// Any valid exposure works here. Drivers ignore the number in automatic mode.
+const AUTOMATIC: f64 = -5.;
 #[derive(Clone, Default)]
 struct Overlay {
     stamp: f64,
@@ -263,7 +361,7 @@ struct Overlay {
 fn capture(
     (name, size): (&str, Option<(i32, i32)>),
     video: Option<PathBuf>,
-    rotation: Option<usize>,
+    (rotation, whole, auto_exposure): (Option<usize>, Option<usize>, bool),
     origin: Instant,
     stop: &Arc<AtomicBool>,
     scenes: Arc<Mutex<Scenes>>,
@@ -272,10 +370,13 @@ fn capture(
     emit("camera", json!({"name":name}));
     let latest: Latest = Default::default();
     let overlay = Arc::new(Mutex::new(Overlay::default()));
+    let meter: Arc<Mutex<Option<Meter>>> = Default::default();
     let (frames, marked, done) = (latest.clone(), overlay.clone(), stop.clone());
+    let metered = meter.clone();
     let analysis = thread::spawn(move || -> Result<()> {
         let mut flow = vision::Flow::new()?;
         flow.rotation = rotation;
+        flow.whole = whole;
         let mut next_scene = 0.;
         loop {
             let (m, c) = &*frames;
@@ -293,6 +394,10 @@ fn capture(
             let mut scenes = scenes.lock().unwrap();
             let has_snapshot = snap.is_some();
             if let Some(s) = snap {
+                *metered.lock().unwrap() = Some(Meter {
+                    time: stamp,
+                    ..s.meter
+                });
                 scenes.observe(stamp, s);
                 next_scene = stamp + 0.19;
             }
@@ -329,8 +434,11 @@ fn capture(
             };
         }
     });
+    let mut exposure = Exposure::default();
     let result = (|| -> Result<()> {
         let (mut counted, mut since) = (0, Instant::now());
+        // Only Windows lets an app set a USB camera's exposure.
+        let adjust = cfg!(windows) && auto_exposure && video.is_none();
         while !stop.load(Ordering::Acquire) && !analysis.is_finished() {
             let tick = Instant::now();
             let mut frame = Mat::default();
@@ -343,6 +451,16 @@ fn capture(
             }
             let now = origin.elapsed().as_secs_f64();
             counted += 1;
+            let reading = meter.lock().unwrap().take().filter(|_| adjust);
+            match reading.and_then(|m| exposure.update(m)) {
+                Some(Change::Manual(stops)) => {
+                    cap.set(videoio::CAP_PROP_EXPOSURE, stops.into())?;
+                }
+                Some(Change::Auto) => {
+                    cap.set(videoio::CAP_PROP_AUTO_EXPOSURE, AUTOMATIC)?;
+                }
+                None => {}
+            }
             let period = since.elapsed().as_secs_f64();
             if period >= 2. {
                 emit(
@@ -444,6 +562,10 @@ fn capture(
         }
         Ok(())
     })();
+    if exposure.manual() {
+        // Cameras remember the setting. Other apps expect automatic exposure.
+        let _ = cap.set(videoio::CAP_PROP_AUTO_EXPOSURE, AUTOMATIC);
+    }
     {
         let _pending = latest.0.lock().unwrap();
         stop.store(true, Ordering::Release);

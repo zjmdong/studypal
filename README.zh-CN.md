@@ -106,7 +106,7 @@
 ```mermaid
 flowchart LR
     subgraph PC["你的电脑（离线）"]
-        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>YOLO + OpenCV"]
+        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
         DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
         HAND --> ROI["整页 + 指尖局部图"]
         MIC["🎙️ 麦克风<br/>WASAPI"] --> KWS["唤醒词<br/>sherpa-onnx"]

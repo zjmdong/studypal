@@ -436,6 +436,34 @@
               ></md-outlined-select>
             </label>
             <label class="setting">
+              <span>画面范围</span>
+              <md-outlined-select aria-label="画面范围" menu-positioning="popover" name="viewMode">
+                <md-select-option value="page"><span slot="headline">自动识别纸张</span></md-select-option>
+                <md-select-option value="whole"><span slot="headline">整个画面</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting" id="view-turn">
+              <span>画面旋转</span>
+              <md-outlined-select aria-label="画面旋转" menu-positioning="popover" name="viewTurn">
+                <md-select-option value="0"><span slot="headline">不旋转</span></md-select-option>
+                <md-select-option value="90"><span slot="headline">顺时针 90°</span></md-select-option>
+                <md-select-option value="180"><span slot="headline">180°</span></md-select-option>
+                <md-select-option value="270"><span slot="headline">逆时针 90°</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>图像处理</span>
+              <md-outlined-select aria-label="图像处理" menu-positioning="popover" name="imageStyle">
+                <md-select-option value="original"><span slot="headline">原图</span></md-select-option>
+                <md-select-option value="enhanced"><span slot="headline">增强</span></md-select-option>
+                <md-select-option value="mono"><span slot="headline">黑白</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting" id="auto-exposure">
+              <span>自动曝光</span>
+              <md-switch aria-label="自动曝光" name="autoExposure"></md-switch>
+            </label>
+            <label class="setting">
               <span>默认麦克风</span>
               <md-outlined-select
                 aria-label="默认麦克风"

@@ -37,7 +37,7 @@ for f in "$program" "$contents/Frameworks/"*.dylib; do
 done
 otool -l "$program" | grep -F '@executable_path/../Frameworks'
 models="$contents/Resources/models"
-for f in yolo_doc_v1 pp_lcnet_x1_0_doc_ori palm_detection_mediapipe_2023feb handpose_estimation_mediapipe_2023feb; do test -s "$models/$f.onnx"; done
+for f in studypal_page_v1 pp_lcnet_x1_0_doc_ori palm_detection_mediapipe_2023feb handpose_estimation_mediapipe_2023feb; do test -s "$models/$f.onnx"; done
 for f in en.phone tokens.txt {encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx; do
   test -s "$models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/$f"
 done

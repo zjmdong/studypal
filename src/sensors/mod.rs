@@ -1,10 +1,13 @@
 mod audio;
 mod camera;
 mod dwell;
+mod enhance;
 pub mod enrollment;
+mod exposure;
 mod hands;
 pub mod lab;
 mod orientation;
+mod paper;
 #[cfg(test)]
 mod tests;
 mod vision;
@@ -111,17 +114,25 @@ pub fn run() -> Result<()> {
     });
     let mut camera = None;
     let mut example = false;
-    let start_camera = |name: &str, size: &str| {
+    let start_camera = |name: &str, size: &str, whole: &str, style: &str, exposure: &str| {
         camera::Camera::start(
             name.to_owned(),
             camera::parse_size(size),
+            whole.parse().ok(),
+            (enhance::Style::parse(style), exposure != "off"),
             path("--video").map(Path::to_owned),
             arg("--rotation").parse().ok(),
             origin,
         )
     };
     if !opts.contains_key("--camera-off") {
-        camera = Some(start_camera(arg("--camera"), arg("--resolution")))
+        camera = Some(start_camera(
+            arg("--camera"),
+            arg("--resolution"),
+            arg("--whole-view"),
+            arg("--image-style"),
+            arg("--auto-exposure"),
+        ))
     } else {
         emit("camera_off", json!({}));
     }
@@ -203,8 +214,9 @@ pub fn run() -> Result<()> {
                     pointed_scene = None;
                     example = cmd == "example";
                     if cmd == "camera_on" {
-                        let (name, size) = value.split_once('\n').unwrap_or((value, ""));
-                        let cam = start_camera(name, size);
+                        let mut part = value.split('\n');
+                        let mut next = || part.next().unwrap_or("");
+                        let cam = start_camera(next(), next(), next(), next(), next());
                         cam.set_gesture(gesture_enabled && mic.is_some(), now);
                         camera = Some(cam);
                     } else {

@@ -268,8 +268,11 @@ fn run(
             }
             0 => page.map(|p| vision::jpeg(&p.plain, 900)).transpose()?,
             1 => Some(vision::jpeg(&left, 800)?),
-            2 => snapshot.as_ref().and_then(|s| s.roi.clone()),
-            _ => snapshot.as_ref().map(|s| s.page.clone()),
+            2 => page
+                .and_then(|p| p.crop.as_ref())
+                .map(|c| vision::jpeg(c, 800))
+                .transpose()?,
+            _ => page.map(|p| vision::jpeg(&p.marked, 1400)).transpose()?,
         };
         let msg = json!({"left":vision::jpeg(&left,800)?,"right":right,"name":name,"point":point.map(|p|[p.x,p.y]),"raw":tip.map(|p|[p.x,p.y]),
             "progress":if v.mode==4 {dwell.elapsed(now).unwrap_or_default().min(2.)}else{0.},"saved":saved});

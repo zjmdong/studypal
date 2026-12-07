@@ -70,7 +70,7 @@ fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
     let quad = quad.expect("paper");
     let tip = tip.expect("finger");
     assert!(vision::dist(tip, vision::pt(447., 325.)) < 12.);
-    assert!(image.unwrap().roi.is_some());
+    assert!(image.unwrap().shot.pointed());
     imgproc::rectangle(
         &mut frame,
         Rect::new(695, 0, 105, 75),
