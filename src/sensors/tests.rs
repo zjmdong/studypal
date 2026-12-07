@@ -66,7 +66,7 @@ fn make_sheet() -> anyhow::Result<()> {
 fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
     let mut frame = sheet()?;
-    let (quad, tip, image) = flow.analyze(&frame, 0., 0, true)?;
+    let (quad, tip, image) = flow.analyze(&frame, 0., true)?;
     let quad = quad.expect("paper");
     let tip = tip.expect("finger");
     assert!(vision::dist(tip, vision::pt(447., 325.)) < 12.);
@@ -79,7 +79,7 @@ fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
         imgproc::LINE_8,
         0,
     )?;
-    let (covered, _, _) = flow.analyze(&frame, 0.12, 90, true)?;
+    let (covered, _, _) = flow.analyze(&frame, 0.12, true)?;
     for (a, b) in quad.into_iter().zip(covered.unwrap()) {
         assert!(vision::dist(a, b) < 5.);
     }
