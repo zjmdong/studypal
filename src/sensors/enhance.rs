@@ -1,7 +1,7 @@
 //! Scanner-style clean-up for the page images sent to the model.
 use anyhow::Result;
 use opencv::{
-    core::{self, Mat, Scalar, Size},
+    core::{self, Mat, Size},
     imgproc,
     prelude::*,
 };
@@ -124,7 +124,7 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opencv::core::{Point, Vec3b};
+    use opencv::core::{Point, Scalar, Vec3b};
 
     #[test]
     fn faint_writing_darkens_and_colours_stay() -> Result<()> {
