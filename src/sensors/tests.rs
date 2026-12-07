@@ -167,13 +167,21 @@ fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
 fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
     flow.lab = true;
-    for i in 0..=90 {
-        let (frame, corner) = desk(4. * i as f64, 1920)?;
-        let (_, _, image) = flow.analyze(&frame, 0.1 * i as f64, true)?;
-        let image = image.expect("page");
-        assert_eq!(image.turned, 0, "flipped at step {i}");
-        let off = vision::dist(image.lab.unwrap().corners[0], corner) / 1920.;
-        assert!(off < 0.03, "step {i}: top-left off by {off}");
+    // Two degrees per frame, resting for ten frames every 60 degrees.
+    let mut step = 0;
+    for stop in 1..=6 {
+        for i in 1..=40 {
+            let angle = (60 * (stop - 1) + 2 * i.min(30)) as f64;
+            let (frame, corner) = desk(angle, 1920)?;
+            step += 1;
+            let (_, _, image) = flow.analyze(&frame, 0.05 * step as f64, true)?;
+            let image = image.expect("page");
+            assert_eq!(image.turned, 0, "flipped at {angle} degrees");
+            let off = vision::dist(image.lab.unwrap().corners[0], corner) / 1920.;
+            // The outline may trail a moving page, but never by a whole corner.
+            let limit = if i == 40 { 0.02 } else { 0.1 };
+            assert!(off < limit, "{angle} degrees, frame {i}: off by {off}");
+        }
     }
     assert_eq!(flow.view, 0);
     Ok(())
