@@ -116,6 +116,14 @@ No camera yet? Click **View sample page** in the empty paper view to try the flo
 
 **Camera orientation and resolution.** Place the paper at any angle and mount the camera any way round: StudyPal flattens the page and turns it upright by its text. On a page with little text it follows the previous page or your hand. The camera opens at 1080p. If yours is sharper, pick a higher mode under **Settings → General → Resolution**. The actual resolution and frame rate are shown above the live view.
 
+**Picture quality.** These options are in **Settings → General**:
+
+| Option | What it does |
+|---|---|
+| **Camera view** | *Detect the page* finds, flattens and turns the sheet. If it struggles on your desk, choose *Whole picture*: StudyPal looks for your finger in the full view and sends the whole picture. Set **Rotate picture** if it is sideways or upside down. |
+| **Page image** | How the page is cleaned up before it is sent to the model. *Enhanced* (default) evens out the light and darkens faint writing while keeping colours. *Original* only flattens and turns the page. *Black and white* looks like a scan and may lose pale pencil and colours. |
+| **Adjust exposure** (Windows) | Darkens the camera when white paper looks washed out. Turn it off if you see flickering stripes. |
+
 ## Wake words and voice
 
 The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They're detected offline by an on-device keyword-spotting model.
@@ -161,7 +169,7 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | *“Please configure a DeepSeek API key”* | Add a key in **Settings → API** or set `DEEPSEEK_API_KEY`, then restart |
 | Remote service rejected | Make sure the URL starts with `https://` (only localhost may use `http://`) |
 | Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* or *macOS System Settings → Privacy & Security → Camera* |
-| Paper isn't detected | Use even lighting, avoid glare, keep the whole sheet in view and contrast it against the desk |
+| Paper isn't detected | Keep most of the sheet in view and avoid strong glare. With several sheets, point at the one you mean. Otherwise choose **Settings → General → Camera view → Whole picture** |
 | Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
