@@ -71,8 +71,8 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
         let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.);
         *v = (f32::from(*v) * gain * 255. / 245.).min(255.) as u8;
     }
-    let ink = 1. - percentile(&level, 0.015)? / 255.;
     if style == Style::Mono {
+        let ink = 1. - percentile(&level, 0.015)? / 255.;
         let mut near = Mat::default();
         imgproc::blur_def(&level, &mut near, Size::new(31, 31))?;
         let cut = 0.16 * ink.max(0.2) + 0.012;
@@ -85,6 +85,22 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
         imgproc::cvt_color_def(&out, &mut color, imgproc::COLOR_GRAY2BGR)?;
         return Ok(color);
     }
+    // Compare strokes with the surface they are on, so shaded areas keep their tone.
+    let reach = (size.width.max(size.height) / 64).max(9) | 1;
+    let kernel =
+        imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(reach, reach))?;
+    let mut filled = Mat::default();
+    imgproc::morphology_ex_def(&level, &mut filled, imgproc::MORPH_CLOSE, &kernel)?;
+    let mut surface = Mat::default();
+    imgproc::blur_def(&filled, &mut surface, Size::new(5, 5))?;
+    for (v, &s) in level
+        .data_bytes_mut()?
+        .iter_mut()
+        .zip(surface.data_bytes()?)
+    {
+        *v = (f32::from(*v) * 255. / f32::from(s).max(1.)).min(255.) as u8;
+    }
+    let ink = 1. - percentile(&level, 0.015)? / 255.;
     // Faint writing is pulled towards black, strong print keeps its range.
     let black = 1. - (ink * 1.15).clamp(0.22, 0.85);
     let curve: [f32; 256] = std::array::from_fn(|i| {
@@ -109,9 +125,15 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
         .zip(level.data_bytes()?)
         .zip(light)
     {
-        let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.) * 255. / 245. * curve[n as usize];
-        for (v, b) in pixel.iter_mut().zip(balance) {
-            *v = (f32::from(*v) * gain * b).min(255.) as u8;
+        let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.) * 255. / 245.;
+        let color: [f32; 3] = std::array::from_fn(|c| f32::from(pixel[c]) * gain * balance[c]);
+        let top = color.into_iter().fold(1., f32::max);
+        let low = color.into_iter().fold(top, f32::min);
+        // Red corrections and highlighter keep their colour instead of turning into dark ink.
+        let vivid = ((1. - low / top - 0.2) * 5.).clamp(0., 0.92);
+        let tone = curve[n as usize] * (1. - vivid) + vivid;
+        for (v, c) in pixel.iter_mut().zip(color) {
+            *v = ((top - (top - c) * (1. + 0.7 * vivid)) * tone).clamp(0., 255.) as u8;
         }
     }
     let mut soft = Mat::default();
@@ -153,7 +175,7 @@ mod tests {
         }
         assert!(at(&out, 200, 200)[1] < 110, "ink {:?}", at(&out, 200, 200));
         let red = at(&out, 200, 400);
-        assert!(red[2] > red[1] + 50, "red {red:?}");
+        assert!(red[2] > 150 && red[2] > red[1] + 80, "red {red:?}");
         let mono = apply(&page, Style::Mono)?;
         assert!(at(&mono, 200, 200)[0] < 60 && at(&mono, 200, 100)[0] > 220);
         Ok(())
