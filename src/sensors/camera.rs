@@ -128,6 +128,16 @@ impl Scenes {
         while self.frames.front().is_some_and(|(t, _)| now - t > 32.) || self.frames.len() > 165 {
             self.frames.pop_front();
         }
+        // A long question needs the page from when it began, but not every shot since:
+        // past a few seconds, one plain shot a second is enough. Pointed shots stay.
+        let mut kept: Option<f64> = None;
+        self.frames.retain(|(t, shot)| {
+            let keep = now - t <= 4. || shot.pointed() || kept.is_none_or(|k| t - k >= 1.);
+            if keep {
+                kept = Some(*t);
+            }
+            keep
+        });
     }
     fn select(&self, start: f64, now: f64) -> Value {
         if now - self.last <= 1. {
@@ -158,8 +168,13 @@ pub struct Camera {
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
     scenes: Arc<Mutex<Scenes>>,
+    preview: Arc<AtomicBool>,
 }
 impl Camera {
+    /// Whether anyone can see the camera picture. Without a viewer no preview is encoded.
+    pub fn set_preview(&self, visible: bool) {
+        self.preview.store(visible, Ordering::Release);
+    }
     pub fn set_gesture(&self, enabled: bool, now: f64) {
         let mut scenes = self.scenes.lock().unwrap();
         if scenes.gesture_since.is_some() != enabled {
@@ -192,14 +207,15 @@ impl Camera {
             style,
             ..Default::default()
         }));
-        let (end, history) = (stop.clone(), scenes.clone());
+        let preview = Arc::new(AtomicBool::new(true));
+        let (end, history, shown) = (stop.clone(), scenes.clone(), preview.clone());
         let thread = thread::spawn(move || {
             if let Err(e) = capture(
                 (&name, size),
                 video,
                 (rotation, whole, auto_exposure),
                 origin,
-                &end,
+                (&end, &shown),
                 history,
             ) {
                 emit("camera_error", json!({"message":format!("{e:#}")}));
@@ -209,6 +225,7 @@ impl Camera {
             stop,
             thread: Some(thread),
             scenes,
+            preview,
         }
     }
     pub fn scene(&self, start: f64, now: f64) -> Value {
@@ -404,7 +421,11 @@ fn open_camera(selected: &str, size: Option<(i32, i32)>) -> Result<(Capture, Str
 /// Any valid exposure works here. Drivers ignore the number in automatic mode.
 const AUTOMATIC: f64 = -5.;
 /// Seconds between analysed frames while no hand is in view.
-const IDLE_PERIOD: f64 = 0.1;
+const IDLE_PERIOD: f64 = 0.2;
+/// Seconds between stored page shots.
+const SCENE_PERIOD: f64 = 0.3;
+/// Seconds between preview pictures: smooth enough to aim the camera.
+const PREVIEW_PERIOD: f64 = 1. / 15.;
 #[derive(Clone, Default)]
 struct Overlay {
     stamp: f64,
@@ -418,7 +439,7 @@ fn capture(
     video: Option<PathBuf>,
     (rotation, whole, auto_exposure): (Option<usize>, Option<usize>, bool),
     origin: Instant,
-    stop: &Arc<AtomicBool>,
+    (stop, shown): (&Arc<AtomicBool>, &Arc<AtomicBool>),
     scenes: Arc<Mutex<Scenes>>,
 ) -> Result<()> {
     let (mut cap, name) = open(name, size, &video)?;
@@ -462,7 +483,7 @@ fn capture(
                     ..s.meter
                 });
                 scenes.observe(stamp, s);
-                next_scene = stamp + 0.19;
+                next_scene = stamp + SCENE_PERIOD;
             }
             let mut progress = None;
             if scenes.gesture_since.is_some_and(|since| stamp >= since) {
@@ -474,7 +495,7 @@ fn capture(
                     if !has_snapshot {
                         if let Some(q) = quad {
                             scenes.observe(stamp, flow.snapshot(&frame, q, tip)?);
-                            next_scene = stamp + 0.19;
+                            next_scene = stamp + SCENE_PERIOD;
                         }
                     }
                     if scenes.page_id == page_id {
@@ -500,6 +521,7 @@ fn capture(
     let mut exposure = Exposure::default();
     let result = (|| -> Result<()> {
         let (mut counted, mut since) = (0, Instant::now());
+        let mut next_preview = 0.;
         // Only Windows lets an app set a USB camera's exposure.
         let adjust = cfg!(windows) && auto_exposure && video.is_none();
         while !stop.load(Ordering::Acquire) && !analysis.is_finished() {
@@ -534,16 +556,26 @@ fn capture(
             }
             let s = (768. / frame.cols().max(frame.rows()) as f64).min(1.);
             let mut canvas = Mat::default();
-            imgproc::resize(
-                &frame,
-                &mut canvas,
-                Size::default(),
-                s,
-                s,
-                imgproc::INTER_LINEAR,
-            )?;
+            let show = now >= next_preview && shown.load(Ordering::Acquire);
+            if show {
+                next_preview = (next_preview + PREVIEW_PERIOD).max(now - PREVIEW_PERIOD);
+                imgproc::resize(
+                    &frame,
+                    &mut canvas,
+                    Size::default(),
+                    s,
+                    s,
+                    imgproc::INTER_LINEAR,
+                )?;
+            }
             *latest.0.lock().unwrap() = Some((now, frame));
             latest.1.notify_one();
+            if !show {
+                if video.is_some() {
+                    thread::sleep(Duration::from_secs_f64(1. / 30.).saturating_sub(tick.elapsed()));
+                }
+                continue;
+            }
             let mark = overlay.lock().unwrap().clone();
             let current = now - mark.stamp < 0.35;
             let pix = |p: Point2f| {

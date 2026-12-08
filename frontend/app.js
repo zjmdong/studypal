@@ -1150,6 +1150,11 @@ id("sidebar").addEventListener(
   },
   true,
 );
+// A minimised or hidden window needs no camera preview; analysis keeps running.
+document.addEventListener("visibilitychange", () => {
+  if (live && session)
+    control(document.hidden ? "preview_off" : "preview_on").catch(() => {});
+});
 window.addEventListener("pagehide", () => {
   endStudy();
   cancelText();

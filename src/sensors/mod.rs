@@ -174,6 +174,7 @@ pub fn run() -> Result<()> {
     let mut quiet_from = 0.;
     let mut was_muted = false;
     let mut gesture_enabled = arg("--gesture-wake") == "on";
+    let mut preview_visible = true;
     let mut pointed_scene = None;
     if let Some(cam) = &camera {
         cam.set_gesture(gesture_enabled && mic.is_some(), clock());
@@ -233,6 +234,7 @@ pub fn run() -> Result<()> {
                         let mut next = || part.next().unwrap_or("");
                         let cam = start_camera(next(), next(), next(), next(), next());
                         cam.set_gesture(gesture_enabled && mic.is_some(), now);
+                        cam.set_preview(preview_visible);
                         camera = Some(cam);
                     } else {
                         emit("camera_off", json!({}));
@@ -255,6 +257,13 @@ pub fn run() -> Result<()> {
                         }
                     } else {
                         emit("mic_off", json!({}));
+                    }
+                }
+                // The window is hidden or shown again.
+                "preview_on" | "preview_off" => {
+                    preview_visible = cmd == "preview_on";
+                    if let Some(cam) = &camera {
+                        cam.set_preview(preview_visible);
                     }
                 }
                 "gesture_on" | "gesture_off" => {

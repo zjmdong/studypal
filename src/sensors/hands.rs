@@ -41,6 +41,11 @@ pub fn load(name: &str) -> Result<ort::session::Session> {
         .with_intra_threads(3)?
         // Idle pool threads would otherwise busy-wait between frames.
         .with_intra_op_spinning(false)?
+        // Without the arena, memory for each input size is returned after use instead of
+        // being kept for every page size the reader has seen.
+        .with_execution_providers([ort::execution_providers::CPUExecutionProvider::default()
+            .with_arena_allocator(false)
+            .build()])?
         .commit_from_file(models().join(name))?)
 }
 fn infer<'a>(

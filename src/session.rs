@@ -247,6 +247,8 @@ pub async fn sensor_command(
         "speaking",
         "quiet",
         "stop",
+        "preview_on",
+        "preview_off",
     ]
     .contains(&action.as_str())
     {
