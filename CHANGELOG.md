@@ -33,6 +33,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ### Fixed
 
+- Reading a long answer aloud no longer stutters, crackles and then falls silent. Speech that arrives ahead of time waits in memory, and only a few seconds at a time are handed to the audio system.
 - Long answers, such as a list of many formulas, no longer fail with an incomplete-reply error. Answers can be about six times longer, keep streaming in while earlier sentences are spoken, and one that still reaches the limit keeps what was already shown and says it was cut off.
 - Formulas that rendered as raw LaTeX now render correctly.
 - StudyPal's own voice can no longer wake it: voice wake pauses while it speaks. Stopping by hand still works.
