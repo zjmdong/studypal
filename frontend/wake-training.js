@@ -18,37 +18,53 @@ class WakeTraining {
     this.select = id("train-phrase");
     this.serial = 0;
     this.select.onchange = () => this.startWord();
-    id("open-wake-training").onclick = () => this.open();
+    id("open-wake-training").onclick = () => this.retrain();
     id("train-back").onclick = () => this.dialog.close();
     this.dialog.addEventListener("close", () => this.finish());
+    // A custom wake word replaces the default ones, which stay visible for reference.
+    panel.controls.customWake.addEventListener("input", () => this.summary());
+  }
+
+  // The phrases StudyPal listens for with the words in the form.
+  words() {
+    const {zh, en, customWake: custom} = this.panel.values();
+    return custom ? [custom] : [zh, en].filter((s) => s);
+  }
+
+  trained() {
+    const words = this.words().map((w) => w.toLowerCase());
+    return [...new Set((this.panel.wakeProfiles || []).map((p) => p.phrase))]
+      .filter((phrase) => words.includes(phrase.toLowerCase()));
   }
 
   summary() {
-    const panel = this.panel;
-    const phrases = [...new Set((panel.wakeProfiles || []).map((p) => p.phrase))];
-    const list = id("wake-profiles");
-    list.hidden = !phrases.length;
-    list.replaceChildren(...phrases.map((phrase) => {
-      const button = document.createElement("md-text-button");
-      button.type = "button";
-      button.textContent = tr("清除「{phrase}」的校准", {phrase});
-      button.onclick = () => {
-        panel.wakeProfiles = panel.wakeProfiles.filter((p) => p.phrase !== phrase);
-        this.summary();
-        id("wake-training-note").textContent = tr("校准已清除，保存设置后生效。");
-      };
-      return button;
-    }));
+    const custom = !!this.panel.controls.customWake.value.trim();
+    for (const field of document.querySelectorAll(".fixed-wake"))
+      field.classList.toggle("inactive", custom);
+    const phrases = this.trained();
+    id("open-wake-training").textContent = tr(phrases.length ? "重新训练唤醒词" : "开始训练");
     id("wake-training-note").textContent = phrases.length
-      ? tr("已校准的唤醒词：{phrases}", {phrases: phrases.join(" · ")}) : "";
+      ? tr("已训练的唤醒词：{phrases}", {phrases: phrases.join(uiLanguage === "en" ? ", " : "，")}) : "";
+  }
+
+  async retrain() {
+    if (this.active) return;
+    if ((this.panel.wakeProfiles || []).length) {
+      const yes = await askChoice("重新训练唤醒词？",
+        "这会清除所有已训练的唤醒词数据，恢复默认状态，然后重新开始训练。", "重新训练", "取消");
+      if (!yes) return;
+      this.panel.wakeProfiles = [];
+      this.summary();
+      id("wake-training-note").textContent = tr("训练数据已清除，保存设置后生效。");
+    }
+    this.open();
   }
 
   open() {
     if (this.active) return;
     const panel = this.panel;
     const {zh, en, customWake: custom, microphone} = panel.values();
-    const words = [zh, en, custom].filter((s, i, all) =>
-      s && all.findIndex((p) => p.toLowerCase() === s.toLowerCase()) === i);
+    const words = this.words();
     const preferred = custom || (uiLanguage === "en" ? en : zh);
     const selected = words.find((w) => w.toLowerCase() === preferred.toLowerCase()) || words[0] || "";
     const run = this.active = {words: {zh, en, custom}, microphone, revision: 0};
@@ -120,7 +136,7 @@ class WakeTraining {
           p.phrase.toLowerCase() !== profile.phrase.toLowerCase() || p.microphone !== profile.microphone);
         this.panel.wakeProfiles.push(profile);
         this.summary();
-        id("wake-training-note").textContent = tr("「{phrase}」已校准，保存设置后生效。", {phrase});
+        id("wake-training-note").textContent = tr("「{phrase}」已训练，保存设置后生效。", {phrase});
         this.select.disabled = true;
         this.render(5, "done");
         run.returnTimer = setTimeout(() => this.dialog.close(), 900);

@@ -1,6 +1,6 @@
 [package]
 name = "studypal"
-version = "0.1.13"
+version = "0.2.0"
 edition = "2021"
 description = "A voice-first AI tutor that looks at the paper you are working on"
 license = "Apache-2.0"
@@ -36,6 +36,8 @@ opencv = {version = "0.102", default-features = false, features = ["imgproc", "i
 
 ort = {version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The updater uses reqwest 0.13. Set its redirect policy for loopback-only debug fixtures.
 [dependencies.updater-http]
@@ -44,8 +46,9 @@ version = "0.13"
 default-features = false
 
 [target.'cfg(windows)'.dependencies]
+zune-jpeg = "0.5"
 windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
-windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT", "Win32_Media_DirectShow", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

@@ -52,7 +52,7 @@ StudyPal 是基于 [Tauri 2](https://tauri.app/) 的单个 Rust 程序：
 ## 开发配置
 
 - **API Key：** 设置 `DEEPSEEK_API_KEY`，或在 **设置 → API 配置** 中保存。Debug 构建还会读取仓库根目录 `.env.local` 中的 `DEEPSEEK_API_KEY=…` 或 `API_KEY.txt` 中的密钥。这两个文件已被 Git 忽略，且 Release 构建在编译时排除了这段读取逻辑。
-- **摄像头旋转：** `STUDYPAL_CAMERA_ROTATION` 可设为 `0`、`90`（默认）、`180` 或 `270`。
+- **摄像头旋转：** `STUDYPAL_CAMERA_ROTATION` 设为 `0`、`90`、`180` 或 `270` 时固定旋转角度，不设则自动转正。
 - **测试输入：** `STUDYPAL_TEST_WAV`、`STUDYPAL_TEST_FOLLOW_WAV` 和 `STUDYPAL_TEST_VIDEO` 用录制文件代替麦克风和摄像头，供回归测试使用。
 
 ## 视觉实验台

@@ -98,10 +98,11 @@
               <i data-icon="camera"></i>
               纸面画面
             </h2>
+            <span class="timer" id="camera-mode"></span>
             <span class="timer" id="elapsed">00:00</span>
           </div>
           <div class="viewfinder" id="viewfinder">
-            <img alt="实时纸面和指尖定位" hidden id="camera-video" />
+            <canvas aria-label="实时纸面和指尖定位" hidden id="camera-video" role="img"></canvas>
             <div class="sheet-demo" hidden id="paper-demo">
               <div class="exercise">
                 <div class="exercise-heading">
@@ -427,6 +428,42 @@
               </md-outlined-select>
             </label>
             <label class="setting">
+              <span>分辨率</span>
+              <md-outlined-select
+                aria-label="分辨率"
+                id="camera-resolution"
+                menu-positioning="popover"
+              ></md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>画面范围</span>
+              <md-outlined-select aria-label="画面范围" menu-positioning="popover" name="viewMode">
+                <md-select-option value="page"><span slot="headline">自动识别纸张</span></md-select-option>
+                <md-select-option value="whole"><span slot="headline">整个画面</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting" id="view-turn">
+              <span>画面旋转</span>
+              <md-outlined-select aria-label="画面旋转" menu-positioning="popover" name="viewTurn">
+                <md-select-option value="0"><span slot="headline">不旋转</span></md-select-option>
+                <md-select-option value="90"><span slot="headline">顺时针 90°</span></md-select-option>
+                <md-select-option value="180"><span slot="headline">180°</span></md-select-option>
+                <md-select-option value="270"><span slot="headline">逆时针 90°</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting">
+              <span>图像处理</span>
+              <md-outlined-select aria-label="图像处理" menu-positioning="popover" name="imageStyle">
+                <md-select-option value="original"><span slot="headline">原图</span></md-select-option>
+                <md-select-option value="enhanced"><span slot="headline">增强</span></md-select-option>
+                <md-select-option value="mono"><span slot="headline">黑白</span></md-select-option>
+              </md-outlined-select>
+            </label>
+            <label class="setting" id="auto-exposure">
+              <span>自动曝光</span>
+              <md-switch aria-label="自动曝光" name="autoExposure"></md-switch>
+            </label>
+            <label class="setting">
               <span>默认麦克风</span>
               <md-outlined-select
                 aria-label="默认麦克风"
@@ -496,10 +533,16 @@
             </label>
             <div class="config-heading">
               <label for="tutor-config">辅导配置</label>
-              <md-text-button class="text-btn" id="add-config" type="button">
-                <i data-icon="plus" slot="icon"></i>
-                新增配置
-              </md-text-button>
+              <span class="config-actions">
+                <md-text-button class="text-btn" id="delete-config" type="button">
+                  <i data-icon="trash" slot="icon"></i>
+                  删除配置
+                </md-text-button>
+                <md-text-button class="text-btn" id="add-config" type="button">
+                  <i data-icon="plus" slot="icon"></i>
+                  新增配置
+                </md-text-button>
+              </span>
             </div>
             <md-outlined-select
               aria-label="辅导配置"
@@ -544,8 +587,10 @@
               <span>中文唤醒词</span>
               <md-outlined-text-field
                 aria-label="中文唤醒词"
+                class="fixed-wake"
                 maxlength="12"
                 name="zh"
+                readonly=""
                 required=""
               ></md-outlined-text-field>
             </label>
@@ -553,8 +598,10 @@
               <span>英文唤醒词</span>
               <md-outlined-text-field
                 aria-label="英文唤醒词"
+                class="fixed-wake"
                 maxlength="48"
                 name="en"
+                readonly=""
                 required=""
               ></md-outlined-text-field>
             </label>
@@ -567,7 +614,6 @@
               <md-outlined-button type="button" id="open-wake-training">开始训练</md-outlined-button>
             </div>
             <p id="wake-training-note" class="section-note" role="status"></p>
-            <div id="wake-profiles" hidden></div>
             <label class="setting">
               <span>回答后自动聆听追问</span>
               <md-switch aria-label="回答后自动聆听追问" name="followUp"></md-switch>
@@ -763,6 +809,12 @@
                 </dd>
               </div>
             </dl>
+            <div class="diagnostics">
+              <md-outlined-button id="export-diagnostics" type="button">导出诊断日志</md-outlined-button>
+              <p class="section-note">
+                只记录各模块的运行情况与 CPU、内存占用，不含对话内容、照片、录音和密钥。
+              </p>
+            </div>
           </section>
         </form>
         <footer class="settings-foot">
@@ -797,6 +849,16 @@
           <md-filled-button class="primary" type="submit">
             确定
           </md-filled-button>
+        </footer>
+      </form>
+    </md-dialog>
+    <md-dialog aria-labelledby="ask-label" class="small-dialog" id="ask-dialog">
+      <form id="ask-form" slot="content">
+        <h3 id="ask-label"></h3>
+        <p id="ask-detail"></p>
+        <footer>
+          <md-text-button class="secondary" id="ask-cancel" type="button"></md-text-button>
+          <md-filled-button class="primary" id="ask-ok" type="submit"></md-filled-button>
         </footer>
       </form>
     </md-dialog>

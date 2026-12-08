@@ -224,6 +224,21 @@ pub struct WakeProfile {
 
 pub struct Keywords {
     rows: Vec<(String, String, String)>,
+    custom: Option<String>,
+}
+
+/// The wake words that work: a custom one replaces the default Chinese and English words.
+pub fn active_wake_words(zh: &str, en: &str, custom: &str) -> Vec<String> {
+    let custom = custom.trim();
+    if custom.is_empty() {
+        [zh, en]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        vec![custom.to_owned()]
+    }
 }
 
 impl Keywords {
@@ -299,12 +314,21 @@ impl Keywords {
             );
             rows.push((tag.into(), phrase.into(), phones));
         }
-        Ok(Self { rows })
+        let custom = Some(custom.trim().to_owned()).filter(|c| !c.is_empty());
+        Ok(Self { rows, custom })
+    }
+
+    /// Every phrase is validated, but only the active ones listen.
+    fn active(&self) -> impl Iterator<Item = &(String, String, String)> {
+        self.rows.iter().filter(|(_, phrase, _)| {
+            self.custom
+                .as_ref()
+                .is_none_or(|c| c.eq_ignore_ascii_case(phrase))
+        })
     }
 
     pub fn tag(&self, phrase: &str) -> Option<&str> {
-        self.rows
-            .iter()
+        self.active()
             .find(|(_, name, _)| name.eq_ignore_ascii_case(phrase))
             .map(|(tag, _, _)| tag.as_str())
     }
@@ -312,7 +336,7 @@ impl Keywords {
     pub fn detector(&self, mic: &str, profiles: &[WakeProfile]) -> Result<Wake> {
         use std::fmt::Write;
         let mut kws = String::new();
-        for (tag, phrase, phones) in &self.rows {
+        for (tag, phrase, phones) in self.active() {
             let level = profiles
                 .iter()
                 .rev()
@@ -397,12 +421,19 @@ pub fn energy(block: &Samples) -> f32 {
     (block.iter().map(|v| v * v).sum::<f32>() / BLOCK as f32).sqrt()
 }
 pub struct Recorder {
-    history: VecDeque<Samples>,
+    // Recent blocks, each with whether it held speech above the noise floor.
+    history: VecDeque<(Samples, bool)>,
     clip: Option<Vec<Samples>>,
     pub started: f64,
     after: f64,
+    first: Option<f64>,
     last: Option<f64>,
     strong: f64,
+    // The last breath, sigh or murmur: sound, but quieter than the speech around it.
+    soft: f64,
+    softs: u8,
+    background: f32,
+    least_silence: f64,
     pub follow_until: f64,
     noise: f32,
     voices: u8,
@@ -422,9 +453,20 @@ const FLOOR_MARGIN: f32 = 3.;
 const PEAK_RATIO: f32 = 0.3;
 const PEAK_DECAY: f32 = 0.98;
 const TALK_DROP: f32 = 0.25;
-const SILENCE: f64 = 0.56;
+// The pause that ends a question. Short openers ("嗯，这个…") and breaths wait longer,
+// up to HESITATION after the last word.
+const SILENCE: f64 = 0.7;
+const SHORT_SPEECH: f64 = 1.0;
+const SHORT_SILENCE: f64 = 1.0;
+const AFTER_BREATH: f64 = 0.35;
+const HESITATION: f64 = 1.6;
 const QUIET_TAIL: f64 = 1.5;
 const LONGEST: f64 = 28.;
+// Up to 3 s of speech before the trigger, for a question asked while pointing or before
+// the wake word. Audio before a pause of PRE_GAP is left out.
+const PRE_BLOCKS: usize = 150;
+const PRE_GAP: usize = 25;
+const PRE_PAD: usize = 10;
 impl Recorder {
     pub fn new() -> Self {
         Self {
@@ -432,8 +474,13 @@ impl Recorder {
             clip: None,
             started: 0.,
             after: 0.,
+            first: None,
             last: None,
             strong: 0.,
+            soft: 0.,
+            softs: 0,
+            least_silence: 0.,
+            background: 0.,
             follow_until: 0.,
             noise: 0.0015,
             voices: 0,
@@ -448,11 +495,44 @@ impl Recorder {
     pub fn recording(&self) -> bool {
         self.clip.is_some()
     }
+    /// Forgets the audio heard so far, such as StudyPal's own voice.
+    pub fn forget(&mut self) {
+        self.history.clear();
+    }
     pub fn arm(&mut self, now: f64, keyword: bool) {
-        self.clip = Some(self.history.iter().copied().collect());
+        // Start at the speech that runs into the trigger, a little before its first sound.
+        let blocks: Vec<_> = self.history.iter().collect();
+        let mut start = blocks.len();
+        let mut gap = 0;
+        while start > 0 && gap < PRE_GAP {
+            start -= 1;
+            gap = if blocks[start].1 { 0 } else { gap + 1 };
+        }
+        let start = if gap >= PRE_GAP { start + gap } else { 0 };
+        let lead = blocks.len() - start;
+        let start = start.saturating_sub(PRE_PAD);
+        self.clip = Some(blocks[start..].iter().map(|b| b.0).collect());
         self.started = now;
         self.after = now + if keyword { 0.25 } else { 0. };
+        self.first = None;
         self.last = None;
+        self.soft = 0.;
+        self.softs = 0;
+        let floor = self.recent.iter().copied().fold(f32::MAX, f32::min);
+        self.background = if self.recent.is_empty() {
+            self.noise
+        } else {
+            self.noise.max(floor)
+        };
+        // A long run of speech into the wake word may be the question itself, said before
+        // the name. End it after a longer pause rather than waiting for more.
+        self.least_silence = 0.;
+        if keyword && lead * BLOCK > RATE as usize * 3 / 2 {
+            self.first = Some(now);
+            self.last = Some(now);
+            self.strong = now;
+            self.least_silence = 1.2;
+        }
         self.follow_until = 0.;
         self.voices = 0;
         self.strongs = 0;
@@ -470,21 +550,24 @@ impl Recorder {
         Ok(Some(Event::Utterance(encode_wav(clip)?, 0)))
     }
     pub fn feed(&mut self, block: Samples, now: f64) -> Result<Option<Event>> {
-        if self.history.len() == 70 {
-            self.history.pop_front();
-        }
-        self.history.push_back(block);
         let e = energy(&block);
         if self.recent.len() == FLOOR_BLOCKS {
             self.recent.pop_front();
         }
         self.recent.push_back(e);
+        let floor = self.recent.iter().copied().fold(f32::MAX, f32::min);
         // About 300 ms of smoothed power, to tell the talker from quieter background voices.
         self.short += 0.064 * (e * e - self.short);
         let speech = self
             .vad
             .is_voice_segment(&block.map(|v| ((2. * v).clamp(-1., 1.) * 32767.) as i16))
             .unwrap_or(false);
+        // Speech above the noise floor, for finding where the current run of speech began.
+        let sound = speech && e > 0.0012f32.max(floor * FLOOR_MARGIN);
+        if self.history.len() == PRE_BLOCKS {
+            self.history.pop_front();
+        }
+        self.history.push_back((block, sound));
         let Some(clip) = &mut self.clip else {
             let voiced = speech && e > 0.0017f32.max(self.noise * 1.55);
             self.voices = ((self.voices << 1) | voiced as u8) & 7;
@@ -500,7 +583,6 @@ impl Recorder {
             return Ok(None);
         };
         clip.push(block);
-        let floor = self.recent.iter().copied().fold(f32::MAX, f32::min);
         let voiced =
             speech && e > 0.0012f32.max(floor * FLOOR_MARGIN) && e > self.peak * PEAK_RATIO;
         let strong = voiced && self.short > TALK_DROP * self.talk;
@@ -517,14 +599,27 @@ impl Recorder {
         }
         self.voices = ((self.voices << 1) | voiced as u8) & 7;
         self.strongs = ((self.strongs << 1) | strong as u8) & 7;
+        // A breath or sigh is well above the room's background, but not speech. The background
+        // follows the quiet blocks, and creeps up only slowly through louder ones.
+        let soft = !voiced && e > (self.background * 2.5).max(floor * FLOOR_MARGIN);
+        if !voiced {
+            let rate = if soft { 0.003 } else { 0.03 };
+            self.background += rate * (e - self.background);
+        }
+        self.softs = ((self.softs << 1) | soft as u8) & 7;
         if self.voices.count_ones() >= 2 && now >= self.after {
             if self.last.is_none() {
                 self.strong = now;
+                self.first = Some(now);
             }
             self.last = Some(now);
         }
         if self.strongs.count_ones() >= 2 && now >= self.after {
             self.strong = now;
+        }
+        // Clicks are single blocks; breaths and sighs last longer.
+        if self.softs.count_ones() >= 2 {
+            self.soft = now;
         }
         let Some(last) = self.last else {
             if now - self.started >= 6. {
@@ -533,8 +628,17 @@ impl Recorder {
             }
             return Ok(None);
         };
-        // Stop after a short silence, or a longer stretch with only quieter voices left.
-        if now - last < SILENCE && now - self.strong < QUIET_TAIL && now - self.started < LONGEST {
+        // Stop after a pause, or a longer stretch with only quieter voices left.
+        let spoken = last - self.first.unwrap_or(last);
+        let pause = if spoken < SHORT_SPEECH {
+            SHORT_SILENCE
+        } else {
+            SILENCE
+        }
+        .max(self.least_silence);
+        let silent = now - last;
+        let ended = silent >= pause && (now - self.soft >= AFTER_BREATH || silent >= HESITATION);
+        if !ended && now - self.strong < QUIET_TAIL && now - self.started < LONGEST {
             return Ok(None);
         }
         let clip = self.clip.take().unwrap();

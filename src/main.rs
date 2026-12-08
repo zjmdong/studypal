@@ -3,10 +3,12 @@ mod chat;
 mod cloud;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
+mod diagnostics;
 mod math_speech;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
+mod reply_json;
 mod sensors;
 mod session;
 mod updates;
@@ -93,6 +95,7 @@ fn main() {
             session::stop_session,
             session::sensor_command,
             session::list_devices,
+            session::list_camera_modes,
             sensors::enrollment::validate_wake_words,
             sensors::enrollment::train_wake_word,
             sensors::enrollment::cancel_wake_training,
@@ -102,30 +105,37 @@ fn main() {
             chat::ask_text,
             chat::cancel_text,
             chat::preview_voice,
-            chat::default_tutor_prompt,
+            chat::tutor_profiles,
             chat::preview_instruction,
             chat::project_key,
             credentials::save_service_key,
             chat::pdf_pages,
             chat::open_chat_link,
-            chat::check_service
+            chat::check_service,
+            diagnostics::diag_log,
+            diagnostics::export_diagnostics
         ])
         .build(context)
         .expect("StudyPal desktop")
         .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                diagnostics::init(app);
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Ready)
                 && std::env::args().nth(1).as_deref() != Some("--test-bundle-update")
             {
                 // Ask for everything StudyPal needs while it opens, one prompt after
                 // another, so nothing pops up later in the middle of a question.
+                // Camera and microphone first, then the keychain.
                 std::thread::spawn(|| {
-                    credentials::preload();
                     let _ = native::permission(true, true);
                     let _ = native::permission(false, true);
+                    credentials::preload();
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                diag!("app", "quit");
                 app.state::<sensors::enrollment::Recordings>().stop();
                 tauri::async_runtime::block_on(app.state::<session::Sessions>().close());
             }

@@ -286,6 +286,9 @@ svg.ico {
 .camera-head h2 .ico {
   color: var(--sp-brand);
 }
+#camera-mode {
+  margin: 0 12px 0 auto;
+}
 .timer {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -452,6 +455,11 @@ svg.ico {
   color: var(--sp-secondary);
   min-width: 65px;
 }
+.diagnostics {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--sp-divider);
+}
 .toast {
   pointer-events: none;
   position: fixed;
@@ -478,19 +486,66 @@ svg.ico {
   min-width: 0;
 }
 .rich-text
-  :is(p, ul, ol, pre, blockquote, table)
+  :is(p, ul, ol, pre, blockquote, table, h3, h4)
   + :is(p, ul, ol, pre, blockquote, table) {
-  margin-top: 0.55em;
+  margin-top: 0.6em;
+}
+.rich-text li + li {
+  margin-top: 0.25em;
+}
+.rich-text :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.9em 0 0.35em;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.rich-text :is(h1, h2) {
+  font-size: 16px;
+}
+.rich-text > :first-child {
+  margin-top: 0;
+}
+.rich-text strong {
+  font-weight: 650;
+}
+.rich-text mark {
+  background: color-mix(in srgb, #f6c445 38%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.rich-text blockquote {
+  margin-left: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--sp-divider);
+  color: var(--sp-secondary);
+}
+.rich-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.rich-text th {
+  background: var(--sp-tint);
+  font-weight: 600;
+  text-align: left;
 }
 .rich-text ul,
 .rich-text ol {
   padding-left: 1.55em;
 }
-.rich-text pre,
+/* Nothing in a reply scrolls except a table too wide for it. Display formulas
+   are scaled to fit instead (fitFormulas in app.js), and code wraps. */
 .rich-text .katex-display {
-  overflow-x: auto;
+  overflow: clip visible;
+}
+.rich-text .katex-display.too-wide {
+  overflow: auto hidden;
 }
 .rich-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px;
   background: var(--sp-tint);
   border-radius: 6px;
@@ -501,7 +556,7 @@ svg.ico {
 .rich-text td,
 .rich-text th {
   border: 1px solid var(--sp-divider);
-  padding: 2px 6px;
+  padding: 4px 8px;
 }
 .attachments {
   display: flex;
@@ -510,6 +565,10 @@ svg.ico {
   padding: 5px 0;
   max-height: 155px;
   overflow: auto;
+}
+.message .attachments {
+  max-height: none;
+  overflow: visible;
 }
 .file-chip,
 .draft-chip {
@@ -600,6 +659,10 @@ svg.ico {
 #compose-fields #send {
   grid-column: 4;
   margin: 0;
+}
+#send.stopping .ico path {
+  fill: currentColor;
+  stroke: none;
 }
 
 #listen-layer,
@@ -1123,6 +1186,10 @@ md-outlined-text-field {
   font-size: 14px;
   color: var(--sp-ink);
 }
+.config-actions {
+  display: flex;
+  gap: 4px;
+}
 .stack,
 .slider {
   display: grid;
@@ -1161,6 +1228,19 @@ md-outlined-text-field {
 #save-note.saved {
   color: var(--sp-secondary);
 }
+#ask-form h3,
+#ask-form p {
+  margin: 0;
+}
+#ask-detail {
+  color: var(--md-sys-color-on-surface-variant);
+}
+#ask-form footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+#ask-form,
 #name-form {
   display: grid;
   gap: 16px;
@@ -1336,7 +1416,7 @@ md-outlined-text-field {
 .wake-count { text-align: center; color: var(--sp-secondary); font-variant-numeric: tabular-nums; }
 #wake-training-note { margin: 0; }
 #wake-training-note:empty { display: none; }
-#wake-profiles { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.fixed-wake.inactive { opacity: 0.45; }
 #open-wake-training { justify-self: end; }
 @media (max-height: 620px) {
   .wake-sheet { padding: 16px 24px; }

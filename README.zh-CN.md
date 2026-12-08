@@ -106,7 +106,7 @@
 ```mermaid
 flowchart LR
     subgraph PC["你的电脑（离线）"]
-        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>YOLO + OpenCV"]
+        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
         DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
         HAND --> ROI["整页 + 指尖局部图"]
         MIC["🎙️ 麦克风<br/>WASAPI"] --> KWS["唤醒词<br/>sherpa-onnx"]
@@ -180,6 +180,12 @@ setup.ps1            一站式构建、测试和打包脚本
 - [x] 可配置的对话、ASR、TTS 服务，内置 DeepSeek、智谱、硅基流动、百炼、豆包语音预设
 - [x] 应用内更新、更新包签名验证和双下载源
 - [x] 支持 macOS（Apple Silicon）
+- [x] 使用自训练纸张边缘检测模型，无论纸张怎么放、摄像头怎么装都能自动摆正
+- [x] 可选摄像头分辨率、纸面图像增强和按纸面自动曝光
+- [x] 可编辑的导师配置：提示、找错、给答案、教学和复习
+- [x] 富文本回答（标题、高亮、表格），回答中可随时停止
+- [x] 数理化公式自然朗读，长回答完整读完
+- [x] 不含隐私内容的诊断日志导出
 - [ ] 跨多行的连续手写推导
 - [ ] 错题回顾和跨次学习记忆
 - [ ] 实时情绪和专注度识别
@@ -194,7 +200,7 @@ setup.ps1            一站式构建、测试和打包脚本
 
 ## 🙏 致谢
 
-StudyPal 基于这些优秀的项目：[Tauri](https://tauri.app/)、[OpenCV](https://opencv.org/) 与 [OpenCV Zoo](https://github.com/opencv/opencv_zoo)（MediaPipe 手部模型）、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[ONNX Runtime](https://onnxruntime.ai/)、[7R+ 纸面检测 YOLO 模型](https://huggingface.co/7rplus/pagescan-weights)、[KaTeX](https://katex.org/)、[markdown-it](https://github.com/markdown-it/markdown-it)、[Material Web](https://github.com/material-components/material-web) 和 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage)。完整声明见 [`licenses/`](licenses/SOURCES.txt)。
+StudyPal 基于这些优秀的项目：[Tauri](https://tauri.app/)、[OpenCV](https://opencv.org/) 与 [OpenCV Zoo](https://github.com/opencv/opencv_zoo)（MediaPipe 手部模型）、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[ONNX Runtime](https://onnxruntime.ai/)、[PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx)（纸面方向）、训练纸面模型所用的 [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) 照片和 [Poly Haven](https://polyhaven.com) 纹理、[KaTeX](https://katex.org/)、[markdown-it](https://github.com/markdown-it/markdown-it)、[Material Web](https://github.com/material-components/material-web) 和 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage)。完整声明见 [`licenses/`](licenses/SOURCES.txt)。
 
 ## ⭐ Star 趋势
 

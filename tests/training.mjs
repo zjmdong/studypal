@@ -42,7 +42,8 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   const wait = (expression, ms = 12000) => until(() => evaluate(expression), ms, expression);
   const open = async () => {
     await wait("id('settings').open && !id('open-wake-training').disabled");
-    await evaluate("id('open-wake-training').click()");
+    // With saved profiles the button asks to retrain first; that path is checked below.
+    await evaluate("settings.training.open()");
     try {
       await wait("id('wake-dialog').open && !id('settings').open && id('train-step').textContent==='1 / 5' && ['请说出这个词','听到了，正在录入…','未能确认唤醒词，请自然地再说一次。','还没听到你，请靠近麦克风说出唤醒词。'].includes(id('train-guide').textContent)");
     } catch (error) {
@@ -59,6 +60,8 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   await fixture("quiet");
   await open();
   assert.equal(await evaluate("id('train-phrase').value"), "Hello Friend");
+  // A custom wake word replaces the defaults, so it is the only one to train.
+  assert.equal(await evaluate("id('train-phrase').options.length"), 1);
   assert.ok(await evaluate("getComputedStyle(id('train-word')).fontSize === getComputedStyle(document.querySelector('.welcome h1')).fontSize"), "Wake phrase must use the welcome headline size");
   assert.equal(await evaluate("id('train-upcoming').childElementCount"), 4);
   await screenshot("training");
@@ -66,14 +69,22 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   assert.equal(await evaluate("id('settings').open"), false);
   const sizes = await evaluate("(() => { const el=id('wake-dialog').shadowRoot.querySelector('.scroller'); return el ? [el.clientHeight, el.scrollHeight] : null; })()");
   if (sizes) assert.ok(sizes[1] <= sizes[0] + 1, "Unnecessary scrollbar in wake training");
-  // Switch the word during capture, then back out with a partial Chinese profile.
+  await evaluate("id('train-back').click()");
+  await returned();
+  assert.equal(await evaluate("[...document.querySelectorAll('.fixed-wake')].every((f)=>f.readOnly && f.classList.contains('inactive'))"), true);
+  // Without a custom word both defaults can be trained. Switch the word during
+  // capture, then back out with a partial Chinese profile.
+  await evaluate("settings.controls.customWake.value=''; settings.controls.customWake.dispatchEvent(new Event('input'))");
+  assert.equal(await evaluate("[...document.querySelectorAll('.fixed-wake')].some((f)=>f.classList.contains('inactive'))"), false);
+  await open();
   await fixture("zh");
-  await evaluate("id('train-phrase').value='小派'; id('train-phrase').dispatchEvent(new Event('change'))");
+  await evaluate("const s=id('train-phrase'); s.value='Hey Pal'; s.dispatchEvent(new Event('change')); s.value='小派'; s.dispatchEvent(new Event('change'))");
   await wait("id('train-word').textContent==='小派' && id('train-step').textContent==='2 / 5'");
   await evaluate("id('train-back').click()");
   await returned();
   assert.equal(await evaluate("settings.controls.preferences.value"), "draft");
   assert.deepEqual(await evaluate("settings.wakeProfiles"), []);
+  await evaluate("settings.controls.customWake.value='Hello Friend'; settings.controls.customWake.dispatchEvent(new Event('input'))");
   await sequence(dir, replay, ["quiet","train-0","train-1","train-2","train-3","quiet","train-4"]);
   await observeTraining(evaluate);
   await open();
@@ -87,7 +98,7 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
     console.error("Custom training progress", await evaluate("window.trainingProgress"));
     throw err;
   }
-  assert.equal(await evaluate("id('wake-profiles').childElementCount"), 1);
+  assert.equal(await evaluate("id('open-wake-training').textContent"), "重新训练唤醒词");
   await evaluate("id('save-settings').click()");
   await wait("prefs.wakeProfiles?.length === 1");
   const profile = await evaluate("readPrefs().wakeProfiles[0]");
@@ -112,7 +123,14 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
   await cdp("Input.dispatchKeyEvent", {type:"keyDown", key:"Escape", code:"Escape", windowsVirtualKeyCode:27});
   await cdp("Input.dispatchKeyEvent", {type:"keyUp", key:"Escape", code:"Escape", windowsVirtualKeyCode:27});
   await returned();
-  await evaluate("id('wake-profiles').querySelector('md-text-button').click()");
+  assert.equal(await evaluate("id('wake-training-note').textContent"), "已训练的唤醒词：Hello Friend");
+  // Retraining asks first, clears every profile, then opens the training view.
+  await evaluate("id('open-wake-training').click()");
+  await wait("id('ask-dialog').open");
+  await evaluate("id('ask-ok').click()");
+  await wait("id('wake-dialog').open && settings.wakeProfiles.length === 0");
+  await evaluate("id('train-back').click()");
+  await returned();
   await evaluate("id('save-settings').click()");
   await wait("readPrefs().wakeProfiles.length === 0");
   await evaluate("id('close-settings').click(); endStudy(false)");

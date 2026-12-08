@@ -25,7 +25,7 @@ use tauri::{ipc::Channel, AppHandle, State};
 #[derive(Default, Clone, Copy)]
 struct View {
     mode: u8,
-    rotation: usize,
+    rotation: Option<usize>,
     edges: bool,
     revision: u64,
 }
@@ -69,10 +69,10 @@ fn captures(_app: &AppHandle) -> Result<PathBuf, String> {
 pub fn lab_view(
     state: State<'_, Lab>,
     mode: u8,
-    rotation: usize,
+    rotation: Option<usize>,
     edges: bool,
 ) -> Result<(), String> {
-    if !enabled() || mode > 4 || ![0, 90, 180, 270].contains(&rotation) {
+    if !enabled() || mode > 4 || rotation.is_some_and(|r| ![0, 90, 180, 270].contains(&r)) {
         return Err("无效实验视图".into());
     }
     let mut view = state.view.lock().unwrap();
@@ -177,7 +177,7 @@ fn run(
     captures_dir: &Path,
 ) -> Result<()> {
     let video = std::env::var_os("STUDYPAL_TEST_VIDEO").map(PathBuf::from);
-    let (mut cap, name) = camera::open(selected, &video)?;
+    let (mut cap, name) = camera::open(selected, None, &video)?;
     let mut flow = vision::Flow::new()?;
     flow.lab = true;
     let start = Instant::now();
@@ -201,7 +201,8 @@ fn run(
             dwell = Dwell::default();
             revision = v.revision;
         }
-        let (quad, tip, snapshot) = flow.analyze(&frame, now, v.rotation, true)?;
+        flow.rotation = v.rotation;
+        let (quad, tip, snapshot) = flow.analyze(&frame, now, true)?;
         let (mut left, s) = vision::resize(&frame, 800)?;
         let pix = |p: Point2f| Point::new((p.x * s).round() as i32, (p.y * s).round() as i32);
         if let Some(q) = quad {
@@ -267,8 +268,11 @@ fn run(
             }
             0 => page.map(|p| vision::jpeg(&p.plain, 900)).transpose()?,
             1 => Some(vision::jpeg(&left, 800)?),
-            2 => snapshot.as_ref().and_then(|s| s.roi.clone()),
-            _ => snapshot.as_ref().map(|s| s.page.clone()),
+            2 => page
+                .and_then(|p| p.crop.as_ref())
+                .map(|c| vision::jpeg(c, 800))
+                .transpose()?,
+            _ => page.map(|p| vision::jpeg(&p.marked, 1400)).transpose()?,
         };
         let msg = json!({"left":vision::jpeg(&left,800)?,"right":right,"name":name,"point":point.map(|p|[p.x,p.y]),"raw":tip.map(|p|[p.x,p.y]),
             "progress":if v.mode==4 {dwell.elapsed(now).unwrap_or_default().min(2.)}else{0.},"saved":saved});

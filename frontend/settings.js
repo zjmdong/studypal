@@ -53,6 +53,36 @@ const legacyDefaults = {
     简洁直接: "开头直接说出要点，省去铺垫，用最短的表述说明理由。",
   },
 };
+const builtinTutorNames = () => (window.builtinTutors || []).map((t) => t.name);
+// Where `prompt` starts with `old`, ignoring spaces and line endings, the index just
+// after it; otherwise -1. Builds and edits may store different line breaks.
+function afterPrefix(prompt, old) {
+  const want = old.replace(/\s+/g, "");
+  let matched = 0, i = 0;
+  for (; i < prompt.length && matched < want.length; i++) {
+    if (/\s/.test(prompt[i])) continue;
+    if (prompt[i] !== want[matched]) return -1;
+    matched++;
+  }
+  return matched === want.length ? i : -1;
+}
+// Settings saved before the built-in profiles. The old default prompt becomes the
+// automatic one on every launch, so a copy written back later is still replaced.
+// The five single-style profiles are added once, so deleting one sticks.
+function upgradeConfigs(configs, stored) {
+  for (const config of configs)
+    for (const old of window.legacyTutorPrompts || []) {
+      const end = afterPrefix(config.prompt, old);
+      if (end < 0) continue;
+      const rest = config.prompt.slice(end).trim();
+      config.prompt = window.defaultTutorPrompt + (rest ? "\n" + rest : "");
+      break;
+    }
+  if (stored.tutorProfiles >= 2) return configs;
+  for (const tutor of window.builtinTutors || [])
+    if (!configs.some((c) => c.name === tutor.name)) configs.push({ ...tutor });
+  return configs;
+}
 function readConfigs(stored) {
   if (Array.isArray(stored.configs)) {
     const configs = stored.configs.filter(
@@ -63,9 +93,10 @@ function readConfigs(stored) {
         typeof c.prompt === "string" &&
         c.prompt.trim(),
     );
-    if (configs.length) return configs;
+    if (configs.length) return upgradeConfigs(configs, stored);
   }
-  const defaults = [{ name: "小派老师", prompt: window.defaultTutorPrompt }];
+  const defaults = (window.builtinTutors || []).map((t) => ({ ...t }));
+  if (!defaults.length) defaults.push({ name: "小派老师", prompt: window.defaultTutorPrompt });
   if (
     !stored.persona &&
     !stored.tone &&
@@ -125,6 +156,26 @@ function askName(title, initial, max, apply) {
     }
   });
 }
+// Resolves true when the person picks the main action.
+function askChoice(title, detail, ok, cancel) {
+  const dialog = id("ask-dialog");
+  id("ask-label").textContent = tr(title);
+  id("ask-detail").textContent = tr(detail);
+  id("ask-ok").textContent = tr(ok);
+  id("ask-cancel").textContent = cancel ? tr(cancel) : "";
+  id("ask-cancel").hidden = !cancel;
+  return new Promise((resolve) => {
+    let chosen = false;
+    id("ask-cancel").onclick = () => dialog.close();
+    id("ask-form").onsubmit = (e) => {
+      e.preventDefault();
+      chosen = true;
+      dialog.close();
+    };
+    dialog.addEventListener("closed", () => resolve(chosen), { once: true });
+    dialog.show();
+  });
+}
 let deviceList, listingDevices;
 function fetchDevices() {
   return (listingDevices ||= invoke("list_devices")
@@ -140,6 +191,10 @@ const defaultPrefs = {
   theme: "system",
   motion: "system",
   camera: "",
+  viewMode: "page",
+  viewTurn: "0",
+  imageStyle: "original",
+  autoExposure: true,
   microphone: "",
   nickname: "本地用户",
   configName: "小派老师",
@@ -153,7 +208,7 @@ const defaultPrefs = {
   updateAutomatic: true,
   updateSource: "auto",
 };
-const switchPrefs = ["speak", "followUp", "updateAutomatic"];
+const switchPrefs = ["autoExposure", "speak", "followUp", "updateAutomatic"];
 function loadLocal(key, fallback) {
   try {
     return (
@@ -171,6 +226,11 @@ function storeLocal(key, value) {
     return false;
   }
 }
+// The chosen size per camera, such as {"HD Webcam": "3840x2160"}. 1080p is not stored.
+function validResolutions(stored) {
+  return Object.fromEntries(Object.entries(stored && typeof stored === "object" ? stored : {})
+    .filter(([, size]) => /^\d{3,5}x\d{3,5}$/.test(size)));
+}
 function readPrefs() {
   const stored = loadLocal("prefs", {}),
     prefs = { ...defaultPrefs };
@@ -180,6 +240,7 @@ function readPrefs() {
   prefs.rate = Math.max(0.6, Math.min(1.6, prefs.rate));
   prefs.volume = Math.max(0, Math.min(100, prefs.volume));
   prefs.wakeProfiles = validWakeProfiles(stored.wakeProfiles);
+  prefs.resolutions = validResolutions(stored.resolutions);
   prefs.apis = {};
   for (const type of apiTypes) {
     const item = stored?.apis?.[type];
@@ -196,11 +257,13 @@ function readPrefs() {
         ? item.provider : isOfficial(prefs.apis[type].url) ? "deepseek" : "compatible";
   }
   prefs.configs = readConfigs(stored);
+  prefs.tutorProfiles = 2;
+  // Without a saved choice, keep a profile carried over from old settings, else the automatic one.
   if (
     !stored.configName ||
     !prefs.configs.some((c) => c.name === prefs.configName)
   )
-    prefs.configName = (prefs.configs[1] || prefs.configs[0]).name;
+    prefs.configName = (prefs.configs.find((c) => !builtinTutorNames().includes(c.name)) || prefs.configs[0]).name;
   return prefs;
 }
 function cloudOptions(prefs, keys = {}) {
@@ -266,6 +329,7 @@ class PreferencesPanel {
     document
       .querySelectorAll("[data-tab]")
       .forEach((b) => (b.onclick = () => this.tab(b.dataset.tab)));
+    id("export-diagnostics").onclick = () => this.exportDiagnostics();
     for (const k of ["rate", "volume"])
       this.controls[k].oninput = () => this.rangeLabels();
     id("api-service").onchange = () => {
@@ -302,7 +366,7 @@ class PreferencesPanel {
       this.modelMode();
       const configOptions = this.controls.configName.options;
       for (const option of configOptions)
-        if (option.value === "小派老师")
+        if (builtinTutorNames().includes(option.value))
           option.displayText = option.querySelector("[slot=headline]").textContent = tr(option.value);
       for (const [kind, label] of [
         ["camera", "系统默认摄像头"],
@@ -330,6 +394,15 @@ class PreferencesPanel {
         id(key).textContent = "";
     };
     this.controls.configName.onchange = () => this.showConfig();
+    // macOS does not let apps set a USB camera's exposure.
+    id("auto-exposure").hidden = isMac;
+    this.controls.viewMode.addEventListener("change", () => this.showTurn());
+    this.controls.camera.addEventListener("change", () => this.fillResolutions());
+    id("camera-resolution").onchange = () => {
+      const size = id("camera-resolution").value;
+      if (size === "1920x1080") delete this.resolutions[this.controls.camera.value];
+      else this.resolutions[this.controls.camera.value] = size;
+    };
     this.controls.voice.onchange = () => {
       id("other-voice-field").hidden = this.controls.voice.value !== "custom";
     };
@@ -340,6 +413,15 @@ class PreferencesPanel {
         this.fillConfigs(name);
         this.showConfig();
       });
+    id("delete-config").onclick = async () => {
+      const name = this.controls.configName.value;
+      const shown = builtinTutorNames().includes(name) ? tr(name) : name;
+      if (this.configs.length < 2 || !await askChoice(
+        tr("删除「{name}」？", { name: shown }), "删除后无法恢复。保存设置后生效。", "删除", "取消")) return;
+      this.configs = this.configs.filter((c) => c.name !== name);
+      this.fillConfigs(this.configs[0].name);
+      this.showConfig();
+    };
     id("config-prompt").oninput = () => {
       this.configs.find(
         (c) => c.name === this.controls.configName.value,
@@ -402,6 +484,7 @@ class PreferencesPanel {
       apiTypes.map((t) => [t, { ...this.current.apis[t] }]),
     );
     this.wakeProfiles = [...this.current.wakeProfiles];
+    this.resolutions = { ...this.current.resolutions };
     this.training.summary();
     this.draftKeys = {};
     this.editedKeys = new Set();
@@ -427,6 +510,8 @@ class PreferencesPanel {
     this.openOrigin = origin;
     this.dialog.show();
     this.populateDevices(true);
+    this.fillResolutions();
+    this.showTurn();
   }
   showConfig() {
     id("config-prompt").value = this.configs.find(
@@ -459,8 +544,10 @@ class PreferencesPanel {
     this.form.scrollTop = 0;
   }
   fillConfigs(selected) {
+    // At least one profile stays.
+    id("delete-config").disabled = this.configs.length < 2;
     this.fillOptions(this.controls.configName,
-      this.configs.map(({name}) => [name, name === "小派老师" ? tr(name) : name]), selected);
+      this.configs.map(({name}) => [name, builtinTutorNames().includes(name) ? tr(name) : name]), selected);
   }
   voiceValue() {
     return this.controls.voice.value === "custom" ? id("other-voice").value.trim() : this.controls.voice.value;
@@ -553,6 +640,29 @@ class PreferencesPanel {
       ? tr("由 DeepSeek 语音服务提供")
       : tr("服务的模型标识");
   }
+  // Detected pages turn upright by themselves. The whole picture needs a fixed rotation.
+  showTurn() {
+    id("view-turn").hidden = this.controls.viewMode.value !== "whole";
+  }
+  async fillResolutions() {
+    const run = (this.modeRun = (this.modeRun || 0) + 1),
+      select = id("camera-resolution"),
+      camera = this.controls.camera.value,
+      saved = this.resolutions[camera] || "1920x1080";
+    const label = (size, fps) => size.replace("x", " × ") + (fps ? " · " + Math.round(fps) + " fps" : "") +
+      (size === "1920x1080" ? tr("（默认）") : "");
+    this.fillOptions(select, [[saved, label(saved)]], saved);
+    select.setAttribute("aria-busy", "true");
+    const modes = (await invoke("list_camera_modes", { camera }).catch(() => null)) || [];
+    if (run !== this.modeRun) return;
+    select.removeAttribute("aria-busy");
+    if (!modes.length) return;
+    const options = modes.map(([w, h, fps]) => [w + "x" + h, label(w + "x" + h, fps)]);
+    // The menu may have been used while the camera was being read.
+    const wanted = this.resolutions[camera] || "1920x1080";
+    this.fillOptions(select, options, options.some(([size]) => size === wanted) ? wanted : options[0][0]);
+    select.onchange();
+  }
   async populateDevices(initial = false) {
     const run = ++this.deviceRun;
     const kinds = [["camera", "系统默认摄像头"], ["microphone", "系统默认麦克风"]];
@@ -639,6 +749,39 @@ class PreferencesPanel {
       return tr("请填写模型名称。");
     return "";
   }
+  // Settings that explain behaviour, never names, prompts, addresses or keys.
+  diagnosticSettings() {
+    const p = this.current;
+    const lines = [
+      `language ${p.language}, theme ${p.theme}, motion ${p.motion}`,
+      `camera ${p.camera || "default"}, view ${p.viewMode}, turn ${p.viewTurn}, image ${p.imageStyle}, auto exposure ${p.autoExposure}`,
+      `resolutions ${JSON.stringify(p.resolutions || {})}`,
+      `microphone ${p.microphone || "default"}`,
+      `speak ${p.speak}, follow-up ${p.followUp}, rate ${p.rate}, volume ${p.volume}`,
+      `custom wake word ${!!p.customWake.trim()}, trained wake profiles ${(p.wakeProfiles || []).length}`,
+      `tutor profiles ${p.configs.length}`,
+      `updates automatic ${p.updateAutomatic}, source ${p.updateSource}`,
+    ];
+    for (const type of apiTypes) {
+      const api = p.apis[type];
+      lines.push(`${type}: ${isOfficial(api.url) ? "official" : api.provider || "compatible"}, model ${api.model || "default"}`);
+    }
+    return lines.join("\n");
+  }
+  async exportDiagnostics() {
+    const button = id("export-diagnostics");
+    button.disabled = true;
+    try {
+      await invoke("export_diagnostics", { settings: this.diagnosticSettings() });
+      await askChoice("诊断日志已导出",
+        "文件已保存到“下载”文件夹并为你选中。遇到问题时，可以把这个 zip 文件发给开发者帮助排查。",
+        "知道了", "");
+    } catch (e) {
+      await askChoice("无法导出诊断日志", String(e), "知道了", "");
+    } finally {
+      button.disabled = false;
+    }
+  }
   rangeLabels() {
     id("rate-value").textContent =
       Number(this.controls.rate.value).toFixed(1) + "×";
@@ -656,7 +799,7 @@ class PreferencesPanel {
     values.nickname ||= "本地用户";
     if (values.voice === "custom")
       values.voice = id("other-voice").value.trim();
-    return { ...values, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, apis: this.draftApis };
+    return { ...values, resolutions: { ...this.resolutions }, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, tutorProfiles: 2, apis: this.draftApis };
   }
   async save() {
     const saveButton = id("save-settings");
@@ -739,5 +882,12 @@ class PreferencesPanel {
     }
     id("save-note").classList.toggle("saved", saved);
     id("save-note").textContent = tr(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
+    const custom = next.customWake;
+    if (custom && custom !== previous.customWake && this.dialog.open && !this.training.trained().length &&
+        await askChoice("要训练新的唤醒词吗？",
+          tr("训练「{phrase}」后，小派能更可靠地听出你的声音。", { phrase: custom }), "去训练", "稍后")) {
+      this.tab("voice");
+      this.training.open();
+    }
   }
 }
