@@ -14,9 +14,11 @@ addEventListener("unhandledrejection", (e) => logScriptError(e.reason, "(promise
 window.__TAURI__.app.getVersion().then((version) => {
   id("app-version").textContent = id("update-version").textContent = version;
 });
-invoke("default_tutor_prompt")
-  .then((prompt) => {
-    window.defaultTutorPrompt = prompt;
+invoke("tutor_profiles")
+  .then(({ profiles, legacy }) => {
+    window.builtinTutors = profiles;
+    window.legacyTutorPrompts = legacy;
+    window.defaultTutorPrompt = profiles[0].prompt;
     const app = document.createElement("script");
     app.src = "app.js";
     document.head.append(app);

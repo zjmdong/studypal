@@ -18,6 +18,25 @@ let endpoint = 0,
   firstAudio = true,
   example = false;
 const player = new SpeechPlayer();
+// Markdown and formulas, then ==highlights== outside formulas and code.
+function renderReply(node, text) {
+  renderRichText(node, text);
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.parentElement.closest(".katex, code, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  const found = [];
+  while (walker.nextNode()) if (walker.currentNode.data.includes("==")) found.push(walker.currentNode);
+  for (const textNode of found) {
+    const parts = textNode.data.split(/==([^=\n]+?)==/);
+    if (parts.length < 3) continue;
+    textNode.replaceWith(...parts.map((part, i) => {
+      if (i % 2 === 0) return document.createTextNode(part);
+      const mark = document.createElement("mark");
+      mark.textContent = part;
+      return mark;
+    }));
+  }
+}
 // Voice wake pauses while StudyPal speaks, so its own voice cannot wake it.
 player.onActivity = (speaking) => {
   if (live && session) control(speaking ? "speaking" : "quiet").catch(() => {});
@@ -621,7 +640,7 @@ function renderMessages() {
     const cached = messageNodes.get(message);
     if (cached && cached.language === uiLanguage) {
       if (cached.body && cached.text !== message.text) {
-        renderRichText(cached.body, message.text);
+        renderReply(cached.body, message.text);
         cached.text = message.text;
       }
       desired.push(cached.row);
@@ -648,7 +667,7 @@ function renderMessages() {
     }
     const body = document.createElement("div");
     body.className = "bubble rich-text";
-    renderRichText(body, message.text);
+    renderReply(body, message.text);
     showMessageFiles(row, message.attachments);
     row.append(body);
     if (message.role === "assistant") row.append(replyActions(message));

@@ -109,9 +109,15 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
         .map_err(|e| format!("{e:#}"))
 }
 
+/// The built-in tutor profiles, the automatic one first, and earlier default prompts
+/// that settings replace with the automatic one.
 #[tauri::command]
-pub fn default_tutor_prompt() -> &'static str {
-    crate::cloud::DEFAULT_TUTOR.trim()
+pub fn tutor_profiles() -> Value {
+    let profiles: Vec<_> = crate::cloud::TUTORS
+        .iter()
+        .map(|(name, prompt)| json!({"name": name, "prompt": prompt.trim()}))
+        .collect();
+    json!({"profiles": profiles, "legacy": [crate::cloud::LEGACY_TUTOR.trim()]})
 }
 
 #[tauri::command]

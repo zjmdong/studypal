@@ -139,7 +139,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 | Page | Options |
 | --- | --- |
 | **General** | Interface language (简体中文 / English), default camera and microphone, appearance (system / light / dark), motion (system / reduced), local nickname |
-| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model |
+| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model. The default **Pal tutor** picks a style for each question: a hint, finding the mistake, the answer to the part you point at, an explanation, or a review. **Hints only**, **Find mistakes only**, **Give the answer** (only the part you point at), **Teach** and **Review** keep to one style. Every profile can be edited |
 | **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
 | **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
 | **Software updates** | Automatic checks, preferred download source and manual update checks |

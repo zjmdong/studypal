@@ -53,6 +53,20 @@ const legacyDefaults = {
     简洁直接: "开头直接说出要点，省去铺垫，用最短的表述说明理由。",
   },
 };
+const builtinTutorNames = () => (window.builtinTutors || []).map((t) => t.name);
+// Settings saved before the built-in profiles: the old default prompt becomes the
+// automatic one, and the five single-style profiles are added once.
+function upgradeConfigs(configs, stored) {
+  if (stored.tutorProfiles >= 2) return configs;
+  const legacy = window.legacyTutorPrompts || [];
+  for (const config of configs) {
+    const old = legacy.find((p) => config.prompt.trim().startsWith(p));
+    if (old) config.prompt = window.defaultTutorPrompt + config.prompt.trim().slice(old.length);
+  }
+  for (const tutor of window.builtinTutors || [])
+    if (!configs.some((c) => c.name === tutor.name)) configs.push({ ...tutor });
+  return configs;
+}
 function readConfigs(stored) {
   if (Array.isArray(stored.configs)) {
     const configs = stored.configs.filter(
@@ -63,9 +77,10 @@ function readConfigs(stored) {
         typeof c.prompt === "string" &&
         c.prompt.trim(),
     );
-    if (configs.length) return configs;
+    if (configs.length) return upgradeConfigs(configs, stored);
   }
-  const defaults = [{ name: "小派老师", prompt: window.defaultTutorPrompt }];
+  const defaults = (window.builtinTutors || []).map((t) => ({ ...t }));
+  if (!defaults.length) defaults.push({ name: "小派老师", prompt: window.defaultTutorPrompt });
   if (
     !stored.persona &&
     !stored.tone &&
@@ -226,11 +241,13 @@ function readPrefs() {
         ? item.provider : isOfficial(prefs.apis[type].url) ? "deepseek" : "compatible";
   }
   prefs.configs = readConfigs(stored);
+  prefs.tutorProfiles = 2;
+  // Without a saved choice, keep a profile carried over from old settings, else the automatic one.
   if (
     !stored.configName ||
     !prefs.configs.some((c) => c.name === prefs.configName)
   )
-    prefs.configName = (prefs.configs[1] || prefs.configs[0]).name;
+    prefs.configName = (prefs.configs.find((c) => !builtinTutorNames().includes(c.name)) || prefs.configs[0]).name;
   return prefs;
 }
 function cloudOptions(prefs, keys = {}) {
@@ -333,7 +350,7 @@ class PreferencesPanel {
       this.modelMode();
       const configOptions = this.controls.configName.options;
       for (const option of configOptions)
-        if (option.value === "小派老师")
+        if (builtinTutorNames().includes(option.value))
           option.displayText = option.querySelector("[slot=headline]").textContent = tr(option.value);
       for (const [kind, label] of [
         ["camera", "系统默认摄像头"],
@@ -503,7 +520,7 @@ class PreferencesPanel {
   }
   fillConfigs(selected) {
     this.fillOptions(this.controls.configName,
-      this.configs.map(({name}) => [name, name === "小派老师" ? tr(name) : name]), selected);
+      this.configs.map(({name}) => [name, builtinTutorNames().includes(name) ? tr(name) : name]), selected);
   }
   voiceValue() {
     return this.controls.voice.value === "custom" ? id("other-voice").value.trim() : this.controls.voice.value;
@@ -755,7 +772,7 @@ class PreferencesPanel {
     values.nickname ||= "本地用户";
     if (values.voice === "custom")
       values.voice = id("other-voice").value.trim();
-    return { ...values, resolutions: { ...this.resolutions }, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, apis: this.draftApis };
+    return { ...values, resolutions: { ...this.resolutions }, wakeProfiles: (this.wakeProfiles || []).filter((p) => [values.zh, values.en, values.customWake].some((s) => s.toLowerCase() === p.phrase.toLowerCase())), configs: this.configs, tutorProfiles: 2, apis: this.draftApis };
   }
   async save() {
     const saveButton = id("save-settings");

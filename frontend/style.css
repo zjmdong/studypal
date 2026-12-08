@@ -486,9 +486,49 @@ svg.ico {
   min-width: 0;
 }
 .rich-text
-  :is(p, ul, ol, pre, blockquote, table)
+  :is(p, ul, ol, pre, blockquote, table, h3, h4)
   + :is(p, ul, ol, pre, blockquote, table) {
-  margin-top: 0.55em;
+  margin-top: 0.6em;
+}
+.rich-text li + li {
+  margin-top: 0.25em;
+}
+.rich-text :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.9em 0 0.35em;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.rich-text :is(h1, h2) {
+  font-size: 16px;
+}
+.rich-text > :first-child {
+  margin-top: 0;
+}
+.rich-text strong {
+  font-weight: 650;
+}
+.rich-text mark {
+  background: color-mix(in srgb, #f6c445 38%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.rich-text blockquote {
+  margin-left: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--sp-divider);
+  color: var(--sp-secondary);
+}
+.rich-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.rich-text th {
+  background: var(--sp-tint);
+  font-weight: 600;
+  text-align: left;
 }
 .rich-text ul,
 .rich-text ol {
@@ -509,7 +549,7 @@ svg.ico {
 .rich-text td,
 .rich-text th {
   border: 1px solid var(--sp-divider);
-  padding: 2px 6px;
+  padding: 4px 8px;
 }
 .attachments {
   display: flex;

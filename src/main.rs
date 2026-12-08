@@ -105,7 +105,7 @@ fn main() {
             chat::ask_text,
             chat::cancel_text,
             chat::preview_voice,
-            chat::default_tutor_prompt,
+            chat::tutor_profiles,
             chat::preview_instruction,
             chat::project_key,
             credentials::save_service_key,

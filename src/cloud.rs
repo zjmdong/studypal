@@ -11,7 +11,18 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub const DEFAULT_TUTOR: &str = include_str!("default_tutor.txt");
+pub const DEFAULT_TUTOR: &str = include_str!("tutors/auto.txt");
+/// Built-in tutor profiles. The first chooses among the others' styles by itself.
+pub const TUTORS: [(&str, &str); 6] = [
+    ("小派老师", DEFAULT_TUTOR),
+    ("仅提示", include_str!("tutors/hints.txt")),
+    ("仅找错", include_str!("tutors/mistakes.txt")),
+    ("给答案", include_str!("tutors/answer.txt")),
+    ("教学", include_str!("tutors/teach.txt")),
+    ("复习", include_str!("tutors/review.txt")),
+];
+/// The default prompt before tutor profiles, as stored in older settings.
+pub const LEGACY_TUTOR: &str = include_str!("tutors/legacy.txt");
 
 pub fn speech_token(enabled: bool) -> CancellationToken {
     let token = CancellationToken::new();
@@ -20,7 +31,7 @@ pub fn speech_token(enabled: bool) -> CancellationToken {
     }
     token
 }
-const OUTPUT_FORMAT: &str = r#"每次回答一至三句。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句放在一个对象内。display 用 Markdown，数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
+const OUTPUT_FORMAT: &str = r#"回答简洁，通常一至三句，不说空话；只有讲解、对比、总结或复习时才写长一些，也尽量不超过十个短条目。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句或一个块放在一个对象内。display 用 Markdown 排版：关键结论用 **加粗**，最需要记住的一处用 ==高亮==（高亮里不放公式），内容较多时用“### 小标题”分段，并列要点用列表，对比用表格；一张表格或一个列表整体放在同一个 display 中，块与块之间分成不同对象，短回答不要加标题。数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语，不念 Markdown 符号，表格和列表只念出要点。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Attachment {
@@ -306,7 +317,7 @@ impl Cloud {
             &ep.model
         };
         let mut body = json!({"model":model,"messages":messages,
-                          "response_format":{"type":"json_object"},"max_tokens":700,"stream":true});
+                          "response_format":{"type":"json_object"},"max_tokens":1200,"stream":true});
         if ep.official()? {
             body["thinking"] = json!({"type":"disabled"});
         }
@@ -437,16 +448,23 @@ impl Cloud {
         let (tx, mut rx) = mpsc::channel::<Line>(4);
         let mut answer = String::new();
         let first = std::sync::OnceLock::new();
+        let mut after_block = false;
         let consume = async {
             while let Some(line) = rx.recv().await {
                 first.get_or_init(|| clock.elapsed().as_millis());
-                let separator = if answer.ends_with(['.', '!', '?'])
+                let block = is_block(&line.display);
+                let separator = if answer.is_empty() {
+                    ""
+                } else if block || after_block {
+                    "\n\n"
+                } else if answer.ends_with(['.', '!', '?'])
                     && line.display.starts_with(|c: char| c.is_ascii_alphabetic())
                 {
                     " "
                 } else {
                     ""
                 };
+                after_block = block;
                 let caption = format!("{separator}{}", line.display);
                 event("answer", json!({"text":caption,"ms":elapsed()}));
                 answer.push_str(&caption);
@@ -490,6 +508,23 @@ impl Cloud {
         result?;
         Ok(answer)
     }
+}
+
+/// Whether a caption is a Markdown block (heading, list, table, quote or display
+/// formula) that needs blank lines around it instead of running on after the last one.
+fn is_block(display: &str) -> bool {
+    let text = display.trim_start();
+    let numbered = text.find(['.', ')']).is_some_and(|at| {
+        at > 0
+            && at <= 3
+            && text[..at].chars().all(|c| c.is_ascii_digit())
+            && text[at + 1..].starts_with(' ')
+    });
+    numbered
+        || text.contains('\n')
+        || ["#", "|", "- ", "* ", "+ ", "> ", "$$", "\\["]
+            .iter()
+            .any(|p| text.starts_with(p))
 }
 
 pub struct Turn<'a> {
@@ -610,6 +645,37 @@ fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn markdown_blocks_get_their_own_paragraph() {
+        for block in [
+            "### 思路",
+            "| 量 | 值 |\n|---|---|",
+            "- 先通分",
+            "1. 移项",
+            "$$x=1$$",
+            "> 注意",
+        ] {
+            assert!(is_block(block), "{block}");
+        }
+        for line in [
+            "**结论**：对。",
+            "2x+1=5，所以 x=2。",
+            "10.5 是对的。",
+            "*斜体*",
+        ] {
+            assert!(!is_block(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn tutor_profiles_share_the_basics() {
+        let base = TUTORS[0].1.lines().next().unwrap();
+        for (name, prompt) in TUTORS {
+            assert!(prompt.starts_with(base), "{name}");
+        }
+        assert_ne!(LEGACY_TUTOR.trim(), DEFAULT_TUTOR.trim());
+    }
+
     #[tokio::test]
     #[ignore = "Uses the real DeepSeek TTS and ASR with the project credential"]
     async fn live_derivative_roundtrip() -> Result<()> {
