@@ -180,6 +180,12 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Configurable chat / ASR / TTS endpoints, with presets for DeepSeek, Zhipu, SiliconFlow, Bailian and Doubao speech
 - [x] In-app updates with signature verification and two download sources
 - [x] macOS support (Apple Silicon)
+- [x] Self-trained page edge detection model, with automatic orientation however the paper lies or the camera is mounted
+- [x] Camera resolution choice, enhanced page images and page-metered exposure
+- [x] Editable tutor profiles: hints, finding mistakes, answers, teaching and review
+- [x] Rich-text replies with headings, highlights and tables, and a stop button
+- [x] Natural spoken formulas for maths, physics and chemistry, and long answers spoken to the end
+- [x] Privacy-safe diagnostic log export
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition
@@ -194,7 +200,7 @@ Contributions of all kinds are welcome — bug reports, docs, translations and c
 
 ## 🙏 Acknowledgements
 
-StudyPal stands on the shoulders of [Tauri](https://tauri.app/), [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (MediaPipe hand models), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai/), the [7R+ page-scan YOLO model](https://huggingface.co/7rplus/pagescan-weights), [KaTeX](https://katex.org/), [markdown-it](https://github.com/markdown-it/markdown-it), [Material Web](https://github.com/material-components/material-web) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage). Full notices are in [`licenses/`](licenses/SOURCES.txt).
+StudyPal stands on the shoulders of [Tauri](https://tauri.app/), [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (MediaPipe hand models), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai/), [PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx) (page orientation), the [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) photos and [Poly Haven](https://polyhaven.com) textures our page model was trained on, [KaTeX](https://katex.org/), [markdown-it](https://github.com/markdown-it/markdown-it), [Material Web](https://github.com/material-components/material-web) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage). Full notices are in [`licenses/`](licenses/SOURCES.txt).
 
 ## ⭐ Star history
 

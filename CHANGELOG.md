@@ -4,6 +4,8 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Pages are turned upright automatically, however the paper lies and however the camera is mounted. The camera preview turns with them.
@@ -19,7 +21,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ### Changed
 
-- Pages are found by a segmentation model trained for StudyPal instead of edge and contour search. It handles patterned and light desks, clutter, several sheets, cut corners and a hand over the page, and follows the sheet you point at.
+- Pages are found by a self-trained page edge detection model instead of edge and contour search. It handles patterned and light desks, clutter, several sheets, cut corners and a hand over the page, and follows the sheet you point at.
 - Each question uses the sharpest picture from the moment you pointed.
 - Page and hand detection work on at most 1920 pixels, so higher camera resolutions sharpen the page image without slowing detection in proportion.
 - Camera analysis uses far less CPU. Idle inference threads no longer busy-wait, and while no hand is in view the page is checked about ten times a second instead of on every frame.
@@ -33,7 +35,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ### Fixed
 
-- The interface no longer grows to gigabytes while the camera preview is shown. Preview frames reach it as raw image data and are drawn and released, instead of being copied several times as text and kept in the browser's image cache. With a 4000×3000 camera it stays at about 270 MB.
+- The interface no longer grows to gigabytes while the camera preview is shown. Preview frames reach it as raw image data and are drawn and released, instead of being copied several times as text and kept in the browser's image cache. With a 4000×3000 camera it stays flat at about half a gigabyte instead of growing.
 - Reading a long answer aloud no longer stutters, crackles and then falls silent. Speech that arrives ahead of time waits in memory, and only a few seconds at a time are handed to the audio system.
 - Long answers, such as a list of many formulas, no longer fail with an incomplete-reply error. Answers can be about six times longer, keep streaming in while earlier sentences are spoken, and one that still reaches the limit keeps what was already shown and says it was cut off.
 - Formulas that rendered as raw LaTeX now render correctly.
@@ -124,7 +126,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/zjmdong/studypal/compare/v0.1.13...v0.2.0
 [0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
