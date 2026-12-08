@@ -110,7 +110,7 @@ fn enhanced(image: &Mat) -> Result<Mat> {
     // Work from an edge-preserving smoothed copy: camera noise and the JPEG ripples
     // around strokes would otherwise be stretched by the contrast curve into specks.
     let mut smooth = Mat::default();
-    imgproc::bilateral_filter_def(image, &mut smooth, 5, 12., 3.)?;
+    imgproc::bilateral_filter_def(image, &mut smooth, 5, 18., 3.)?;
     let mut color = vec![0f32; smooth.total() * 3];
     // How paper-like each point is: dark desks keep their colour and texture.
     let mut paperness = vec![0f32; smooth.total()];
@@ -156,10 +156,15 @@ fn enhanced(image: &Mat) -> Result<Mat> {
     {
         *v = (f32::from(*v) * 255. / f32::from(s).max(1.)).min(255.) as u8;
     }
+    // How strong the finishing may be. Strokes only two or three pixels wide (a 1080p
+    // camera, small print) are fattened and turned blocky by a strong curve and
+    // sharpening, so those get the gentle settings; wide strokes get the strong ones.
+    let bold = ((stroke_width(&level, &paperness)? - 2.5) / 3.).clamp(0., 1.);
     let ink = 1. - percentile(&level, 0.015)? / 255.;
     // Faint writing is pulled towards black, strong print keeps its range. On paper
-    // the ramp bends so stroke cores go solid while the grey edges of small strokes
-    // keep their steps; elsewhere it stays straight.
+    // with wide strokes the ramp bends so stroke cores go solid; thin strokes and
+    // other areas keep a straight ramp, so the grey edges of small strokes keep their
+    // steps instead of filling the gaps inside tiny digits and exponents.
     let black = 1. - (ink * 1.15).clamp(0.22, 0.85);
     let ramp = |power: f32| -> [f32; 256] {
         std::array::from_fn(|i| {
@@ -168,7 +173,7 @@ fn enhanced(image: &Mat) -> Result<Mat> {
             (0.06 + 0.94 * t.powf(power)) / n.max(0.02)
         })
     };
-    let (straight, bent) = (ramp(1.), ramp(1.5));
+    let (straight, bent) = (ramp(1.), ramp(1. + 0.5 * bold));
     let mut out = smooth;
     for (((pixel, c), &n), &w) in out
         .data_bytes_mut()?
@@ -193,13 +198,20 @@ fn enhanced(image: &Mat) -> Result<Mat> {
     // Sharpen brightness only: the same detail is added to all three channels, so
     // colour fringes are not amplified. Small differences (noise) are left alone, and
     // no pixel goes past the darkest or lightest point near it, so strokes get crisper
-    // without light or dark halos. Paper gets the full strength; desk grain is not
-    // pushed as hard.
+    // without light or dark halos. Wide strokes on paper get a wider radius and more
+    // strength; thin strokes and desk grain are not pushed as hard.
     let mut luma = Mat::default();
     imgproc::cvt_color_def(&out, &mut luma, imgproc::COLOR_BGR2GRAY)?;
     let mut soft = Mat::default();
-    imgproc::gaussian_blur_def(&luma, &mut soft, Size::new(0, 0), 1.8)?;
-    let square = imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(5, 5))?;
+    imgproc::gaussian_blur_def(
+        &luma,
+        &mut soft,
+        Size::new(0, 0),
+        f64::from(1. + 0.8 * bold),
+    )?;
+    let reach = if bold > 0.5 { 5 } else { 3 };
+    let square =
+        imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(reach, reach))?;
     let (mut darkest, mut lightest) = (Mat::default(), Mat::default());
     imgproc::erode_def(&luma, &mut darkest, &square)?;
     imgproc::dilate_def(&luma, &mut lightest, &square)?;
@@ -216,7 +228,7 @@ fn enhanced(image: &Mat) -> Result<Mat> {
     {
         let y = f32::from(y);
         let d = y - f32::from(s);
-        let detail = d.signum() * (d.abs() - 2.).max(0.) * (1. + w);
+        let detail = d.signum() * (d.abs() - 2.).max(0.) * (1. + bold * w);
         let change = (y + detail).clamp(f32::from(lo), f32::from(hi)) - y;
         for v in pixel {
             *v = (f32::from(*v) + change).clamp(0., 255.) as u8;
@@ -224,6 +236,29 @@ fn enhanced(image: &Mat) -> Result<Mat> {
     }
     Ok(out)
 }
+
+/// Typical width in pixels of the dark strokes on paper: twice the ink area over its
+/// outline, which is about the width for long, thin strokes.
+fn stroke_width(level: &Mat, paperness: &[f32]) -> Result<f32> {
+    let mut ink = level.try_clone()?;
+    for (v, &w) in ink.data_bytes_mut()?.iter_mut().zip(paperness) {
+        *v = u8::from(*v < 160 && w > 0.5);
+    }
+    let mut inner = Mat::default();
+    let square = imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(3, 3))?;
+    imgproc::erode_def(&ink, &mut inner, &square)?;
+    let (mut area, mut outline) = (0u32, 0u32);
+    for (&v, &i) in ink.data_bytes()?.iter().zip(inner.data_bytes()?) {
+        area += u32::from(v);
+        outline += u32::from(v > i);
+    }
+    Ok(if area < 50 {
+        0.
+    } else {
+        2. * area as f32 / outline.max(1) as f32
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +294,31 @@ mod tests {
         assert!(red[2] > 150 && red[2] > red[1] + 80, "red {red:?}");
         let mono = apply(&page, Style::Mono)?;
         assert!(at(&mono, 200, 200)[0] < 60 && at(&mono, 200, 100)[0] > 220);
+        Ok(())
+    }
+
+    #[test]
+    fn stroke_width_tells_thin_print_from_wide() -> Result<()> {
+        let width = |thickness| -> Result<f32> {
+            let mut level =
+                Mat::new_rows_cols_with_default(400, 400, core::CV_8UC1, Scalar::all(250.))?;
+            for k in 0..10 {
+                let y = 30 + 36 * k;
+                let (a, b) = (Point::new(20, y), Point::new(380, y));
+                imgproc::line(
+                    &mut level,
+                    a,
+                    b,
+                    Scalar::all(40.),
+                    thickness,
+                    imgproc::LINE_8,
+                    0,
+                )?;
+            }
+            stroke_width(&level, &[1.; 400 * 400])
+        };
+        let (thin, wide) = (width(2)?, width(9)?);
+        assert!(thin < 3. && wide > 7., "thin {thin}, wide {wide}");
         Ok(())
     }
 
