@@ -7,6 +7,7 @@ mod math_speech;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
+mod reply_json;
 mod sensors;
 mod session;
 mod updates;

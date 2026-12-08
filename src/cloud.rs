@@ -116,6 +116,14 @@ pub struct Line {
     pub display: String,
     pub speech: String,
 }
+impl Line {
+    fn tidy(self) -> Self {
+        Self {
+            display: crate::reply_json::tidy(&self.display),
+            speech: crate::reply_json::tidy(&self.speech),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Answer {
@@ -303,7 +311,8 @@ impl Cloud {
             if let Some(token) = delta["choices"][0]["delta"]["content"].as_str() {
                 pending.push_str(token);
                 if token.contains('}') {
-                    for line in complete_sentences(&pending).into_iter().skip(count) {
+                    let repaired = crate::reply_json::repair(&pending);
+                    for line in complete_sentences(&repaired).into_iter().skip(count) {
                         ensure!(
                             !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
                             "模型返回空句"
@@ -315,10 +324,10 @@ impl Cloud {
             }
         }
         ensure!(done, "回答连接提前结束，请重试");
-        let answer: Answer =
-            serde_json::from_str(&pending).context("模型未返回完整的字幕与朗读稿")?;
+        let answer: Answer = serde_json::from_str(&crate::reply_json::repair(&pending))
+            .context("模型未返回完整的字幕与朗读稿")?;
         ensure!(!answer.sentences.is_empty(), "模型返回了空回答");
-        for line in answer.sentences.into_iter().skip(count) {
+        for line in answer.sentences.into_iter().skip(count).map(Line::tidy) {
             ensure!(
                 !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
                 "模型返回空句"
@@ -459,7 +468,7 @@ fn complete_sentences(partial: &str) -> Vec<Line> {
         let Some(Ok(line)) = stream.next() else {
             break;
         };
-        lines.push(line);
+        lines.push(line.tidy());
         let Some(next) = remaining[stream.byte_offset()..]
             .trim_start()
             .strip_prefix(',')
