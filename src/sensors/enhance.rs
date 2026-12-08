@@ -66,24 +66,42 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
     imgproc::resize(&paper, &mut light, size, 0., 0., imgproc::INTER_LINEAR)?;
     // Brightness relative to the paper. Dark desks are not stretched into noise.
     let light = light.data_bytes()?;
+    if style == Style::Enhanced {
+        return enhanced(image, &gray, light);
+    }
     let mut level = gray.try_clone()?;
     for (v, &p) in level.data_bytes_mut()?.iter_mut().zip(light) {
         let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.);
         *v = (f32::from(*v) * gain * 255. / 245.).min(255.) as u8;
     }
-    if style == Style::Mono {
-        let ink = 1. - percentile(&level, 0.015)? / 255.;
-        let mut near = Mat::default();
-        imgproc::blur_def(&level, &mut near, Size::new(31, 31))?;
-        let cut = 0.16 * ink.max(0.2) + 0.012;
-        let mut out = level.try_clone()?;
-        for (v, &m) in out.data_bytes_mut()?.iter_mut().zip(near.data_bytes()?) {
-            let depth = (f32::from(m) - f32::from(*v)) / 255.;
-            *v = (255. / (1. + ((depth - cut) * 60.).exp())) as u8;
-        }
-        let mut color = Mat::default();
-        imgproc::cvt_color_def(&out, &mut color, imgproc::COLOR_GRAY2BGR)?;
-        return Ok(color);
+    let ink = 1. - percentile(&level, 0.015)? / 255.;
+    let mut near = Mat::default();
+    imgproc::blur_def(&level, &mut near, Size::new(31, 31))?;
+    let cut = 0.16 * ink.max(0.2) + 0.012;
+    let mut out = level.try_clone()?;
+    for (v, &m) in out.data_bytes_mut()?.iter_mut().zip(near.data_bytes()?) {
+        let depth = (f32::from(m) - f32::from(*v)) / 255.;
+        *v = (255. / (1. + ((depth - cut) * 60.).exp())) as u8;
+    }
+    let mut color = Mat::default();
+    imgproc::cvt_color_def(&out, &mut color, imgproc::COLOR_GRAY2BGR)?;
+    Ok(color)
+}
+
+/// Even lighting, white paper and dark, clean ink, keeping colours.
+fn enhanced(image: &Mat, gray: &Mat, light: &[u8]) -> Result<Mat> {
+    let size = gray.size()?;
+    // Work from edge-preserving smoothed copies: camera noise and the JPEG ripples
+    // around strokes would otherwise be stretched by the contrast curve into specks
+    // and wavy, broken edges.
+    let mut smooth_gray = Mat::default();
+    imgproc::bilateral_filter_def(gray, &mut smooth_gray, 5, 18., 3.)?;
+    let mut smooth = Mat::default();
+    imgproc::bilateral_filter_def(image, &mut smooth, 5, 18., 3.)?;
+    let mut level = smooth_gray;
+    for (v, &p) in level.data_bytes_mut()?.iter_mut().zip(light) {
+        let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.);
+        *v = (f32::from(*v) * gain * 255. / 245.).min(255.) as u8;
     }
     // Compare strokes with the surface they are on, so shaded areas keep their tone.
     let reach = (size.width.max(size.height) / 64).max(9) | 1;
@@ -112,13 +130,13 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
     });
     // Neutral paper under warm or bluish lamps.
     let mut bright = Mat::default();
-    let threshold = percentile(&gray, 0.7)?;
-    core::compare(&gray, &f64::from(threshold), &mut bright, core::CMP_GE)?;
+    let threshold = percentile(gray, 0.7)?;
+    core::compare(gray, &f64::from(threshold), &mut bright, core::CMP_GE)?;
     let white = core::mean(image, &bright)?;
     let average = (white[0] + white[1] + white[2]) / 3.;
     let balance: [f32; 3] =
         std::array::from_fn(|c| (average / white[c].max(1.)).clamp(0.85, 1.18) as f32);
-    let mut out = image.try_clone()?;
+    let mut out = smooth;
     for ((pixel, &n), &p) in out
         .data_bytes_mut()?
         .as_chunks_mut::<3>()
@@ -139,22 +157,33 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
         }
     }
     // Sharpen brightness only, on a fine radius: the same detail is added to all three
-    // channels, so colour fringes and compression blocks are not amplified.
+    // channels, so colour fringes are not amplified. Small differences (noise) are left
+    // alone, and no pixel goes past its darkest or lightest neighbour, so strokes get
+    // crisper without light or dark halos.
     let mut luma = Mat::default();
     imgproc::cvt_color_def(&out, &mut luma, imgproc::COLOR_BGR2GRAY)?;
     let mut soft = Mat::default();
     imgproc::gaussian_blur_def(&luma, &mut soft, Size::new(0, 0), 1.)?;
-    for ((pixel, &y), &s) in out
+    let square = imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(3, 3))?;
+    let (mut darkest, mut lightest) = (Mat::default(), Mat::default());
+    imgproc::erode_def(&luma, &mut darkest, &square)?;
+    imgproc::dilate_def(&luma, &mut lightest, &square)?;
+    for ((((pixel, &y), &s), &lo), &hi) in out
         .data_bytes_mut()?
         .as_chunks_mut::<3>()
         .0
         .iter_mut()
         .zip(luma.data_bytes()?)
         .zip(soft.data_bytes()?)
+        .zip(darkest.data_bytes()?)
+        .zip(lightest.data_bytes()?)
     {
-        let detail = 1.2 * (f32::from(y) - f32::from(s));
+        let y = f32::from(y);
+        let d = y - f32::from(s);
+        let detail = d.signum() * (d.abs() - 2.).max(0.);
+        let change = (y + detail).clamp(f32::from(lo), f32::from(hi)) - y;
         for v in pixel {
-            *v = (f32::from(*v) + detail).clamp(0., 255.) as u8;
+            *v = (f32::from(*v) + change).clamp(0., 255.) as u8;
         }
     }
     Ok(out)

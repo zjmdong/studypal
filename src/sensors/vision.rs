@@ -40,15 +40,28 @@ pub fn resize(image: &Mat, limit: i32) -> Result<(Mat, f32)> {
     )?;
     Ok((out, scale as f32))
 }
+/// A quick JPEG for previews.
 pub fn jpeg(image: &Mat, limit: i32) -> Result<String> {
     Ok(url(&encode(image, limit, 88)?))
+}
+/// A page image for the model: full colour resolution, so thin coloured strokes and
+/// stroke edges are not smeared by chroma subsampling.
+fn page_jpeg(image: &Mat, limit: i32) -> Result<String> {
+    Ok(url(&encode(image, limit, 92)?))
 }
 fn url(bytes: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))
 }
 fn encode(image: &Mat, limit: i32, quality: i32) -> Result<Vec<u8>> {
     let mut buf = Vector::new();
-    let params = Vector::from_slice(&[imgcodecs::IMWRITE_JPEG_QUALITY, quality]);
+    let mut params = vec![imgcodecs::IMWRITE_JPEG_QUALITY, quality];
+    if quality > 88 {
+        params.extend([
+            imgcodecs::IMWRITE_JPEG_SAMPLING_FACTOR,
+            imgcodecs::IMWRITE_JPEG_SAMPLING_FACTOR_444,
+        ]);
+    }
+    let params = Vector::from_slice(&params);
     if image.rows().max(image.cols()) > limit {
         imgcodecs::imencode(".jpg", &resize(image, limit)?.0, &mut buf, &params)?;
     } else {
@@ -96,9 +109,9 @@ impl Shot {
         let roi = self
             .roi
             .as_deref()
-            .map(|bytes| jpeg(&open(bytes)?, 800))
+            .map(|bytes| page_jpeg(&open(bytes)?, 800))
             .transpose()?;
-        Ok((jpeg(&page, i32::MAX)?, roi))
+        Ok((page_jpeg(&page, i32::MAX)?, roi))
     }
 }
 pub fn area(q: Quad) -> f32 {
@@ -267,7 +280,7 @@ fn snapshot(
     let mut full_crop = None;
     let mut roi = None;
     let mut spot = None;
-    let stored = encode(&page, limit, 93)?;
+    let stored = encode(&page, limit, 95)?;
     if let Some(p) = tip.filter(|&p| inside(quad, p)) {
         let p = project(&matrix, p)?;
         let pos = Point::new(
@@ -285,7 +298,7 @@ fn snapshot(
             visible.width,
             visible.height,
         ))?)?;
-        roi = Some(encode(&crop, 800, 93)?);
+        roi = Some(encode(&crop, 800, 95)?);
         let shrink = (limit as f32 / w.max(h) as f32).min(1.);
         let scaled = |v: i32| (v as f32 * shrink).round() as i32;
         spot = Some((Point::new(scaled(pos.x), scaled(pos.y)), scaled(side)));
