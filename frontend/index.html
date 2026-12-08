@@ -581,8 +581,10 @@
               <span>中文唤醒词</span>
               <md-outlined-text-field
                 aria-label="中文唤醒词"
+                class="fixed-wake"
                 maxlength="12"
                 name="zh"
+                readonly=""
                 required=""
               ></md-outlined-text-field>
             </label>
@@ -590,8 +592,10 @@
               <span>英文唤醒词</span>
               <md-outlined-text-field
                 aria-label="英文唤醒词"
+                class="fixed-wake"
                 maxlength="48"
                 name="en"
+                readonly=""
                 required=""
               ></md-outlined-text-field>
             </label>
@@ -604,7 +608,6 @@
               <md-outlined-button type="button" id="open-wake-training">开始训练</md-outlined-button>
             </div>
             <p id="wake-training-note" class="section-note" role="status"></p>
-            <div id="wake-profiles" hidden></div>
             <label class="setting">
               <span>回答后自动聆听追问</span>
               <md-switch aria-label="回答后自动聆听追问" name="followUp"></md-switch>
@@ -834,6 +837,16 @@
           <md-filled-button class="primary" type="submit">
             确定
           </md-filled-button>
+        </footer>
+      </form>
+    </md-dialog>
+    <md-dialog aria-labelledby="ask-label" class="small-dialog" id="ask-dialog">
+      <form id="ask-form" slot="content">
+        <h3 id="ask-label"></h3>
+        <p id="ask-detail"></p>
+        <footer>
+          <md-text-button class="secondary" id="ask-cancel" type="button"></md-text-button>
+          <md-filled-button class="primary" id="ask-ok" type="submit"></md-filled-button>
         </footer>
       </form>
     </md-dialog>

@@ -128,9 +128,9 @@ No camera yet? Click **View sample page** in the empty paper view to try the flo
 
 The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They're detected offline by an on-device keyword-spotting model.
 
-**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*.
+**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*. While it is set, only your custom word wakes StudyPal and the two built-in words are greyed out; clear the field to bring them back. The built-in words are shown for reference and cannot be edited. After you save a new custom word, StudyPal offers to train it.
 
-**Calibrate a wake word.** Click **Start training** next to any wake word. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply the calibration. Calibration is stored on this PC per wake word and per microphone, and the recordings are discarded after verification.
+**Train a wake word.** Click **Start training** and pick one of the active wake words. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply it. Training is stored on this PC per wake word and per microphone, and the recordings are discarded after verification. Once trained, Voice settings lists *Trained wake words* and the button becomes **Retrain wake words**: after you confirm, it clears all training, restores the defaults and starts training again.
 
 **Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
 

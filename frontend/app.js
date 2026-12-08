@@ -1061,7 +1061,7 @@ document.querySelectorAll("[data-example]").forEach((button) => {
   button.onclick = () => startExample(button.dataset.example);
 });
 document.addEventListener("keydown", (e) => {
-  if (id("name-dialog").open) return;
+  if (id("name-dialog").open || id("ask-dialog").open) return;
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
     openSettings();

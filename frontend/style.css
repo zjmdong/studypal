@@ -1164,6 +1164,19 @@ md-outlined-text-field {
 #save-note.saved {
   color: var(--sp-secondary);
 }
+#ask-form h3,
+#ask-form p {
+  margin: 0;
+}
+#ask-detail {
+  color: var(--md-sys-color-on-surface-variant);
+}
+#ask-form footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+#ask-form,
 #name-form {
   display: grid;
   gap: 16px;
@@ -1339,7 +1352,7 @@ md-outlined-text-field {
 .wake-count { text-align: center; color: var(--sp-secondary); font-variant-numeric: tabular-nums; }
 #wake-training-note { margin: 0; }
 #wake-training-note:empty { display: none; }
-#wake-profiles { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.fixed-wake.inactive { opacity: 0.45; }
 #open-wake-training { justify-self: end; }
 @media (max-height: 620px) {
   .wake-sheet { padding: 16px 24px; }

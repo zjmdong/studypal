@@ -125,6 +125,25 @@ function askName(title, initial, max, apply) {
     }
   });
 }
+// Resolves true when the person picks the main action.
+function askChoice(title, detail, ok, cancel) {
+  const dialog = id("ask-dialog");
+  id("ask-label").textContent = tr(title);
+  id("ask-detail").textContent = tr(detail);
+  id("ask-ok").textContent = tr(ok);
+  id("ask-cancel").textContent = tr(cancel);
+  return new Promise((resolve) => {
+    let chosen = false;
+    id("ask-cancel").onclick = () => dialog.close();
+    id("ask-form").onsubmit = (e) => {
+      e.preventDefault();
+      chosen = true;
+      dialog.close();
+    };
+    dialog.addEventListener("closed", () => resolve(chosen), { once: true });
+    dialog.show();
+  });
+}
 let deviceList, listingDevices;
 function fetchDevices() {
   return (listingDevices ||= invoke("list_devices")
@@ -784,5 +803,12 @@ class PreferencesPanel {
     }
     id("save-note").classList.toggle("saved", saved);
     id("save-note").textContent = tr(saved ? "设置已保存" : "本机存储不可用，设置在本次打开期间有效。");
+    const custom = next.customWake;
+    if (custom && custom !== previous.customWake && this.dialog.open && !this.training.trained().length &&
+        await askChoice("要训练新的唤醒词吗？",
+          tr("训练「{phrase}」后，小派能更可靠地听出你的声音。", { phrase: custom }), "去训练", "稍后")) {
+      this.tab("voice");
+      this.training.open();
+    }
   }
 }
