@@ -413,6 +413,15 @@ class PreferencesPanel {
         this.fillConfigs(name);
         this.showConfig();
       });
+    id("delete-config").onclick = async () => {
+      const name = this.controls.configName.value;
+      const shown = builtinTutorNames().includes(name) ? tr(name) : name;
+      if (this.configs.length < 2 || !await askChoice(
+        tr("删除「{name}」？", { name: shown }), "删除后无法恢复。保存设置后生效。", "删除", "取消")) return;
+      this.configs = this.configs.filter((c) => c.name !== name);
+      this.fillConfigs(this.configs[0].name);
+      this.showConfig();
+    };
     id("config-prompt").oninput = () => {
       this.configs.find(
         (c) => c.name === this.controls.configName.value,
@@ -535,6 +544,8 @@ class PreferencesPanel {
     this.form.scrollTop = 0;
   }
   fillConfigs(selected) {
+    // At least one profile stays.
+    id("delete-config").disabled = this.configs.length < 2;
     this.fillOptions(this.controls.configName,
       this.configs.map(({name}) => [name, builtinTutorNames().includes(name) ? tr(name) : name]), selected);
   }

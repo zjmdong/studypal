@@ -1174,6 +1174,10 @@ md-outlined-text-field {
   font-size: 14px;
   color: var(--sp-ink);
 }
+.config-actions {
+  display: flex;
+  gap: 4px;
+}
 .stack,
 .slider {
   display: grid;

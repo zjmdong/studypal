@@ -533,10 +533,16 @@
             </label>
             <div class="config-heading">
               <label for="tutor-config">辅导配置</label>
-              <md-text-button class="text-btn" id="add-config" type="button">
-                <i data-icon="plus" slot="icon"></i>
-                新增配置
-              </md-text-button>
+              <span class="config-actions">
+                <md-text-button class="text-btn" id="delete-config" type="button">
+                  <i data-icon="trash" slot="icon"></i>
+                  删除配置
+                </md-text-button>
+                <md-text-button class="text-btn" id="add-config" type="button">
+                  <i data-icon="plus" slot="icon"></i>
+                  新增配置
+                </md-text-button>
+              </span>
             </div>
             <md-outlined-select
               aria-label="辅导配置"
