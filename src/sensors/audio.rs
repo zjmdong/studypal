@@ -224,6 +224,21 @@ pub struct WakeProfile {
 
 pub struct Keywords {
     rows: Vec<(String, String, String)>,
+    custom: Option<String>,
+}
+
+/// The wake words that work: a custom one replaces the default Chinese and English words.
+pub fn active_wake_words(zh: &str, en: &str, custom: &str) -> Vec<String> {
+    let custom = custom.trim();
+    if custom.is_empty() {
+        [zh, en]
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        vec![custom.to_owned()]
+    }
 }
 
 impl Keywords {
@@ -299,12 +314,21 @@ impl Keywords {
             );
             rows.push((tag.into(), phrase.into(), phones));
         }
-        Ok(Self { rows })
+        let custom = Some(custom.trim().to_owned()).filter(|c| !c.is_empty());
+        Ok(Self { rows, custom })
+    }
+
+    /// Every phrase is validated, but only the active ones listen.
+    fn active(&self) -> impl Iterator<Item = &(String, String, String)> {
+        self.rows.iter().filter(|(_, phrase, _)| {
+            self.custom
+                .as_ref()
+                .is_none_or(|c| c.eq_ignore_ascii_case(phrase))
+        })
     }
 
     pub fn tag(&self, phrase: &str) -> Option<&str> {
-        self.rows
-            .iter()
+        self.active()
             .find(|(_, name, _)| name.eq_ignore_ascii_case(phrase))
             .map(|(tag, _, _)| tag.as_str())
     }
@@ -312,7 +336,7 @@ impl Keywords {
     pub fn detector(&self, mic: &str, profiles: &[WakeProfile]) -> Result<Wake> {
         use std::fmt::Write;
         let mut kws = String::new();
-        for (tag, phrase, phones) in &self.rows {
+        for (tag, phrase, phones) in self.active() {
             let level = profiles
                 .iter()
                 .rev()

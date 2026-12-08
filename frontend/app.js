@@ -18,6 +18,10 @@ let endpoint = 0,
   firstAudio = true,
   example = false;
 const player = new SpeechPlayer();
+// Voice wake pauses while StudyPal speaks, so its own voice cannot wake it.
+player.onActivity = (speaking) => {
+  if (live && session) control(speaking ? "speaking" : "quiet").catch(() => {});
+};
 let liveReadAloud = loadLocal("liveReadAloud", true) !== false;
 let gestureWake = loadLocal("gestureWake", true) !== false;
 let mutedTurn = -1;

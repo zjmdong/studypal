@@ -145,6 +145,21 @@ pub fn system_instruction(options: &Options) -> String {
         prompt
     };
     let mut result = tutor.to_string();
+    let wake: Vec<_> = options
+        .wake_words
+        .iter()
+        .filter(|w| !w.trim().is_empty())
+        .collect();
+    if !wake.is_empty() {
+        let list = wake
+            .iter()
+            .map(|w| format!("“{w}”"))
+            .collect::<Vec<_>>()
+            .join("、");
+        result.push_str(&format!(
+            "\n\n{list} 是唤醒词，回答的字幕和口播稿里都不要出现，称呼自己时用“我”。"
+        ));
+    }
     if !options.preferences.trim().is_empty() {
         result.push_str("\n\n学生的学习偏好\n");
         result.push_str(options.preferences.trim());
@@ -372,7 +387,8 @@ impl Cloud {
         let transcript = self.transcribe(input.wav).await?;
         event("transcript", json!({"text": transcript, "ms":elapsed()}));
         let question = strip_wake(&transcript, input.names);
-        if question.is_empty() {
+        let last_answer = input.history.last().map_or("", |p| p.1.as_str());
+        if question.is_empty() || echoes(question, last_answer) {
             event("empty", json!({}));
             return Ok(None);
         }
@@ -422,7 +438,10 @@ impl Cloud {
                 if speech.is_cancelled() {
                     continue;
                 }
-                let spoken = crate::math_speech::render(&line.display, &line.speech);
+                let spoken = unsay_wake_words(
+                    &crate::math_speech::render(&line.display, &line.speech),
+                    &self.options.wake_words,
+                );
                 let tts = self.speak(&spoken, |bytes| {
                     event(
                         "audio",
@@ -478,6 +497,48 @@ fn complete_sentences(partial: &str) -> Vec<Line> {
         remaining = next;
     }
     lines
+}
+
+fn letters(text: &str) -> Vec<char> {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether a transcript is StudyPal's own previous reply picked up by the microphone.
+fn echoes(question: &str, answer: &str) -> bool {
+    let (q, a) = (letters(question), letters(answer));
+    if q.len() < 6 || a.is_empty() {
+        return false;
+    }
+    let pairs: std::collections::HashSet<_> = a.windows(2).collect();
+    let found = q.windows(2).filter(|w| pairs.contains(w)).count();
+    // Transcription changes some words ("3" heard as "三"), so most, not all, must match.
+    found * 10 >= (q.len() - 1) * 6
+}
+
+/// Keeps wake words out of the voice: "小派觉得" is read as "我觉得".
+fn unsay_wake_words(text: &str, words: &[String]) -> String {
+    let mut out = text.to_owned();
+    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        let pattern = regex::RegexBuilder::new(&regex::escape(word))
+            .case_insensitive(true)
+            .build();
+        let Ok(pattern) = pattern else { continue };
+        out = pattern
+            .replace_all(&out, |c: &regex::Captures<'_>| {
+                let start = c.get(0).unwrap().start();
+                let before = out[..start].chars().last();
+                match before {
+                    Some('是' | '叫') => "你的学习伙伴".to_owned(),
+                    _ if word.is_ascii() => String::new(),
+                    _ => "我".to_owned(),
+                }
+            })
+            .into_owned();
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
@@ -551,6 +612,18 @@ mod tests {
             }
         }
         Ok(())
+    }
+    #[test]
+    fn own_voice_is_not_a_question() {
+        let answer = "小派觉得这一步要先移项，把 3 移到右边。";
+        assert!(echoes("小派觉得这一步要先移项", answer));
+        assert!(echoes("这一步要先移像，把三移到右边", answer));
+        assert!(!echoes("为什么要先移项呢，我没听懂", answer));
+        assert!(!echoes("移项", answer));
+        let words = ["小派".to_owned(), "Hey Pal".to_owned()];
+        assert_eq!(unsay_wake_words("小派觉得可以", &words), "我觉得可以");
+        assert_eq!(unsay_wake_words("我是小派。", &words), "我是你的学习伙伴。");
+        assert_eq!(unsay_wake_words("Hey pal here, look", &words), "here, look");
     }
     #[test]
     fn remove_wake_only_at_start() {

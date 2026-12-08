@@ -5,6 +5,14 @@ class SpeechPlayer {
     this.tail = 0;
     this.carry = null;
     this.onDrain = null;
+    // Called with true when the voice starts and false when it falls silent.
+    this.onActivity = null;
+    this.active = false;
+  }
+  activity(active) {
+    if (this.active === active) return;
+    this.active = active;
+    this.onActivity?.(active);
   }
   async unlock() {
     this.context ||= new AudioContext();
@@ -40,6 +48,7 @@ class SpeechPlayer {
     this.sources.clear();
     this.tail = 0;
     this.carry = null;
+    this.activity(false);
     if (notifyDrained) done?.();
   }
   finished(fn) {
@@ -47,6 +56,7 @@ class SpeechPlayer {
     this.drain();
   }
   drain() {
+    if (!this.sources.size) this.activity(false);
     if (!this.sources.size && this.onDrain) {
       const done = this.onDrain;
       this.onDrain = null;
@@ -79,6 +89,7 @@ class SpeechPlayer {
     const start = Math.max(this.tail, ctx.currentTime + 0.035);
     this.tail = start + buf.duration / rate;
     this.sources.add(source);
+    this.activity(true);
     source.onended = () => {
       this.sources.delete(source);
       source.disconnect();

@@ -110,8 +110,10 @@ pub async fn start_session(
         old.cancel.cancel();
         let _ = old.job.await;
     }
-    let config = config.unwrap_or_default();
-    let cloud = Cloud::new(config.options).map_err(|e| e.to_string())?;
+    let mut config = config.unwrap_or_default();
+    let names = crate::sensors::active_wake_words(&zh, &en, &config.custom_wake);
+    config.options.wake_words = names.clone();
+    let cloud = Cloud::new(std::mem::take(&mut config.options)).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
         let camera = !config.camera_off && std::env::var_os("STUDYPAL_TEST_VIDEO").is_none();
@@ -191,7 +193,7 @@ pub async fn start_session(
             child,
             cloud,
             (
-                vec![zh, en, config.custom_wake],
+                names,
                 config.history,
                 crate::cloud::speech_token(!config.tts_off),
             ),
@@ -242,6 +244,8 @@ pub async fn sensor_command(
         "gesture_off",
         "text",
         "example",
+        "speaking",
+        "quiet",
     ]
     .contains(&action.as_str())
     {

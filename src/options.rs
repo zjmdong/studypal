@@ -36,6 +36,8 @@ pub struct Options {
     pub preferences: String,
     pub system_prompt: String,
     pub voice: String,
+    /// The wake words in use. Replies must not say them aloud.
+    pub wake_words: Vec<String>,
 }
 #[derive(Clone, Copy)]
 pub enum Service {

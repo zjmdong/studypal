@@ -297,7 +297,24 @@ fn finish_transcribes_what_was_said() -> anyhow::Result<()> {
 }
 #[test]
 fn custom_wake_words() -> anyhow::Result<()> {
-    audio::Keywords::new("阿墨", "Hello Friend", "小派")?.detector("", &[])?;
+    let words = audio::Keywords::new("阿墨", "Hello Friend", "小派")?;
+    words.detector("", &[])?;
+    // A custom wake word replaces the default ones.
+    assert_eq!(words.tag("小派"), Some("custom"));
+    assert_eq!(words.tag("阿墨"), None);
+    assert_eq!(words.tag("Hello Friend"), None);
+    assert_eq!(
+        audio::Keywords::new("阿墨", "Hello Friend", "")?.tag("阿墨"),
+        Some("zh")
+    );
+    assert_eq!(
+        audio::active_wake_words("小派", "Hey Pal", " 小星 "),
+        ["小星"]
+    );
+    assert_eq!(
+        audio::active_wake_words("小派", "Hey Pal", ""),
+        ["小派", "Hey Pal"]
+    );
     assert!(audio::Keywords::new("小派", "NoSuchLexiconEntry", "").is_err());
     Ok(())
 }
