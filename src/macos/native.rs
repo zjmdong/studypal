@@ -9,7 +9,8 @@ use std::{
 extern "C" {
     fn sp_devices() -> *mut c_char;
     fn sp_permission(camera: bool, request: bool) -> bool;
-    fn sp_open(id: *const c_char) -> *mut c_void;
+    fn sp_modes(id: *const c_char) -> *mut c_char;
+    fn sp_open(id: *const c_char, width: i32, height: i32) -> *mut c_void;
     fn sp_read(camera: *mut c_void, width: *mut i32, height: *mut i32) -> *mut u8;
     fn sp_close(camera: *mut c_void);
     fn sp_free(ptr: *mut c_void);
@@ -81,6 +82,23 @@ fn devices() -> Result<Vec<Device>> {
 pub fn camera_names() -> Result<Vec<String>> {
     Ok(devices()?.into_iter().map(|d| d.name).collect())
 }
+fn find(selected: &str) -> Result<Device> {
+    let mut list = devices()?;
+    let index = if selected.is_empty() {
+        list.iter()
+            .position(|d| d.name.contains("C920"))
+            .or((!list.is_empty()).then_some(0))
+    } else {
+        list.iter().position(|d| d.name == selected)
+    }
+    .context("找不到所选摄像头")?;
+    Ok(list.swap_remove(index))
+}
+pub fn camera_modes(selected: &str) -> Result<Vec<(i32, i32, f64)>> {
+    let id = CString::new(find(selected)?.id)?;
+    let modes = owned_text(unsafe { sp_modes(id.as_ptr()) }).context("找不到所选摄像头")?;
+    Ok(serde_json::from_str(&modes)?)
+}
 pub struct LiveCamera(NonNull<c_void>);
 impl Drop for LiveCamera {
     fn drop(&mut self) {
@@ -93,23 +111,17 @@ pub enum Capture {
     Live(LiveCamera),
     Replay(videoio::VideoCapture),
 }
-pub fn open_camera(selected: &str) -> Result<(Capture, String)> {
+pub fn open_camera(selected: &str, size: Option<(i32, i32)>) -> Result<(Capture, String)> {
     permission(
         true,
         std::env::args().nth(1).as_deref() != Some("--sensors"),
     )?;
-    let list = devices()?;
-    let device = if selected.is_empty() {
-        list.iter()
-            .find(|d| d.name.contains("C920"))
-            .or(list.first())
-    } else {
-        list.iter().find(|d| d.name == selected)
-    }
-    .context("找不到所选摄像头")?;
+    let device = find(selected)?;
+    let (width, height) = size.unwrap_or_default();
     let id = CString::new(device.id.as_str())?;
-    let ptr = NonNull::new(unsafe { sp_open(id.as_ptr()) }).context("无法打开摄像头")?;
-    Ok((Capture::Live(LiveCamera(ptr)), device.name.clone()))
+    let ptr =
+        NonNull::new(unsafe { sp_open(id.as_ptr(), width, height) }).context("无法打开摄像头")?;
+    Ok((Capture::Live(LiveCamera(ptr)), device.name))
 }
 impl Capture {
     pub fn read(&mut self, frame: &mut Mat) -> Result<bool> {

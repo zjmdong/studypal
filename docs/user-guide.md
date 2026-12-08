@@ -19,7 +19,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.1.13_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.2.0_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -31,7 +31,7 @@
 ## macOS installation
 
 1. On an Apple Silicon Mac running macOS 13 or newer, download **`StudyPal_x.y.z_aarch64.dmg`** from [Releases](https://github.com/zjmdong/studypal/releases/latest). You can verify it with `shasum -a 256 *.dmg` against the SHA-256 listed on the release page.
-2. Open the DMG, drag **StudyPal** into **Applications**, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
+2. Open the DMG and, as the window shows, drag **StudyPal** onto the **Applications** folder, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
 3. If Gatekeeper blocks the first launch on macOS 15 or later, try opening the app once, then choose **System Settings → Privacy & Security → Open Anyway**. On macOS 13 and 14, Control-click StudyPal in Applications and choose **Open**, then confirm. [Apple’s Gatekeeper guide](https://support.apple.com/en-us/102445)
 4. If macOS reports that the app is damaged, download it again and check the DMG checksum. For a verified copy from this project, you can remove its quarantine attribute in Terminal:
 
@@ -41,7 +41,7 @@
 
 5. Start a session and allow camera and microphone access. To change a denial, open **System Settings → Privacy & Security → Camera** or **Microphone**, enable StudyPal, then quit and reopen it. Select a device under **StudyPal Settings → General**. A USB webcam works directly. For Continuity Camera, keep a compatible iPhone with iOS 16+ nearby, signed in to the same Apple Account, with Wi-Fi, Bluetooth and Continuity Camera enabled. Choose your iPhone or **Desk View** if supported. [Apple’s Continuity Camera guide](https://support.apple.com/en-us/102546)
 
-StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS treats each update as a new app and asks once more for Keychain, camera and microphone access. StudyPal asks for all of these one after another when it starts, so nothing pops up mid-session: choose **Always Allow** for the Keychain and **Allow** for the camera and microphone. A version installed through an in-app update does not need **Open Anyway** again; that is only needed after downloading a new DMG from the web.
+StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS treats each update as a new app and asks once more for camera, microphone and Keychain access. StudyPal asks for all of these one after another when it starts, camera and microphone first and the Keychain last, so nothing pops up mid-session: choose **Allow** for the camera and microphone and **Always Allow** for the Keychain. After that, the Keychain does not ask again until the next update or reinstall. A version installed through an in-app update does not need **Open Anyway** again; that is only needed after downloading a new DMG from the web.
 
 ## Connect a model service
 
@@ -87,6 +87,8 @@ Keys are stored per service and per server origin in **Windows Credential Manage
 
 - Type into **Message StudyPal** and press Enter.
 - Click **+** (or drag files onto the window) to attach images or PDFs. Every page of a PDF is converted into an image the tutor can read.
+- Answers appear as they are written. When the content calls for it they use headings, bold, highlights, lists and tables, and formulas are rendered with KaTeX. Long formulas shrink to fit; only a very wide table scrolls sideways.
+- While StudyPal answers, the send button becomes **Stop answering**. Click it to end the answer and its speech, then ask again.
 - The three chips on the start screen — **Try an example**, **Find a starting point** and **Practice another** — load a sample worksheet so you can see how it works without a camera.
 - Turn on **Settings → Voice → Read text replies aloud** if you'd like typed answers spoken too.
 - Your conversations appear in the sidebar (☰) so you can return to them later.
@@ -97,7 +99,7 @@ Keys are stored per service and per server origin in **Windows Credential Manage
 2. Place your worksheet under the camera. When the sheet is found you'll see its outline. Mount the camera above the desk looking down; about 0.6–0.7 m above the paper works well for a 1080p webcam.
 3. **Point and ask.** Hold your index finger still on a spot for **1.5 seconds**. A ring fills around your fingertip, turns green and you hear a chime — now just ask your question, e.g. *“Why can these cancel?”*.
 4. **Or use a wake word.** Say *“小派，这一步怎么来的？”* or *“Hey Pal, why is this step true?”*.
-5. When you stop talking, StudyPal stops listening and transcribes your question. To finish sooner, click the **×** next to the waveform; what you have said so far is transcribed.
+5. When you stop talking, StudyPal stops listening and transcribes your question. Pausing to think, taking a breath or speaking slowly won't cut you off. To finish sooner, click the **×** next to the waveform; what you have said so far is transcribed.
 6. To ask a follow-up right after an answer without pointing or saying the wake word again, turn on **Listen for a follow-up after each reply** in **Settings → Voice** (off by default).
 
 The full page and the fingertip crop are attached above your question in the conversation, so you can always see what the tutor looked at.
@@ -114,15 +116,28 @@ The full page and the fingertip crop are attached above your question in the con
 
 No camera yet? Click **View sample page** in the empty paper view to try the flow with a built-in worksheet.
 
-**Camera orientation.** If your camera is mounted sideways the image can be rotated. The default rotation is 90° (for a C920 mounted horizontally). Advanced users can set the environment variable `STUDYPAL_CAMERA_ROTATION` to `0`, `90`, `180` or `270`.
+**Camera orientation and resolution.** Place the paper at any angle and mount the camera any way round: StudyPal flattens the page and turns it upright by its text. On a page with little text it follows the previous page or your hand. The camera opens at 1080p. If yours is sharper, pick a higher mode under **Settings → General → Resolution**. The actual resolution and frame rate are shown above the live view.
+
+**Picture quality.** These options are in **Settings → General**:
+
+| Option | What it does |
+|---|---|
+| **Camera view** | *Detect the page* finds, flattens and turns the sheet. If it struggles on your desk, choose *Whole picture*: StudyPal looks for your finger in the full view and sends the whole picture. Set **Rotate picture** if it is sideways or upside down. |
+| **Page image** | How the page is cleaned up before it is sent to the model. *Original* (default) only flattens and turns the page. *Enhanced* evens out the light, removes shadows, darkens faint writing and sharpens small writing while keeping colours. *Black and white* looks like a scan and may lose pale pencil and colours; use it only for pages of plain text. |
+| **Adjust exposure** (Windows) | Darkens the camera when white paper looks washed out. Turn it off if you see flickering stripes. |
+
+> [!TIP]
+> If small writing such as exponents and subscripts is hard to read in the picture, the model may misread it too. Move the camera closer so the sheet fills more of the view, or pick a higher resolution. Together with *Enhanced*, thin strokes become much clearer.
 
 ## Wake words and voice
 
 The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They're detected offline by an on-device keyword-spotting model.
 
-**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*.
+**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*. While it is set, only your custom word wakes StudyPal and the two built-in words are greyed out; clear the field to bring them back. The built-in words are shown for reference and cannot be edited. After you save a new custom word, StudyPal offers to train it.
 
-**Calibrate a wake word.** Click **Start training** next to any wake word. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply the calibration. Calibration is stored on this PC per wake word and per microphone, and the recordings are discarded after verification.
+**Train a wake word.** Click **Start training** and pick one of the active wake words. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply it. Training is stored on this PC per wake word and per microphone, and the recordings are discarded after verification. Once trained, Voice settings lists *Trained wake words* and the button becomes **Retrain wake words**: after you confirm, it clears all training, restores the defaults and starts training again.
+
+**Reading aloud.** Answers are spoken while they are still being written. Fractions, roots, powers and subscripts, derivatives, integrals, vectors, units and chemical equations in maths, physics and chemistry are read the way a teacher would say them, in Chinese or English. Voice wake pauses while StudyPal speaks, so its own voice can't wake it; to interrupt, click the stop button.
 
 **Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
 
@@ -131,11 +146,11 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 | Page | Options |
 | --- | --- |
 | **General** | Interface language (简体中文 / English), default camera and microphone, appearance (system / light / dark), motion (system / reduced), local nickname |
-| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model |
+| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model. The default **Pal tutor** picks a style for each question: a hint, finding the mistake, the answer to the part you point at, an explanation, or a review. **Hints only**, **Find mistakes only**, **Give the answer** (only the part you point at), **Teach** and **Review** keep to one style. Every profile can be edited or deleted (at least one stays) |
 | **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
 | **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
 | **Software updates** | Automatic checks, preferred download source and manual update checks |
-| **About** | Version information |
+| **About** | Version information, and **Export diagnostic log** |
 
 ## Privacy and your data
 
@@ -161,13 +176,17 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | *“Please configure a DeepSeek API key”* | Add a key in **Settings → API** or set `DEEPSEEK_API_KEY`, then restart |
 | Remote service rejected | Make sure the URL starts with `https://` (only localhost may use `http://`) |
 | Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* or *macOS System Settings → Privacy & Security → Camera* |
-| Paper isn't detected | Use even lighting, avoid glare, keep the whole sheet in view and contrast it against the desk |
+| Paper isn't detected | Keep most of the sheet in view and avoid strong glare. With several sheets, point at the one you mean. Otherwise choose **Settings → General → Camera view → Whole picture** |
 | Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
+| Small writing is blurry in the page picture | Move the camera closer or pick a higher mode in **Settings → General → Resolution**, and set **Page image** to *Enhanced* |
+| *“The answer was too long and got cut off”* | What was shown is kept. Ask StudyPal to continue, or split the question into smaller ones |
 | Installer blocked | SmartScreen → **More info → Run anyway** |
 
 Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your operating system version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
+
+To help the developer find the cause, choose **Settings → About → Export diagnostic log**. StudyPal saves a zip file in your Downloads folder and shows it in File Explorer or Finder; attach it to the issue. The log records only what each part of StudyPal did since it started (camera, microphone, wake word, cloud response times, updates and errors) and its CPU and memory use. It never contains your conversations, photos, recordings, wake words, names, service addresses or keys.
 
 ## Uninstall
 

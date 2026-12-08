@@ -5,8 +5,14 @@ https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e
 https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
 The OpenCV build uses libjpeg-turbo, SoftFloat and zlib. Their notices are included.
 
-YOLO document model, 7R+ GmbH, Apache-2.0
-https://huggingface.co/7rplus/pagescan-weights/tree/045db66468235bebc541a2ba3b78d201e3ec6252
+StudyPal page model, trained for this project
+Backbone weights: torchvision MobileNetV3-Small, BSD-3-Clause, https://github.com/pytorch/vision
+Training photos: SmartDoc 2015 Challenge 1, CC BY 4.0. Burie et al., "ICDAR2015 Competition on Smartphone Document Capture and OCR (SmartDoc)", ICDAR 2015.
+https://github.com/jchazalon/smartdoc15-ch1-dataset
+Textures and objects: Poly Haven, CC0, https://polyhaven.com
+
+PP-LCNet_x1_0_doc_ori document orientation model, PaddlePaddle, Apache-2.0
+https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/tree/7330ab7039123e46af2dc03154b9969aa412c61d
 
 sherpa-onnx 2.0.3 and bilingual streaming keyword spotter
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3

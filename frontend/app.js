@@ -18,6 +18,51 @@ let endpoint = 0,
   firstAudio = true,
   example = false;
 const player = new SpeechPlayer();
+// Markdown and formulas, then ==highlights== outside formulas and code.
+function renderReply(node, text) {
+  renderRichText(node, text);
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => n.parentElement.closest(".katex, code, pre") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  const found = [];
+  while (walker.nextNode()) if (walker.currentNode.data.includes("==")) found.push(walker.currentNode);
+  for (const textNode of found) {
+    const parts = textNode.data.split(/==([^=\n]+?)==/);
+    if (parts.length < 3) continue;
+    textNode.replaceWith(...parts.map((part, i) => {
+      if (i % 2 === 0) return document.createTextNode(part);
+      const mark = document.createElement("mark");
+      mark.textContent = part;
+      return mark;
+    }));
+  }
+  requestAnimationFrame(() => fitFormulas(node));
+}
+// A display formula wider than its reply is scaled down to fit instead of scrolling.
+function fitFormulas(node) {
+  for (const block of node.querySelectorAll(".katex-display")) {
+    block.style.fontSize = "";
+    block.classList.remove("too-wide");
+    const over = () => block.clientWidth && block.scrollWidth > block.clientWidth + 1;
+    // Spacing and rounding do not shrink exactly with the font, so measure again.
+    for (let size = 1, step = 0; step < 3 && size > 0.5 && over(); step++) {
+      size = Math.max(0.5, (size * block.clientWidth * 0.99) / block.scrollWidth);
+      block.style.fontSize = size.toFixed(3) + "em";
+    }
+    // Still too wide at the smallest readable size: scroll rather than cut it off.
+    if (block.scrollWidth > block.clientWidth + 1) block.classList.add("too-wide");
+  }
+}
+let fitTimer;
+addEventListener("resize", () => {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => document.querySelectorAll(".messages .rich-text").forEach(fitFormulas), 150);
+});
+// Voice wake pauses while StudyPal speaks, so its own voice cannot wake it.
+player.onActivity = (speaking) => {
+  if (live && session) control(speaking ? "speaking" : "quiet").catch(() => {});
+  layout(); // The send button stops the read-aloud while it plays.
+};
 let liveReadAloud = loadLocal("liveReadAloud", true) !== false;
 let gestureWake = loadLocal("gestureWake", true) !== false;
 let mutedTurn = -1;
@@ -29,11 +74,55 @@ function status(message) {
   id("status").textContent = uiError(message);
   if (message && id("conversation-head").hidden) toast(message);
 }
-function setImage(name, url) {
-  const el = id(name);
-  el.hidden = !url;
-  if (url) el.src = url;
-  else el.removeAttribute("src");
+// The camera preview is drawn on a canvas, and each decoded frame is released as soon
+// as it is shown. As <img> data URLs, every frame stayed in the WebView's image cache,
+// which grew by hundreds of megabytes within a minute. Frames that arrive while one is
+// still decoding replace each other, so a busy page skips frames instead of queueing.
+let previewNext = null,
+  previewBusy = false,
+  previewGeneration = 0;
+// Drawn on the CPU: a GPU canvas left a texture per frame in the GPU process.
+const previewContext = (el) => el.getContext("2d", { willReadFrequently: true });
+function showPreview(url) {
+  const el = id("camera-video");
+  previewNext = url;
+  if (!url) {
+    previewGeneration++;
+    delete el.dataset.live;
+    el.hidden = true;
+    previewContext(el).clearRect(0, 0, el.width, el.height);
+    return;
+  }
+  if (!previewBusy) drawPreview();
+}
+async function drawPreview() {
+  previewBusy = true;
+  while (previewNext) {
+    const url = previewNext,
+      generation = previewGeneration;
+    previewNext = null;
+    try {
+      const bytes =
+        typeof url === "string"
+          ? Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0))
+          : url;
+      const frame = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+      const el = id("camera-video");
+      if (generation === previewGeneration) {
+        if (el.width !== frame.width || el.height !== frame.height) {
+          el.width = frame.width;
+          el.height = frame.height;
+        }
+        previewContext(el).drawImage(frame, 0, 0);
+        el.dataset.live = "";
+        el.hidden = false;
+      }
+      frame.close();
+    } catch {
+      // A damaged frame is skipped; the next one follows within a fraction of a second.
+    }
+  }
+  previewBusy = false;
 }
 function runInOrder(fn) {
   const task = operation.then(fn);
@@ -157,7 +246,7 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
       JSON.stringify(next.wakeProfiles) !== JSON.stringify(previous.wakeProfiles)) {
       restartLive(cameraOff, micOff);
     } else {
-      if (!cameraOff && next.camera !== previous.camera)
+      if (!cameraOff && cameraValue(next) !== cameraValue(previous))
         setDevice("camera", true);
       if (!micOff && next.microphone !== previous.microphone)
         setDevice("microphone", true);
@@ -165,6 +254,18 @@ const settings = new PreferencesPanel(prefs, (next, previous) => {
   }
 });
 let activeConfig = "";
+// Everything that needs the camera to reopen when it changes.
+function cameraOptions(p) {
+  return {
+    camera: p.camera,
+    resolution: p.resolutions[p.camera] || "",
+    // Degrees to turn the whole picture, or empty to look for the page in it.
+    whole_view: p.viewMode === "whole" ? p.viewTurn : "",
+    image_style: p.imageStyle,
+    auto_exposure: p.autoExposure ? "on" : "off",
+  };
+}
+const cameraValue = (p) => Object.values(cameraOptions(p)).join("\n");
 function control(action, value = "", attachments = []) {
   return invoke("sensor_command", {
     id: session,
@@ -178,7 +279,7 @@ function renderDevices() {
   const camera = slots.camera,
     mic = slots.microphone;
   const hasPreview =
-    camera.state === "on" && id("camera-video").hasAttribute("src");
+    camera.state === "on" && "live" in id("camera-video").dataset;
   id("camera-video").hidden = !hasPreview;
   id("paper-demo").hidden = !example;
   id("camera-empty").hidden = hasPreview || example;
@@ -193,6 +294,7 @@ function renderDevices() {
     camera.error || "可以开启摄像头，或使用示例题面。",
   );
   id("camera-video").title = camera.name || "";
+  if (camera.state !== "on") id("camera-mode").textContent = "";
   for (const [kind, label, key] of [
     ["camera", "摄像头", "toggle-camera"],
     ["microphone", "麦克风", "toggle-mic"],
@@ -261,11 +363,12 @@ function setDevice(kind, on) {
   slots[kind] = { state: on ? "opening" : "closing" };
   if (kind === "camera") {
     example = false;
-    setImage("camera-video", null);
+    showPreview(null);
   }
   renderDevices();
   const tag = session;
-  control(action, prefs[kind]).catch((err) => {
+  const value = kind === "camera" ? cameraValue(prefs) : prefs[kind];
+  control(action, value).catch((err) => {
     if (session === tag) {
       slots[kind] = { state: "error", error: String(err) };
       renderDevices();
@@ -330,14 +433,14 @@ function restartLive(cameraOff = false, micOff = false) {
   example = false;
   slots.camera = { state: cameraOff ? "off" : "opening" };
   slots.microphone = { state: micOff ? "off" : "opening" };
-  setImage("camera-video", null);
+  showPreview(null);
   id("mic-meter").value = 0;
   const options = cloudOptions(prefs, settings.keys);
   activeConfig = JSON.stringify(options);
   const config = {
     options,
     history: [],
-    camera: prefs.camera,
+    ...cameraOptions(prefs),
     microphone: prefs.microphone,
     camera_off: cameraOff,
     mic_off: micOff,
@@ -354,11 +457,19 @@ function restartLive(cameraOff = false, micOff = false) {
     if (session !== tag) return;
     config.history = await pairs();
     if (session !== tag) return;
+    // Camera preview frames arrive as raw JPEG bytes.
+    const frames = new Channel();
+    frames.onmessage = (frame) => {
+      if (session !== tag || slots.camera.state !== "on") return;
+      showPreview(frame);
+      if (id("camera-empty").hidden === false) renderDevices();
+    };
     await invoke("start_session", {
       id: tag,
       zh: prefs.zh,
       en: prefs.en,
       config,
+      frames,
     });
   }).catch((err) => {
     if (session === tag) {
@@ -390,7 +501,7 @@ function endStudy(record = true) {
   runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err))).finally(() => updates.sessionChanged());
   slots.camera = { state: "off" };
   slots.microphone = { state: "off" };
-  setImage("camera-video", null);
+  showPreview(null);
   example = false;
   if (record) {
     current.messages.push({
@@ -561,14 +672,27 @@ function switchChat(nextId) {
   id("prompt").focus();
 }
 const messageNodes = new WeakMap();
-let renderedChat;
+let renderedChat, renderedCount = 0;
+// Follow the newest message until the person scrolls up to read something earlier.
+let followLog = true;
+function scrollToEnd() {
+  const log = id("messages");
+  if (followLog) log.scrollTop = log.scrollHeight;
+}
+id("messages").addEventListener("scroll", () => {
+  const log = id("messages");
+  followLog = log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+});
+// Formulas, tables and images can grow a message after it is drawn.
+const messageResize = new ResizeObserver(scrollToEnd);
 function renderMessages() {
   const log = id("messages"),
     desired = [];
   const sameChat = renderedChat === current.id;
-  const pinned =
-    !sameChat || log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+  // A new question or reply always brings the end of the conversation into view.
+  if (!sameChat || current.messages.length > renderedCount) followLog = true;
   renderedChat = current.id;
+  renderedCount = current.messages.length;
   if (live && !current.messages.length) {
     const intro = document.createElement("div");
     intro.className = "live-intro";
@@ -589,7 +713,7 @@ function renderMessages() {
     const cached = messageNodes.get(message);
     if (cached && cached.language === uiLanguage) {
       if (cached.body && cached.text !== message.text) {
-        renderRichText(cached.body, message.text);
+        renderReply(cached.body, message.text);
         cached.text = message.text;
       }
       desired.push(cached.row);
@@ -616,7 +740,7 @@ function renderMessages() {
     }
     const body = document.createElement("div");
     body.className = "bubble rich-text";
-    renderRichText(body, message.text);
+    renderReply(body, message.text);
     showMessageFiles(row, message.attachments);
     row.append(body);
     if (message.role === "assistant") row.append(replyActions(message));
@@ -634,6 +758,7 @@ function renderMessages() {
       text: message.text,
       language: uiLanguage,
     });
+    messageResize.observe(row);
     desired.push(row);
   }
   if (pending && !pending.message) {
@@ -647,7 +772,7 @@ function renderMessages() {
     if (existing !== node) log.insertBefore(node, existing || null);
   });
   while (log.children.length > desired.length) log.lastElementChild.remove();
-  if (pinned) log.scrollTop = log.scrollHeight;
+  scrollToEnd();
 }
 function layout() {
   const thread = current.messages.length > 0;
@@ -669,10 +794,17 @@ function layout() {
     : chatTitle(current);
   id("start-live").hidden = live;
   id("live-note").hidden = !live;
-  id("send").disabled =
-    (!id("prompt").value.trim() && !draftFiles.length) ||
-    !!pending ||
-    !!importing;
+  // While StudyPal answers or reads aloud, the send button stops it.
+  const send = id("send"), stopping = answering();
+  if (send.classList.contains("stopping") !== stopping) {
+    send.classList.toggle("stopping", stopping);
+    send.replaceChildren(icon(stopping ? "stop" : "up"));
+  }
+  const label = tr(stopping ? "停止回答" : "发送消息");
+  send.title = label;
+  send.setAttribute("aria-label", label);
+  send.disabled = !stopping &&
+    ((!id("prompt").value.trim() && !draftFiles.length) || !!importing);
   id("attach").disabled = !!pending || !!importing;
 }
 function addUser(question, files = []) {
@@ -793,6 +925,32 @@ function finishTurn() {
     } else status(live ? "可以继续输入问题" : "");
   });
 }
+// True while a reply is generated, or read aloud with nothing new to send.
+function answering() {
+  const draft = !!id("prompt").value.trim() || draftFiles.length > 0;
+  return !!pending || (player.active && !draft);
+}
+// The turn whose remaining answer the person stopped. Its late events are dropped.
+let stoppedTurn = -1;
+function stopAnswer() {
+  if (!answering()) return;
+  if (live) {
+    stoppedTurn = turn;
+    mutedTurn = turn;
+    const tag = session;
+    control("stop").catch((err) => {
+      if (session === tag) status(String(err));
+    });
+  } else if (textJob) {
+    invoke("cancel_text", { id: textJob }).catch(() => {});
+    textJob = 0;
+  }
+  resetTurn();
+  persist();
+  status(live ? "已停止回答，可以继续提问" : "已停止回答");
+  layout();
+  renderMessages();
+}
 function errorReply(error) {
   player.stop();
   pending = null;
@@ -891,8 +1049,11 @@ function tutorEvent({ payload: e }) {
       return;
     case "preview":
       if (slots.camera.state !== "on") return;
-      setImage("camera-video", d.image);
+      showPreview(d.image);
       if (id("camera-empty").hidden === false) renderDevices();
+      return;
+    case "camera_stats":
+      if (slots.camera.state === "on") id("camera-mode").textContent = d.width + " × " + d.height + " · " + Math.round(d.fps) + " fps";
       return;
     case "meter":
       id("mic-meter").value = d.level;
@@ -903,7 +1064,7 @@ function tutorEvent({ payload: e }) {
     case "example":
       slots.camera = { state: d.message ? "error" : "off", error: d.message };
       example = e.kind === "example";
-      setImage("camera-video", null);
+      showPreview(null);
       renderDevices();
       return;
     case "mic_error":
@@ -933,7 +1094,11 @@ function tutorEvent({ payload: e }) {
       status(d.wake === "text" ? "正在看题" : "聆听中");
       return;
   }
-  if (e.turn !== turn) return;
+  if (e.kind === "stopped") {
+    if (e.turn > turn) turn = e.turn;
+    return;
+  }
+  if (e.turn !== turn || e.turn === stoppedTurn) return;
   if (e.kind === "scene") {
     sceneFiles = [
       [d.page, tr("本轮纸面.jpg")],
@@ -1016,7 +1181,11 @@ id("toggle-gesture").onclick = () => {
     if (session === tag) return control(enabled ? "gesture_on" : "gesture_off");
   }).catch((err) => { if (session === tag) status(String(err)); });
 };
-id("compose").onsubmit = submitChat;
+id("compose").onsubmit = (event) => {
+  event.preventDefault();
+  if (answering()) stopAnswer();
+  else submitChat();
+};
 wireAttachments();
 document.addEventListener("click", (event) => {
   const link = event.target.closest(".rich-text a, a[data-external]");
@@ -1040,7 +1209,7 @@ document.querySelectorAll("[data-example]").forEach((button) => {
   button.onclick = () => startExample(button.dataset.example);
 });
 document.addEventListener("keydown", (e) => {
-  if (id("name-dialog").open) return;
+  if (id("name-dialog").open || id("ask-dialog").open) return;
   if ((e.ctrlKey || e.metaKey) && e.key === ",") {
     e.preventDefault();
     openSettings();
@@ -1073,6 +1242,11 @@ id("sidebar").addEventListener(
   },
   true,
 );
+// A minimised or hidden window needs no camera preview; analysis keeps running.
+document.addEventListener("visibilitychange", () => {
+  if (live && session)
+    control(document.hidden ? "preview_off" : "preview_on").catch(() => {});
+});
 window.addEventListener("pagehide", () => {
   endStudy();
   cancelText();

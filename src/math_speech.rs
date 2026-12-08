@@ -1,4 +1,6 @@
+mod spoken;
 use regex::{Captures, Regex};
+use spoken::Lang;
 use std::sync::LazyLock;
 
 // Match variables before converting LaTeX to speech. Greek command names must
@@ -84,7 +86,49 @@ fn read_equation(s: &str, chinese: bool) -> String {
         .into_owned();
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+fn comparable(text: &str) -> Vec<char> {
+    text.chars()
+        .filter(|c| c.is_alphanumeric() && !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn edits(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(x != y)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+/// Whether the voice draft is the caption with its formulas left out ("当的时候").
+fn formulas_dropped(display: &str, speech: &str) -> bool {
+    let Some(rest) = spoken::skeleton(display) else {
+        return false;
+    };
+    let (rest, said) = (comparable(&rest), comparable(speech));
+    !said.is_empty() && !rest.is_empty() && edits(&rest, &said) <= rest.len() / 8
+}
+
 pub fn render(display: &str, speech: &str) -> String {
+    let chinese = display
+        .chars()
+        .chain(speech.chars())
+        .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
+    let lang = if chinese { Lang::Zh } else { Lang::En };
+    if formulas_dropped(display, speech) {
+        return spoken::speak_text(&spoken::plain_display(display), lang);
+    }
+    // The voice draft is plain speech; Markdown marks in it would be read or skipped.
+    let speech = spoken::plain_display(speech);
+    spoken::speak_text(&classroom(display, &speech, chinese), lang)
+}
+
+fn classroom(display: &str, speech: &str, chinese: bool) -> String {
     let mut visible = normalize(display);
     if visible.contains('=') && COMPACT.find_iter(&visible).count() >= 2 {
         visible = COMPACT
@@ -109,10 +153,6 @@ pub fn render(display: &str, speech: &str) -> String {
         }
     });
     let spoken = RATIO.replace_all(&repaired, |c: &Captures<'_>| letters(c));
-    let chinese = display
-        .chars()
-        .chain(speech.chars())
-        .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
     let text = if expected.len() > 1
         || (!expected.is_empty() && visible.contains('='))
         || expected.iter().any(|x| !spoken.contains(x))
@@ -162,6 +202,21 @@ mod tests {
                 "略"
             ),
             "D Y over D X 等于 D Y over D theta 除以 D X over D theta"
+        );
+    }
+    #[test]
+    fn rebuilds_formulas_the_voice_draft_left_out() {
+        assert_eq!(
+            render("当 $x>1$ 的时候，函数递增", "当的时候，函数递增"),
+            "当x大于1的时候，函数递增"
+        );
+        assert_eq!(
+            render("指数是 $\\frac{1}{2}$", "指数是二分之一"),
+            "指数是二分之一"
+        );
+        assert_eq!(
+            render("所以 $x^2 \\geq 0$", "所以 $x^2 \\geq 0$"),
+            "所以x的平方大于等于0"
         );
     }
     #[test]

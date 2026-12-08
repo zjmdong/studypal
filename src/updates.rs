@@ -207,12 +207,17 @@ pub async fn check_update(
                     update,
                     mirrors,
                 });
+                crate::diag!("update", "{} offers {}", source.id, notice.version);
                 return Ok(Some(notice));
             }
-            Ok(None) => return Ok(None),
+            Ok(None) => {
+                crate::diag!("update", "{}: up to date", source.id);
+                return Ok(None);
+            }
             Err(e) => errors.push(format!("{}: {e}", source.id)),
         }
     }
+    crate::diag!("update", "check failed: {}", errors.join(" · "));
     Err(errors.join(" · "))
 }
 
@@ -309,10 +314,12 @@ pub async fn download_and_install_update(
     let mut active = state.transfer.lock().unwrap();
     match (result, active.as_mut()) {
         (Ok(package), Some(transfer)) => {
+            crate::diag!("update", "{version} downloaded and verified");
             transfer.verified = Some(package);
             Ok(())
         }
         (Err(error), _) => {
+            crate::diag!("update", "download failed: {error}");
             *active = None;
             Err(error)
         }
@@ -349,6 +356,10 @@ async fn install_pending(state: &Updates, sessions: &Sessions) -> Result<(), Str
                 .and_then(|t| t.verified.as_ref())
                 .ok_or("更新信息已过期")?;
             let result = update.install(bytes).map_err(update_error);
+            match &result {
+                Ok(()) => crate::diag!("update", "{} installed", update.version),
+                Err(e) => crate::diag!("update", "install failed: {e}"),
+            }
             *active = None;
             result
         })

@@ -5,7 +5,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, Emitter, State,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -61,11 +64,65 @@ fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
     );
 }
 
+/// Logs what the sensors did, without the words, pictures or sound.
+fn log_sensor_event(data: &Value, stats_logged: &mut Option<std::time::Instant>) {
+    let kind = data["kind"].as_str().unwrap_or("");
+    match kind {
+        "ready" | "camera" => {
+            crate::diag!("sensors", "{kind} {}", data["name"].as_str().unwrap_or(""))
+        }
+        "camera_error" | "mic_error" | "error" => {
+            crate::diag!(
+                "sensors",
+                "{kind}: {}",
+                data["message"].as_str().unwrap_or("")
+            )
+        }
+        "camera_stats" => {
+            // Every two seconds from the camera; once a minute is enough here.
+            if stats_logged.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+                *stats_logged = Some(std::time::Instant::now());
+                crate::diag!(
+                    "camera",
+                    "{}x{} at {:.1} fps",
+                    data["width"],
+                    data["height"],
+                    data["fps"].as_f64().unwrap_or(0.)
+                );
+            }
+        }
+        "listening" => {
+            let wake = match data["wake"].as_str().unwrap_or("") {
+                how @ ("manual" | "follow" | "gesture" | "text") => how,
+                // The wake word itself may be a name the family chose.
+                _ => "keyword",
+            };
+            crate::diag!("voice", "listening ({wake})");
+        }
+        "utterance" => {
+            let bytes = data["wav"].as_str().map_or(0, str::len) * 3 / 4;
+            crate::diag!(
+                "voice",
+                "utterance {:.1}s, end detected after {} ms",
+                bytes.saturating_sub(44) as f64 / 32000.,
+                data["endpoint_ms"]
+            );
+        }
+        "typed" => crate::diag!("chat", "typed question"),
+        "empty" | "camera_off" | "mic_off" | "example" => crate::diag!("sensors", "{kind}"),
+        _ => {}
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct LiveOptions {
     options: Options,
     camera: String,
+    resolution: String,
+    whole_view: String,
+    image_style: String,
+    auto_exposure: String,
     microphone: String,
     camera_off: bool,
     mic_off: bool,
@@ -85,6 +142,14 @@ pub async fn list_devices() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn list_camera_modes(camera: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || crate::sensors::camera_modes(&camera))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn start_session(
     app: AppHandle,
     state: State<'_, Sessions>,
@@ -92,14 +157,17 @@ pub async fn start_session(
     zh: String,
     en: String,
     config: Option<LiveOptions>,
+    frames: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let mut lock = state.0.lock().await;
     if let Some(old) = lock.take() {
         old.cancel.cancel();
         let _ = old.job.await;
     }
-    let config = config.unwrap_or_default();
-    let cloud = Cloud::new(config.options).map_err(|e| e.to_string())?;
+    let mut config = config.unwrap_or_default();
+    let names = crate::sensors::active_wake_words(&zh, &en, &config.custom_wake);
+    config.options.wake_words = names.clone();
+    let cloud = Cloud::new(std::mem::take(&mut config.options)).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
         let camera = !config.camera_off && std::env::var_os("STUDYPAL_TEST_VIDEO").is_none();
@@ -135,12 +203,36 @@ pub async fn start_session(
         &serde_json::to_string(&config.wake_profiles).map_err(|e| e.to_string())?,
         "--camera",
         &config.camera,
+        "--resolution",
+        &config.resolution,
+        "--whole-view",
+        &config.whole_view,
+        "--image-style",
+        &config.image_style,
+        "--auto-exposure",
+        &config.auto_exposure,
         "--microphone",
         &config.microphone,
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::inherit());
+    .stderr(Stdio::piped());
+    crate::diag!(
+        "session",
+        "start: camera {} ({}, {}, style {}, exposure {}), microphone {}, camera {}, mic {}, speech {}, gesture wake {}, custom wake word {}, {} trained wake profiles",
+        if config.camera.is_empty() { "default" } else { &config.camera },
+        config.resolution,
+        config.whole_view,
+        config.image_style,
+        config.auto_exposure,
+        if config.microphone.is_empty() { "default" } else { &config.microphone },
+        if config.camera_off { "off" } else { "on" },
+        if config.mic_off { "off" } else { "on" },
+        if config.tts_off { "off" } else { "on" },
+        config.gesture_wake,
+        !config.custom_wake.trim().is_empty(),
+        config.wake_profiles.len()
+    );
     if config.camera_off {
         cmd.arg("--camera-off");
     }
@@ -160,7 +252,26 @@ pub async fn start_session(
             cmd.arg(flag).arg(value);
         }
     }
-    let child = cmd.spawn().map_err(|e| format!("采集进程启动失败：{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        crate::diag!("session", "sensors failed to start: {e}");
+        format!("采集进程启动失败：{e}")
+    })?;
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            // Library warnings and device errors. Capped so a noisy driver cannot flood the log.
+            let mut lines = BufReader::new(stderr).lines();
+            let mut count = 0;
+            while let Ok(Some(line)) = lines.next_line().await {
+                if count < 200 && !line.trim().is_empty() {
+                    crate::diag!("sensors-stderr", "{line}");
+                }
+                count += 1;
+            }
+            if count > 200 {
+                crate::diag!("sensors-stderr", "{} more lines not logged", count - 200);
+            }
+        });
+    }
     let (commands, rx) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let token = cancel.clone();
@@ -171,16 +282,20 @@ pub async fn start_session(
             child,
             cloud,
             (
-                vec![zh, en, config.custom_wake],
+                names,
                 config.history,
                 crate::cloud::speech_token(!config.tts_off),
+                frames,
             ),
             rx,
             token,
         )
         .await
         {
+            crate::diag!("session", "ended with error: {e:#}");
             notify(&app, id, 0, "fatal", json!({"message":e.to_string()}));
+        } else {
+            crate::diag!("session", "stopped");
         }
     });
     *lock = Some(Running {
@@ -222,6 +337,11 @@ pub async fn sensor_command(
         "gesture_off",
         "text",
         "example",
+        "speaking",
+        "quiet",
+        "stop",
+        "preview_on",
+        "preview_off",
     ]
     .contains(&action.as_str())
     {
@@ -264,7 +384,12 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: (Vec<String>, Vec<Previous>, CancellationToken),
+    context: (
+        Vec<String>,
+        Vec<Previous>,
+        CancellationToken,
+        Channel<InvokeResponseBody>,
+    ),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
@@ -272,11 +397,12 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
-    let (names, mut history, mut speech) = context;
+    let (names, mut history, mut speech, frames) = context;
     history.drain(..history.len().saturating_sub(5));
     let mut page_id = 0;
     let mut typed_reply = false;
     let mut typed_files = std::collections::VecDeque::new();
+    let mut stats_logged = None;
     let result:Result<()> = async {
         loop {
             tokio::select! {
@@ -290,6 +416,14 @@ async fn run(
                         if speech.is_cancelled() {
                             speech = CancellationToken::new();
                         }
+                        continue;
+                    }
+                    // The person stopped the answer: drop it and its remaining speech.
+                    if command.action == "stop" {
+                        jobs.abort_all();
+                        turn += 1;
+                        crate::diag!("chat", "answer stopped by the person");
+                        notify(app,id,turn,"stopped",json!({}));
                         continue;
                     }
                     if command.action != "follow" || command.turn == turn {
@@ -310,13 +444,17 @@ async fn run(
                                 notify(app,id,turn,"complete",json!({}));
                             }
                             Ok(None) => {}
-                            Err(e) => notify(app,id,turn,"error",json!({"message":format!("{e:#}")})),
+                            Err(e) => {
+                                crate::diag!("chat", "answer failed: {e:#}");
+                                notify(app,id,turn,"error",json!({"message":format!("{e:#}")}))
+                            }
                         }
                     }
                 }
                 line = lines.next_line() => {
                     let line = line?.context("采集进程已退出")?;
                     let data:Value = serde_json::from_str(&line).context("无法读取采集事件")?;
+                    log_sensor_event(&data, &mut stats_logged);
                     match data["kind"].as_str().unwrap_or("") {
                         "error" => anyhow::bail!("{}",data["message"].as_str().unwrap_or("采集失败")),
                         "listening" => {
@@ -363,6 +501,17 @@ async fn run(
                                 let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names,speech:&speech};
                                 (tag, client.turn(input, |kind,data| notify(&handle,id,tag,kind,data)).await)
                             });
+                        }
+                        // Preview frames go to the page as raw JPEG bytes. As base64 text in
+                        // an event, each frame was copied several times inside the WebView,
+                        // which at 4K left gigabytes of garbage between collections.
+                        "preview" => {
+                            let image = data["image"].as_str().and_then(|url| url.split_once(","));
+                            if let Some((_, encoded)) = image {
+                                if let Ok(bytes) = STANDARD.decode(encoded) {
+                                    let _ = frames.send(InvokeResponseBody::Raw(bytes));
+                                }
+                            }
                         }
                         kind => notify(app,id,turn,kind,data.clone()),
                     }

@@ -71,7 +71,47 @@ bool sp_permission(bool camera, bool request) {
 - (void)dealloc { if (latest) CVPixelBufferRelease(latest); }
 @end
 
-void *sp_open(const char *uniqueID) {
+char *sp_modes(const char *uniqueID) {
+    @autoreleasepool {
+        AVCaptureDevice *device = [AVCaptureDevice deviceWithUniqueID:[NSString stringWithUTF8String:uniqueID]];
+        if (!device) return NULL;
+        NSMutableArray *modes = [NSMutableArray array];
+        for (AVCaptureDeviceFormat *format in device.formats) {
+            CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format.formatDescription);
+            double fps = 0;
+            for (AVFrameRateRange *range in format.videoSupportedFrameRateRanges) fps = fmax(fps, range.maxFrameRate);
+            [modes addObject:@[@(size.width), @(size.height), @(fps)]];
+        }
+        return json(modes);
+    }
+}
+
+// Selects a size at up to 30 fps. The caller holds the device lock.
+static BOOL use_size(AVCaptureDevice *device, int width, int height) {
+    AVCaptureDeviceFormat *best = nil;
+    AVFrameRateRange *rate = nil;
+    for (AVCaptureDeviceFormat *format in device.formats) {
+        CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format.formatDescription);
+        if (size.width != width || size.height != height) continue;
+        for (AVFrameRateRange *range in format.videoSupportedFrameRateRanges)
+            if (!rate || fmin(range.maxFrameRate, 30) > fmin(rate.maxFrameRate, 30)) {
+                best = format;
+                rate = range;
+            }
+    }
+    if (!best) return NO;
+    @try {
+        device.activeFormat = best;
+        BOOL thirty = rate.minFrameRate <= 30 && rate.maxFrameRate >= 30;
+        device.activeVideoMinFrameDuration = thirty ? CMTimeMake(1, 30) : rate.minFrameDuration;
+    } @catch (NSException *error) {
+        NSLog(@"Camera mode %dx%d: %@", width, height, error.reason);
+    }
+    return YES;
+}
+
+// A zero size keeps the 1080p preset.
+void *sp_open(const char *uniqueID, int width, int height) {
     @autoreleasepool {
         AVCaptureDevice *device = [AVCaptureDevice deviceWithUniqueID:[NSString stringWithUTF8String:uniqueID]];
         if (!device) return NULL;
@@ -81,15 +121,22 @@ void *sp_open(const char *uniqueID) {
         camera.ready = [NSCondition new];
         if (!input || ![camera.session canAddInput:input]) return NULL;
         [camera.session addInput:input];
-        if ([camera.session canSetSessionPreset:AVCaptureSessionPreset1920x1080])
+        // The session replaces the format when it starts unless the device stays locked until then.
+        BOOL locked = width > 0 && [device lockForConfiguration:nil];
+        BOOL sized = locked && use_size(device, width, height);
+        if (!sized && [camera.session canSetSessionPreset:AVCaptureSessionPreset1920x1080])
             camera.session.sessionPreset = AVCaptureSessionPreset1920x1080;
         AVCaptureVideoDataOutput *out = [AVCaptureVideoDataOutput new];
         out.alwaysDiscardsLateVideoFrames = YES;
         out.videoSettings = @{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};
-        if (![camera.session canAddOutput:out]) return NULL;
+        if (![camera.session canAddOutput:out]) {
+            if (locked) [device unlockForConfiguration];
+            return NULL;
+        }
         [camera.session addOutput:out];
         [out setSampleBufferDelegate:camera queue:dispatch_queue_create("com.studypal.camera", DISPATCH_QUEUE_SERIAL)];
         [camera.session startRunning];
+        if (locked) [device unlockForConfiguration];
         if (!camera.session.running) {
             [out setSampleBufferDelegate:nil queue:NULL];
             return NULL;

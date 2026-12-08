@@ -1,9 +1,14 @@
 mod audio;
+pub use audio::active_wake_words;
 mod camera;
 mod dwell;
+mod enhance;
 pub mod enrollment;
+mod exposure;
 mod hands;
 pub mod lab;
+mod orientation;
+mod paper;
 #[cfg(test)]
 mod tests;
 mod vision;
@@ -23,6 +28,10 @@ use std::{
 };
 #[cfg(windows)]
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+
+/// Seconds after StudyPal stops speaking during which its echo may still reach the microphone.
+const ECHO_TAIL: f64 = 0.8;
+
 #[cfg(windows)]
 pub struct Apartment(bool);
 #[cfg(windows)]
@@ -56,6 +65,10 @@ fn models() -> PathBuf {
 }
 pub fn devices() -> Result<Value> {
     Ok(json!({"camera":camera::names()?,"microphone":audio::microphones()?}))
+}
+/// Resolutions to offer for a camera, or for the default one when the name is empty.
+pub fn camera_modes(name: &str) -> Result<Value> {
+    Ok(json!(camera::usable(camera::modes(name)?)))
 }
 pub fn emit(kind: &str, mut body: Value) {
     body["kind"] = kind.into();
@@ -106,16 +119,25 @@ pub fn run() -> Result<()> {
     });
     let mut camera = None;
     let mut example = false;
-    let start_camera = |name: &str| {
+    let start_camera = |name: &str, size: &str, whole: &str, style: &str, exposure: &str| {
         camera::Camera::start(
             name.to_owned(),
+            camera::parse_size(size),
+            whole.parse().ok(),
+            (enhance::Style::parse(style), exposure != "off"),
             path("--video").map(Path::to_owned),
-            arg("--rotation").parse().unwrap_or(90),
+            arg("--rotation").parse().ok(),
             origin,
         )
     };
     if !opts.contains_key("--camera-off") {
-        camera = Some(start_camera(arg("--camera")))
+        camera = Some(start_camera(
+            arg("--camera"),
+            arg("--resolution"),
+            arg("--whole-view"),
+            arg("--image-style"),
+            arg("--auto-exposure"),
+        ))
     } else {
         emit("camera_off", json!({}));
     }
@@ -146,7 +168,13 @@ pub fn run() -> Result<()> {
         None
     };
     let mut recorder = audio::Recorder::new();
+    // While StudyPal speaks, and briefly after, the microphone hears its voice.
+    // Wake words are ignored then, so a reply that says one cannot wake it again.
+    let mut speaking = false;
+    let mut quiet_from = 0.;
+    let mut was_muted = false;
     let mut gesture_enabled = arg("--gesture-wake") == "on";
+    let mut preview_visible = true;
     let mut pointed_scene = None;
     if let Some(cam) = &camera {
         cam.set_gesture(gesture_enabled && mic.is_some(), clock());
@@ -181,6 +209,11 @@ pub fn run() -> Result<()> {
                     }
                 }
                 "idle" => recorder.follow_until = 0.,
+                "speaking" => speaking = true,
+                "quiet" => {
+                    speaking = false;
+                    quiet_from = now + ECHO_TAIL;
+                }
                 // The user tapped stop: transcribe what has been said so far.
                 "finish" => {
                     if let Some((_, w)) = &mut mic {
@@ -197,8 +230,11 @@ pub fn run() -> Result<()> {
                     pointed_scene = None;
                     example = cmd == "example";
                     if cmd == "camera_on" {
-                        let cam = start_camera(value);
+                        let mut part = value.split('\n');
+                        let mut next = || part.next().unwrap_or("");
+                        let cam = start_camera(next(), next(), next(), next(), next());
                         cam.set_gesture(gesture_enabled && mic.is_some(), now);
+                        cam.set_preview(preview_visible);
                         camera = Some(cam);
                     } else {
                         emit("camera_off", json!({}));
@@ -221,6 +257,13 @@ pub fn run() -> Result<()> {
                         }
                     } else {
                         emit("mic_off", json!({}));
+                    }
+                }
+                // The window is hidden or shown again.
+                "preview_on" | "preview_off" => {
+                    preview_visible = cmd == "preview_on";
+                    if let Some(cam) = &camera {
+                        cam.set_preview(preview_visible);
                     }
                 }
                 "gesture_on" | "gesture_off" => {
@@ -254,11 +297,21 @@ pub fn run() -> Result<()> {
             next_meter = now + if recorder.recording() { 0.04 } else { 0.12 };
         }
         let gesture = camera.as_ref().and_then(|cam| cam.take_gesture(now));
+        let muted = speaking || now < quiet_from;
+        if was_muted && !muted {
+            // Drop what the detector heard of StudyPal's own voice.
+            wake.reset();
+        }
+        was_muted = muted;
+        if muted && !recorder.recording() {
+            // StudyPal's own voice must not lead the next question.
+            recorder.forget();
+        }
         if !recorder.recording() {
             let source = if gesture.is_some() {
                 Some("gesture".to_owned())
             } else {
-                wake.feed(&block)
+                wake.feed(&block).filter(|_| !muted)
             };
             if let Some(word) = source {
                 pointed_scene = gesture;

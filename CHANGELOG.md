@@ -4,6 +4,46 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- Pages are turned upright automatically, however the paper lies and however the camera is mounted. The camera preview turns with them.
+- A resolution setting under the camera in **Settings → General**. It lists the modes the camera supports at 1080p or higher and 15 fps or faster, and remembers the choice for each camera. The live view shows the actual resolution and frame rate.
+- Page image styles: original (default), enhanced and black and white. Enhanced evens out the lighting, whitens the paper, darkens faint writing and sharpens small writing such as exponents, while keeping coloured ink and shading.
+- Automatic exposure correction on Windows. It meters only the page, so a dark desk no longer washes out white paper. The camera returns to its own automatic exposure when it closes.
+- A whole-picture mode that skips page detection, searches the full view for your finger and sends the whole picture, with a fixed rotation.
+- Tutor profiles. The default **Pal tutor** chooses for each question whether to give a hint, find the mistake, answer only the part you point at, teach the idea or help you review. **Hints only**, **Find mistakes only**, **Give the answer**, **Teach** and **Review** are also available as profiles you can edit or delete. Settings from earlier versions keep their own profiles.
+- Replies can use headings, bold, highlights, lists and tables when the content calls for them, and stay short otherwise. Long formulas shrink to fit and code wraps, so only a table too wide for the reply scrolls.
+- While StudyPal answers, the send button becomes a stop button that ends the answer and its speech.
+- **Settings → About → Export diagnostic log** saves a zip with what each part of StudyPal did since it started and its CPU and memory use, and shows it in File Explorer or Finder. It never contains conversations, photos, recordings, wake words, names, service addresses or keys.
+- The macOS DMG window shows how to install (drag StudyPal onto Applications), and the disk has its own icon.
+
+### Changed
+
+- Pages are found by a self-trained page edge detection model instead of edge and contour search. It handles patterned and light desks, clutter, several sheets, cut corners and a hand over the page, and follows the sheet you point at.
+- Each question uses the sharpest picture from the moment you pointed.
+- Page and hand detection work on at most 1920 pixels, so higher camera resolutions sharpen the page image without slowing detection in proportion.
+- Camera analysis uses far less CPU. Idle inference threads no longer busy-wait, and while no hand is in view the page is checked about ten times a second instead of on every frame.
+- `STUDYPAL_CAMERA_ROTATION` now fixes the rotation for development. Leave it unset for automatic orientation.
+- The enhanced image style keeps text crisp and dark without halos, noise, lost colour or wavy edges, and removes colour casts from lamps and screens. Original stays the default.
+- A live session uses about a third less CPU and about half the memory: the preview is drawn only while visible and at most 15 times a second, idle page checks are less frequent, and older frames are thinned out.
+- A custom wake word replaces the default ones, which are shown greyed out and read-only. After saving a new custom word StudyPal offers to train it, and **Retrain wake words** clears all training after a confirmation.
+- Formulas in maths, physics and chemistry are read aloud in natural Chinese or English.
+- The end of a question is detected more patiently: pauses, breaths, sighs and slow speech no longer cut it short, while a finished question still ends quickly.
+- On macOS the keychain is asked for after the camera and microphone at launch, once per update or reinstall.
+
+### Fixed
+
+- The interface no longer grows to gigabytes while the camera preview is shown. Preview frames reach it as raw image data and are drawn and released, instead of being copied several times as text and kept in the browser's image cache. With a 4000×3000 camera it stays flat at about half a gigabyte instead of growing.
+- Reading a long answer aloud no longer stutters, crackles and then falls silent. Speech that arrives ahead of time waits in memory, and only a few seconds at a time are handed to the audio system.
+- Long answers, such as a list of many formulas, no longer fail with an incomplete-reply error. Answers can be about six times longer, keep streaming in while earlier sentences are spoken, and one that still reaches the limit keeps what was already shown and says it was cut off.
+- Formulas that rendered as raw LaTeX now render correctly.
+- StudyPal's own voice can no longer wake it: voice wake pauses while it speaks. Stopping by hand still works.
+- The first words of a question are no longer dropped.
+- New replies scroll into view.
+- Camera modes that Windows cannot decode, such as 12 MP MJPEG, are decoded by StudyPal. Modes above 4K that Media Foundation cannot stream, such as 4000×3000 and 4096×3072, open through DirectShow instead of stalling. If a mode still fails, the camera opens at 1080p.
+
 ## [0.1.13] - 2026-12-06
 
 ### Changed
@@ -86,7 +126,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/zjmdong/studypal/compare/v0.1.13...v0.2.0
 [0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/zjmdong/studypal/compare/v0.1.10...v0.1.11
