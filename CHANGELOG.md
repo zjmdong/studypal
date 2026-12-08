@@ -12,7 +12,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 - Automatic exposure correction on Windows. It meters only the page, so a dark desk no longer washes out white paper. The camera returns to its own automatic exposure when it closes.
 - A whole-picture mode that skips page detection, searches the full view for your finger and sends the whole picture, with a fixed rotation.
 - Tutor profiles. The default **Pal tutor** chooses for each question whether to give a hint, find the mistake, answer only the part you point at, teach the idea or help you review. **Hints only**, **Find mistakes only**, **Give the answer**, **Teach** and **Review** are also available as profiles you can edit or delete. Settings from earlier versions keep their own profiles.
-- Replies can use headings, bold, highlights, lists and tables when the content calls for them, and stay short otherwise.
+- Replies can use headings, bold, highlights, lists and tables when the content calls for them, and stay short otherwise. Long formulas shrink to fit and code wraps, so only a table too wide for the reply scrolls.
 - While StudyPal answers, the send button becomes a stop button that ends the answer and its speech.
 - **Settings → About → Export diagnostic log** saves a zip with what each part of StudyPal did since it started and its CPU and memory use, and shows it in File Explorer or Finder. It never contains conversations, photos, recordings, wake words, names, service addresses or keys.
 - The macOS DMG window shows how to install (drag StudyPal onto Applications), and the disk has its own icon.

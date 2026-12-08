@@ -36,7 +36,28 @@ function renderReply(node, text) {
       return mark;
     }));
   }
+  requestAnimationFrame(() => fitFormulas(node));
 }
+// A display formula wider than its reply is scaled down to fit instead of scrolling.
+function fitFormulas(node) {
+  for (const block of node.querySelectorAll(".katex-display")) {
+    block.style.fontSize = "";
+    block.classList.remove("too-wide");
+    const over = () => block.clientWidth && block.scrollWidth > block.clientWidth + 1;
+    // Spacing and rounding do not shrink exactly with the font, so measure again.
+    for (let size = 1, step = 0; step < 3 && size > 0.5 && over(); step++) {
+      size = Math.max(0.5, (size * block.clientWidth * 0.99) / block.scrollWidth);
+      block.style.fontSize = size.toFixed(3) + "em";
+    }
+    // Still too wide at the smallest readable size: scroll rather than cut it off.
+    if (block.scrollWidth > block.clientWidth + 1) block.classList.add("too-wide");
+  }
+}
+let fitTimer;
+addEventListener("resize", () => {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => document.querySelectorAll(".messages .rich-text").forEach(fitFormulas), 150);
+});
 // Voice wake pauses while StudyPal speaks, so its own voice cannot wake it.
 player.onActivity = (speaking) => {
   if (live && session) control(speaking ? "speaking" : "quiet").catch(() => {});

@@ -524,6 +524,7 @@ svg.ico {
   display: block;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 .rich-text th {
   background: var(--sp-tint);
@@ -534,11 +535,17 @@ svg.ico {
 .rich-text ol {
   padding-left: 1.55em;
 }
-.rich-text pre,
+/* Nothing in a reply scrolls except a table too wide for it. Display formulas
+   are scaled to fit instead (fitFormulas in app.js), and code wraps. */
 .rich-text .katex-display {
-  overflow-x: auto;
+  overflow: clip visible;
+}
+.rich-text .katex-display.too-wide {
+  overflow: auto hidden;
 }
 .rich-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px;
   background: var(--sp-tint);
   border-radius: 6px;
@@ -558,6 +565,10 @@ svg.ico {
   padding: 5px 0;
   max-height: 155px;
   overflow: auto;
+}
+.message .attachments {
+  max-height: none;
+  overflow: visible;
 }
 .file-chip,
 .draft-chip {
