@@ -246,6 +246,7 @@ pub async fn sensor_command(
         "example",
         "speaking",
         "quiet",
+        "stop",
     ]
     .contains(&action.as_str())
     {
@@ -314,6 +315,13 @@ async fn run(
                         if speech.is_cancelled() {
                             speech = CancellationToken::new();
                         }
+                        continue;
+                    }
+                    // The person stopped the answer: drop it and its remaining speech.
+                    if command.action == "stop" {
+                        jobs.abort_all();
+                        turn += 1;
+                        notify(app,id,turn,"stopped",json!({}));
                         continue;
                     }
                     if command.action != "follow" || command.turn == turn {

@@ -604,6 +604,9 @@ svg.ico {
   grid-column: 4;
   margin: 0;
 }
+#send.stopping .ico path {
+  fill: currentColor;
+}
 
 #listen-layer,
 #drop-layer {

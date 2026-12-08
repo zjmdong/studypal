@@ -21,6 +21,7 @@ const player = new SpeechPlayer();
 // Voice wake pauses while StudyPal speaks, so its own voice cannot wake it.
 player.onActivity = (speaking) => {
   if (live && session) control(speaking ? "speaking" : "quiet").catch(() => {});
+  layout(); // The send button stops the read-aloud while it plays.
 };
 let liveReadAloud = loadLocal("liveReadAloud", true) !== false;
 let gestureWake = loadLocal("gestureWake", true) !== false;
@@ -579,14 +580,27 @@ function switchChat(nextId) {
   id("prompt").focus();
 }
 const messageNodes = new WeakMap();
-let renderedChat;
+let renderedChat, renderedCount = 0;
+// Follow the newest message until the person scrolls up to read something earlier.
+let followLog = true;
+function scrollToEnd() {
+  const log = id("messages");
+  if (followLog) log.scrollTop = log.scrollHeight;
+}
+id("messages").addEventListener("scroll", () => {
+  const log = id("messages");
+  followLog = log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+});
+// Formulas, tables and images can grow a message after it is drawn.
+const messageResize = new ResizeObserver(scrollToEnd);
 function renderMessages() {
   const log = id("messages"),
     desired = [];
   const sameChat = renderedChat === current.id;
-  const pinned =
-    !sameChat || log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+  // A new question or reply always brings the end of the conversation into view.
+  if (!sameChat || current.messages.length > renderedCount) followLog = true;
   renderedChat = current.id;
+  renderedCount = current.messages.length;
   if (live && !current.messages.length) {
     const intro = document.createElement("div");
     intro.className = "live-intro";
@@ -652,6 +666,7 @@ function renderMessages() {
       text: message.text,
       language: uiLanguage,
     });
+    messageResize.observe(row);
     desired.push(row);
   }
   if (pending && !pending.message) {
@@ -665,7 +680,7 @@ function renderMessages() {
     if (existing !== node) log.insertBefore(node, existing || null);
   });
   while (log.children.length > desired.length) log.lastElementChild.remove();
-  if (pinned) log.scrollTop = log.scrollHeight;
+  scrollToEnd();
 }
 function layout() {
   const thread = current.messages.length > 0;
@@ -687,10 +702,17 @@ function layout() {
     : chatTitle(current);
   id("start-live").hidden = live;
   id("live-note").hidden = !live;
-  id("send").disabled =
-    (!id("prompt").value.trim() && !draftFiles.length) ||
-    !!pending ||
-    !!importing;
+  // While StudyPal answers or reads aloud, the send button stops it.
+  const send = id("send"), stopping = answering();
+  if (send.classList.contains("stopping") !== stopping) {
+    send.classList.toggle("stopping", stopping);
+    send.replaceChildren(icon(stopping ? "stop" : "up"));
+  }
+  const label = tr(stopping ? "停止回答" : "发送消息");
+  send.title = label;
+  send.setAttribute("aria-label", label);
+  send.disabled = !stopping &&
+    ((!id("prompt").value.trim() && !draftFiles.length) || !!importing);
   id("attach").disabled = !!pending || !!importing;
 }
 function addUser(question, files = []) {
@@ -810,6 +832,32 @@ function finishTurn() {
       }, 350);
     } else status(live ? "可以继续输入问题" : "");
   });
+}
+// True while a reply is generated, or read aloud with nothing new to send.
+function answering() {
+  const draft = !!id("prompt").value.trim() || draftFiles.length > 0;
+  return !!pending || (player.active && !draft);
+}
+// The turn whose remaining answer the person stopped. Its late events are dropped.
+let stoppedTurn = -1;
+function stopAnswer() {
+  if (!answering()) return;
+  if (live) {
+    stoppedTurn = turn;
+    mutedTurn = turn;
+    const tag = session;
+    control("stop").catch((err) => {
+      if (session === tag) status(String(err));
+    });
+  } else if (textJob) {
+    invoke("cancel_text", { id: textJob }).catch(() => {});
+    textJob = 0;
+  }
+  resetTurn();
+  persist();
+  status(live ? "已停止回答，可以继续提问" : "已停止回答");
+  layout();
+  renderMessages();
 }
 function errorReply(error) {
   player.stop();
@@ -954,7 +1002,11 @@ function tutorEvent({ payload: e }) {
       status(d.wake === "text" ? "正在看题" : "聆听中");
       return;
   }
-  if (e.turn !== turn) return;
+  if (e.kind === "stopped") {
+    if (e.turn > turn) turn = e.turn;
+    return;
+  }
+  if (e.turn !== turn || e.turn === stoppedTurn) return;
   if (e.kind === "scene") {
     sceneFiles = [
       [d.page, tr("本轮纸面.jpg")],
@@ -1037,7 +1089,11 @@ id("toggle-gesture").onclick = () => {
     if (session === tag) return control(enabled ? "gesture_on" : "gesture_off");
   }).catch((err) => { if (session === tag) status(String(err)); });
 };
-id("compose").onsubmit = submitChat;
+id("compose").onsubmit = (event) => {
+  event.preventDefault();
+  if (answering()) stopAnswer();
+  else submitChat();
+};
 wireAttachments();
 document.addEventListener("click", (event) => {
   const link = event.target.closest(".rich-text a, a[data-external]");
