@@ -74,11 +74,52 @@ function status(message) {
   id("status").textContent = uiError(message);
   if (message && id("conversation-head").hidden) toast(message);
 }
-function setImage(name, url) {
-  const el = id(name);
-  el.hidden = !url;
-  if (url) el.src = url;
-  else el.removeAttribute("src");
+// The camera preview is drawn on a canvas, and each decoded frame is released as soon
+// as it is shown. As <img> data URLs, every frame stayed in the WebView's image cache,
+// which grew by hundreds of megabytes within a minute. Frames that arrive while one is
+// still decoding replace each other, so a busy page skips frames instead of queueing.
+let previewNext = null,
+  previewBusy = false,
+  previewGeneration = 0;
+// Drawn on the CPU: a GPU canvas left a texture per frame in the GPU process.
+const previewContext = (el) => el.getContext("2d", { willReadFrequently: true });
+function showPreview(url) {
+  const el = id("camera-video");
+  previewNext = url;
+  if (!url) {
+    previewGeneration++;
+    delete el.dataset.live;
+    el.hidden = true;
+    previewContext(el).clearRect(0, 0, el.width, el.height);
+    return;
+  }
+  if (!previewBusy) drawPreview();
+}
+async function drawPreview() {
+  previewBusy = true;
+  while (previewNext) {
+    const url = previewNext,
+      generation = previewGeneration;
+    previewNext = null;
+    try {
+      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      const frame = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+      const el = id("camera-video");
+      if (generation === previewGeneration) {
+        if (el.width !== frame.width || el.height !== frame.height) {
+          el.width = frame.width;
+          el.height = frame.height;
+        }
+        previewContext(el).drawImage(frame, 0, 0);
+        el.dataset.live = "";
+        el.hidden = false;
+      }
+      frame.close();
+    } catch {
+      // A damaged frame is skipped; the next one follows within a fraction of a second.
+    }
+  }
+  previewBusy = false;
 }
 function runInOrder(fn) {
   const task = operation.then(fn);
@@ -235,7 +276,7 @@ function renderDevices() {
   const camera = slots.camera,
     mic = slots.microphone;
   const hasPreview =
-    camera.state === "on" && id("camera-video").hasAttribute("src");
+    camera.state === "on" && "live" in id("camera-video").dataset;
   id("camera-video").hidden = !hasPreview;
   id("paper-demo").hidden = !example;
   id("camera-empty").hidden = hasPreview || example;
@@ -319,7 +360,7 @@ function setDevice(kind, on) {
   slots[kind] = { state: on ? "opening" : "closing" };
   if (kind === "camera") {
     example = false;
-    setImage("camera-video", null);
+    showPreview(null);
   }
   renderDevices();
   const tag = session;
@@ -389,7 +430,7 @@ function restartLive(cameraOff = false, micOff = false) {
   example = false;
   slots.camera = { state: cameraOff ? "off" : "opening" };
   slots.microphone = { state: micOff ? "off" : "opening" };
-  setImage("camera-video", null);
+  showPreview(null);
   id("mic-meter").value = 0;
   const options = cloudOptions(prefs, settings.keys);
   activeConfig = JSON.stringify(options);
@@ -449,7 +490,7 @@ function endStudy(record = true) {
   runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err))).finally(() => updates.sessionChanged());
   slots.camera = { state: "off" };
   slots.microphone = { state: "off" };
-  setImage("camera-video", null);
+  showPreview(null);
   example = false;
   if (record) {
     current.messages.push({
@@ -997,7 +1038,7 @@ function tutorEvent({ payload: e }) {
       return;
     case "preview":
       if (slots.camera.state !== "on") return;
-      setImage("camera-video", d.image);
+      showPreview(d.image);
       if (id("camera-empty").hidden === false) renderDevices();
       return;
     case "camera_stats":
@@ -1012,7 +1053,7 @@ function tutorEvent({ payload: e }) {
     case "example":
       slots.camera = { state: d.message ? "error" : "off", error: d.message };
       example = e.kind === "example";
-      setImage("camera-video", null);
+      showPreview(null);
       renderDevices();
       return;
     case "mic_error":
