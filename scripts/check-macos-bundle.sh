@@ -8,6 +8,10 @@ hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount" -quiet
 app="$mount/StudyPal.app"
 contents="$app/Contents"
 program="$contents/MacOS/studypal"
+# The disk has its own icon, and the window shows how to install when Finder could lay it out.
+cmp "$mount/.VolumeIcon.icns" icons/dmg/volume.icns
+test -L "$mount/Applications"
+if [[ -f "$mount/.background/background.png" ]]; then echo "DMG background present"; else echo "::warning::DMG has no background"; fi
 codesign --verify --strict --deep --verbose=2 "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
 # Hardened runtime enforces library validation, and ad-hoc signed code has no Team ID,

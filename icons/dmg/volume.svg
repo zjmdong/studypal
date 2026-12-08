@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="case" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe6ef"/></linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9d3df"/><stop offset="1" stop-color="#aebccd"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0b1a2c" flood-opacity="0.30"/></filter>
+  </defs>
+  <!-- A disk: a light case with the StudyPal loop, unlike the dark app tile. -->
+  <g filter="url(#shadow)">
+    <rect x="132" y="250" width="760" height="560" rx="96" fill="url(#base)"/>
+    <rect x="132" y="214" width="760" height="540" rx="96" fill="url(#case)" stroke="#c3cedb" stroke-width="6"/>
+  </g>
+  <g transform="translate(229 249) scale(2.4)"><path d="M27 159C54 165 80 107 104 72C128 33 163 19 181 39C205 66 172 106 141 130C114 151 91 162 80 148C70 134 91 116 115 124C137 130 153 150 177 151" fill="none" stroke="#214e7d" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/><circle cx="209" cy="149" r="11" fill="#ff873d"/></g>
+</svg>

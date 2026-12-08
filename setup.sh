@@ -81,5 +81,11 @@ node scripts/macos-config.mjs "$config"
 if [[ $mode == --fixture-app ]]; then
   pnpm dlx @tauri-apps/cli@2.13.0 build --debug --config "$config" --bundles app -- --locked
 else
-  pnpm dlx @tauri-apps/cli@2.13.0 build --config "$config" --bundles app,dmg -- --locked
+  # Tauri skips the Finder layout of the DMG window (background, icon places) on CI.
+  # Run it anyway, and fall back to a plain window if Finder cannot be scripted.
+  if ! TAURI_BUNDLER_DMG_IGNORE_CI=true pnpm dlx @tauri-apps/cli@2.13.0 build --config "$config" --bundles app,dmg -- --locked; then
+    echo "::warning::The DMG window layout failed; building the DMG without it"
+    pnpm dlx @tauri-apps/cli@2.13.0 build --config "$config" --bundles app,dmg -- --locked
+  fi
+  for dmg in target/release/bundle/dmg/*.dmg; do bash scripts/macos-dmg-volume-icon.sh "$dmg" icons/dmg/volume.icns; done
 fi

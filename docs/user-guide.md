@@ -31,7 +31,7 @@
 ## macOS installation
 
 1. On an Apple Silicon Mac running macOS 13 or newer, download **`StudyPal_x.y.z_aarch64.dmg`** from [Releases](https://github.com/zjmdong/studypal/releases/latest). You can verify it with `shasum -a 256 *.dmg` against the SHA-256 listed on the release page.
-2. Open the DMG, drag **StudyPal** into **Applications**, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
+2. Open the DMG and, as the window shows, drag **StudyPal** onto the **Applications** folder, eject the DMG, then open StudyPal from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization.
 3. If Gatekeeper blocks the first launch on macOS 15 or later, try opening the app once, then choose **System Settings → Privacy & Security → Open Anyway**. On macOS 13 and 14, Control-click StudyPal in Applications and choose **Open**, then confirm. [Apple’s Gatekeeper guide](https://support.apple.com/en-us/102445)
 4. If macOS reports that the app is damaged, download it again and check the DMG checksum. For a verified copy from this project, you can remove its quarantine attribute in Terminal:
 
@@ -41,7 +41,7 @@
 
 5. Start a session and allow camera and microphone access. To change a denial, open **System Settings → Privacy & Security → Camera** or **Microphone**, enable StudyPal, then quit and reopen it. Select a device under **StudyPal Settings → General**. A USB webcam works directly. For Continuity Camera, keep a compatible iPhone with iOS 16+ nearby, signed in to the same Apple Account, with Wi-Fi, Bluetooth and Continuity Camera enabled. Choose your iPhone or **Desk View** if supported. [Apple’s Continuity Camera guide](https://support.apple.com/en-us/102546)
 
-StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS treats each update as a new app and asks once more for Keychain, camera and microphone access. StudyPal asks for all of these one after another when it starts, so nothing pops up mid-session: choose **Always Allow** for the Keychain and **Allow** for the camera and microphone. A version installed through an in-app update does not need **Open Anyway** again; that is only needed after downloading a new DMG from the web.
+StudyPal stores service keys in your login Keychain. In-app updates verify the signed Mac archive, replace the application and reopen it automatically. Because StudyPal uses an ad-hoc signature, macOS treats each update as a new app and asks once more for camera, microphone and Keychain access. StudyPal asks for all of these one after another when it starts, camera and microphone first and the Keychain last, so nothing pops up mid-session: choose **Allow** for the camera and microphone and **Always Allow** for the Keychain. After that, the Keychain does not ask again until the next update or reinstall. A version installed through an in-app update does not need **Open Anyway** again; that is only needed after downloading a new DMG from the web.
 
 ## Connect a model service
 
