@@ -54,8 +54,6 @@ const english = {
   查看示例题面: "Show sample worksheet",
   麦克风未开启: "Microphone off",
   麦克风输入电平: "Microphone level",
-  本轮整页: "Selected page",
-  本轮指尖局部: "Selected fingertip crop",
   开启摄像头: "Turn camera on",
   开启麦克风: "Turn mic on",
   结束学习: "End session",
@@ -175,7 +173,6 @@ const english = {
   "录入完成": "Recording complete",
   "停一下，再说一次唤醒词。": "Pause for a moment, then say the phrase again.",
   "周围声音太大，请换个安静的位置再训练。": "Move somewhere quieter, then start training again.",
-  "准备中…": "Getting ready…",
   "「{phrase}」已训练，保存设置后生效。": "“{phrase}” is trained. Save settings to apply.",
   "录音有削波，请离麦克风稍远一些再试。": "The recording clipped. Move a little further from the microphone and try again.",
   "未能确认唤醒词，请自然地再说一次。": "Wake word not confirmed. Try saying it again naturally.",
@@ -230,7 +227,6 @@ const english = {
   看题答疑: "Tutor service",
   "每条消息最多添加 6 个附件": "Attach up to six files per message.",
   请填写模型名称: "Enter a model name.",
-  语音为空: "No audio received.",
   "请输入 1 至 5000 字的问题": "Enter a question of 1–5,000 characters.",
   看题服务中断了本轮回答: "The tutor service interrupted this reply.",
   "回答连接提前结束，请重试": "The connection ended early. Try again.",
@@ -241,24 +237,19 @@ const english = {
   "每份 PDF 支持 1–6 页，请选取需要讨论的页面。":
     "Choose a PDF with 1–6 pages.",
   "PDF 页面尺寸无效。": "Invalid PDF page size.",
-  "无法读取 PDF，请检查文件是否损坏或已加密。":
-    "Couldn’t read the PDF. Check if it is damaged or encrypted.",
   "中文唤醒词需要 1 至 12 个汉字":
     "Use 1–12 characters for the Chinese wake word.",
   "英文唤醒词需要 1 至 5 个英文单词":
     "Use 1–5 words for the English wake word.",
   该唤醒词含有模型无法识别的读音:
     "The wake model does not recognize this pronunciation.",
-  唤醒模型校验失败: "The wake model failed verification.",
   "唤醒模型词典中没有 {word}":
     "The wake model dictionary does not contain {word}.",
-  "唤醒模型缺少 {name}": "The wake model is missing {name}.",
   采集进程启动失败: "Couldn’t start the capture process",
   无法控制麦克风: "Couldn’t control the microphone.",
   无法读取采集事件: "Couldn’t read capture events.",
   未知采集命令: "Unknown capture command.",
   采集失败: "Capture failed.",
-  "JPEG 编码失败": "Couldn’t encode the camera image.",
   "初始化失败，请重新打开 StudyPal。":
     "Couldn’t start StudyPal. Please reopen the app.",
   "附件目前只保存在本次窗口内。":
@@ -350,13 +341,6 @@ const english = {
   "本轮纸面.jpg": "Worksheet.jpg",
   "指尖局部.jpg": "Fingertip crop.jpg",
   "没有听清问题，可以再叫我。": "I didn’t catch that. You can call me again.",
-  "请先按 desktop/README.md 安装本地采集依赖":
-    "Install the capture dependencies following desktop/README.md.",
-  "安装包的采集组件缺失，请重新安装 StudyPal。":
-    "The capture runtime is missing. Reinstall StudyPal.",
-  "无法枚举采集设备，请检查本地依赖":
-    "Couldn’t list devices. Check the local dependencies.",
-  设备列表格式无效: "Invalid device list.",
   找不到所选麦克风: "The selected microphone is unavailable.",
   摄像头连接已断开: "The camera was disconnected.",
   会话已结束: "The session has ended.",
@@ -375,13 +359,7 @@ const english = {
   豆包音频分片过大: "Doubao returned an oversized audio chunk.",
   豆包音频分片为空: "Doubao returned an empty audio chunk.",
   "PDF 最大为 10 MB": "PDFs can be up to 10 MB.",
-  "无法启动 PDF 读取器": "Couldn’t start the PDF reader.",
-  无法读取附件: "Couldn’t read the attachment.",
-  "无法解析 PDF": "Couldn’t read the PDF.",
   文件内容无效: "Invalid file contents.",
-  "无法解析 PDF，请检查本机 PDF 依赖":
-    "Couldn’t read the PDF. Check the local PDF dependencies.",
-  "PDF 页面无效": "Invalid PDF page.",
   图片格式无效: "Invalid image format.",
   仅支持网页链接: "Only web links are supported.",
   无法打开系统浏览器: "Couldn’t open the system browser.",
