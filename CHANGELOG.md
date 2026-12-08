@@ -24,7 +24,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 - Page and hand detection work on at most 1920 pixels, so higher camera resolutions sharpen the page image without slowing detection in proportion.
 - Camera analysis uses far less CPU. Idle inference threads no longer busy-wait, and while no hand is in view the page is checked about ten times a second instead of on every frame.
 - `STUDYPAL_CAMERA_ROTATION` now fixes the rotation for development. Leave it unset for automatic orientation.
-- The enhanced image style keeps text crisp without halos, noise, lost colour or wavy edges. Original stays the default.
+- The enhanced image style keeps text crisp and dark without halos, noise, lost colour or wavy edges, and removes colour casts from lamps and screens. Original stays the default.
 - A live session uses about a third less CPU and about half the memory: the preview is drawn only while visible and at most 15 times a second, idle page checks are less frequent, and older frames are thinned out.
 - A custom wake word replaces the default ones, which are shown greyed out and read-only. After saving a new custom word StudyPal offers to train it, and **Retrain wake words** clears all training after a confirmation.
 - Formulas in maths, physics and chemistry are read aloud in natural Chinese or English.

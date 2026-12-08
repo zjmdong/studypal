@@ -39,18 +39,13 @@ pub fn percentile(gray: &Mat, share: f32) -> Result<f32> {
     }
     Ok(255.)
 }
-pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
-    if style == Style::Original {
-        return Ok(image.try_clone()?);
-    }
-    let mut gray = Mat::default();
-    imgproc::cvt_color_def(image, &mut gray, imgproc::COLOR_BGR2GRAY)?;
+/// Paper brightness around each point, with the writing removed.
+fn light_map(gray: &Mat) -> Result<Mat> {
     let size = gray.size()?;
-    // Paper brightness around each point, with the writing removed.
     let shrink = (size.width.max(size.height) / 220).max(1);
     let mut small = Mat::default();
     imgproc::resize(
-        &gray,
+        gray,
         &mut small,
         Size::new((size.width / shrink).max(1), (size.height / shrink).max(1)),
         0.,
@@ -64,13 +59,21 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
     imgproc::gaussian_blur_def(&small, &mut paper, Size::new(0, 0), 4.)?;
     let mut light = Mat::default();
     imgproc::resize(&paper, &mut light, size, 0., 0., imgproc::INTER_LINEAR)?;
-    // Brightness relative to the paper. Dark desks are not stretched into noise.
-    let light = light.data_bytes()?;
-    if style == Style::Enhanced {
-        return enhanced(image, &gray, light);
+    Ok(light)
+}
+pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
+    if style == Style::Original {
+        return Ok(image.try_clone()?);
     }
+    if style == Style::Enhanced {
+        return enhanced(image);
+    }
+    let mut gray = Mat::default();
+    imgproc::cvt_color_def(image, &mut gray, imgproc::COLOR_BGR2GRAY)?;
+    // Brightness relative to the paper. Dark desks are not stretched into noise.
+    let light = light_map(&gray)?;
     let mut level = gray.try_clone()?;
-    for (v, &p) in level.data_bytes_mut()?.iter_mut().zip(light) {
+    for (v, &p) in level.data_bytes_mut()?.iter_mut().zip(light.data_bytes()?) {
         let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.);
         *v = (f32::from(*v) * gain * 255. / 245.).min(255.) as u8;
     }
@@ -88,20 +91,55 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
     Ok(color)
 }
 
-/// Even lighting, white paper and dark, clean ink, keeping colours.
-fn enhanced(image: &Mat, gray: &Mat, light: &[u8]) -> Result<Mat> {
-    let size = gray.size()?;
-    // Work from edge-preserving smoothed copies: camera noise and the JPEG ripples
-    // around strokes would otherwise be stretched by the contrast curve into specks
-    // and wavy, broken edges.
-    let mut smooth_gray = Mat::default();
-    imgproc::bilateral_filter_def(gray, &mut smooth_gray, 5, 18., 3.)?;
+/// Even lighting, white paper and dark, crisp ink, keeping colours.
+fn enhanced(image: &Mat) -> Result<Mat> {
+    let size = image.size()?;
+    // Paper colour per channel and region: lamp casts and screen glow are measured
+    // where they fall, so print under a coloured light is not mistaken for coloured ink.
+    let mut channels = core::Vector::<Mat>::new();
+    core::split(image, &mut channels)?;
+    let maps = channels
+        .iter()
+        .map(|channel| light_map(&channel))
+        .collect::<Result<Vec<_>>>()?;
+    let maps = [
+        maps[0].data_bytes()?,
+        maps[1].data_bytes()?,
+        maps[2].data_bytes()?,
+    ];
+    // Work from an edge-preserving smoothed copy: camera noise and the JPEG ripples
+    // around strokes would otherwise be stretched by the contrast curve into specks.
     let mut smooth = Mat::default();
-    imgproc::bilateral_filter_def(image, &mut smooth, 5, 18., 3.)?;
-    let mut level = smooth_gray;
-    for (v, &p) in level.data_bytes_mut()?.iter_mut().zip(light) {
-        let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.);
-        *v = (f32::from(*v) * gain * 255. / 245.).min(255.) as u8;
+    imgproc::bilateral_filter_def(image, &mut smooth, 5, 12., 3.)?;
+    let mut color = vec![0f32; smooth.total() * 3];
+    // How paper-like each point is: dark desks keep their colour and texture.
+    let mut paperness = vec![0f32; smooth.total()];
+    for (i, (pixel, out)) in smooth
+        .data_bytes()?
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(color.as_chunks_mut::<3>().0)
+        .enumerate()
+    {
+        let paper: [f32; 3] = std::array::from_fn(|c| f32::from(maps[c][i]));
+        let mean = (paper[0] + paper[1] + paper[2]) / 3.;
+        let w = ((mean - 110.) / 70.).clamp(0., 1.);
+        let gain = (245. / mean.max(1.)).clamp(1., 3.) * 255. / 245.;
+        for c in 0..3 {
+            let tint = 1. + ((mean / paper[c].max(1.)).clamp(0.7, 1.45) - 1.) * w;
+            out[c] = f32::from(pixel[c]) * gain * tint;
+        }
+        paperness[i] = w;
+    }
+    let mut level = Mat::new_size_with_default(size, core::CV_8UC1, core::Scalar::all(0.))?;
+    for (v, c) in level
+        .data_bytes_mut()?
+        .iter_mut()
+        .zip(color.as_chunks::<3>().0)
+    {
+        let y = 0.114 * c[0] + 0.587 * c[1] + 0.299 * c[2];
+        *v = y.clamp(0., 255.).round() as u8;
     }
     // Compare strokes with the surface they are on, so shaded areas keep their tone.
     let reach = (size.width.max(size.height) / 64).max(9) | 1;
@@ -119,56 +157,53 @@ fn enhanced(image: &Mat, gray: &Mat, light: &[u8]) -> Result<Mat> {
         *v = (f32::from(*v) * 255. / f32::from(s).max(1.)).min(255.) as u8;
     }
     let ink = 1. - percentile(&level, 0.015)? / 255.;
-    // Faint writing is pulled towards black, strong print keeps its range. The ramp is
-    // straight so the grey edges of small strokes keep their steps instead of filling
-    // the gaps inside tiny digits and exponents.
+    // Faint writing is pulled towards black, strong print keeps its range. On paper
+    // the ramp bends so stroke cores go solid while the grey edges of small strokes
+    // keep their steps; elsewhere it stays straight.
     let black = 1. - (ink * 1.15).clamp(0.22, 0.85);
-    let curve: [f32; 256] = std::array::from_fn(|i| {
-        let n = i as f32 / 255.;
-        let t = ((n - black) / (0.955 - black)).clamp(0., 1.);
-        (0.06 + 0.94 * t) / n.max(0.02)
-    });
-    // Neutral paper under warm or bluish lamps.
-    let mut bright = Mat::default();
-    let threshold = percentile(gray, 0.7)?;
-    core::compare(gray, &f64::from(threshold), &mut bright, core::CMP_GE)?;
-    let white = core::mean(image, &bright)?;
-    let average = (white[0] + white[1] + white[2]) / 3.;
-    let balance: [f32; 3] =
-        std::array::from_fn(|c| (average / white[c].max(1.)).clamp(0.85, 1.18) as f32);
+    let ramp = |power: f32| -> [f32; 256] {
+        std::array::from_fn(|i| {
+            let n = i as f32 / 255.;
+            let t = ((n - black) / (0.955 - black)).clamp(0., 1.);
+            (0.06 + 0.94 * t.powf(power)) / n.max(0.02)
+        })
+    };
+    let (straight, bent) = (ramp(1.), ramp(1.5));
     let mut out = smooth;
-    for ((pixel, &n), &p) in out
+    for (((pixel, c), &n), &w) in out
         .data_bytes_mut()?
         .as_chunks_mut::<3>()
         .0
         .iter_mut()
+        .zip(color.as_chunks::<3>().0)
         .zip(level.data_bytes()?)
-        .zip(light)
+        .zip(&paperness)
     {
-        let gain = (245. / f32::from(p).max(1.)).clamp(1., 3.) * 255. / 245.;
-        let color: [f32; 3] = std::array::from_fn(|c| f32::from(pixel[c]) * gain * balance[c]);
-        let top = color.into_iter().fold(1., f32::max);
-        let low = color.into_iter().fold(top, f32::min);
+        let top = c.iter().copied().fold(1., f32::max);
+        let low = c.iter().copied().fold(top, f32::min);
         // Red corrections and highlighter keep their colour instead of turning into dark ink.
         let vivid = ((1. - low / top - 0.2) * 5.).clamp(0., 0.92);
-        let tone = curve[n as usize] * (1. - vivid) + vivid;
-        for (v, c) in pixel.iter_mut().zip(color) {
+        let n = n as usize;
+        let curve = bent[n] * w + straight[n] * (1. - w);
+        let tone = curve * (1. - vivid) + vivid;
+        for (v, &c) in pixel.iter_mut().zip(c) {
             *v = ((top - (top - c) * (1. + 0.7 * vivid)) * tone).clamp(0., 255.) as u8;
         }
     }
-    // Sharpen brightness only, on a fine radius: the same detail is added to all three
-    // channels, so colour fringes are not amplified. Small differences (noise) are left
-    // alone, and no pixel goes past its darkest or lightest neighbour, so strokes get
-    // crisper without light or dark halos.
+    // Sharpen brightness only: the same detail is added to all three channels, so
+    // colour fringes are not amplified. Small differences (noise) are left alone, and
+    // no pixel goes past the darkest or lightest point near it, so strokes get crisper
+    // without light or dark halos. Paper gets the full strength; desk grain is not
+    // pushed as hard.
     let mut luma = Mat::default();
     imgproc::cvt_color_def(&out, &mut luma, imgproc::COLOR_BGR2GRAY)?;
     let mut soft = Mat::default();
-    imgproc::gaussian_blur_def(&luma, &mut soft, Size::new(0, 0), 1.)?;
-    let square = imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(3, 3))?;
+    imgproc::gaussian_blur_def(&luma, &mut soft, Size::new(0, 0), 1.8)?;
+    let square = imgproc::get_structuring_element_def(imgproc::MORPH_RECT, Size::new(5, 5))?;
     let (mut darkest, mut lightest) = (Mat::default(), Mat::default());
     imgproc::erode_def(&luma, &mut darkest, &square)?;
     imgproc::dilate_def(&luma, &mut lightest, &square)?;
-    for ((((pixel, &y), &s), &lo), &hi) in out
+    for (((((pixel, &y), &s), &lo), &hi), &w) in out
         .data_bytes_mut()?
         .as_chunks_mut::<3>()
         .0
@@ -177,10 +212,11 @@ fn enhanced(image: &Mat, gray: &Mat, light: &[u8]) -> Result<Mat> {
         .zip(soft.data_bytes()?)
         .zip(darkest.data_bytes()?)
         .zip(lightest.data_bytes()?)
+        .zip(&paperness)
     {
         let y = f32::from(y);
         let d = y - f32::from(s);
-        let detail = d.signum() * (d.abs() - 2.).max(0.);
+        let detail = d.signum() * (d.abs() - 2.).max(0.) * (1. + w);
         let change = (y + detail).clamp(f32::from(lo), f32::from(hi)) - y;
         for v in pixel {
             *v = (f32::from(*v) + change).clamp(0., 255.) as u8;
@@ -188,7 +224,6 @@ fn enhanced(image: &Mat, gray: &Mat, light: &[u8]) -> Result<Mat> {
     }
     Ok(out)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +259,34 @@ mod tests {
         assert!(red[2] > 150 && red[2] > red[1] + 80, "red {red:?}");
         let mono = apply(&page, Style::Mono)?;
         assert!(at(&mono, 200, 200)[0] < 60 && at(&mono, 200, 100)[0] > 220);
+        Ok(())
+    }
+
+    #[test]
+    fn colour_cast_is_removed_and_print_goes_dark() -> Result<()> {
+        // Paper under a bluish screen glow, with grey print that shares the cast.
+        let paper = Scalar::new(215., 180., 150., 0.);
+        let mut page = Mat::new_rows_cols_with_default(600, 420, core::CV_8UC3, paper)?;
+        for k in 0..8 {
+            let y = 150 + 30 * k;
+            let (a, b) = (Point::new(40, y), Point::new(380, y));
+            imgproc::line(
+                &mut page,
+                a,
+                b,
+                Scalar::new(140., 110., 90., 0.),
+                3,
+                imgproc::LINE_AA,
+                0,
+            )?;
+        }
+        let out = apply(&page, Style::Enhanced)?;
+        let at = |x, y| out.at_2d::<Vec3b>(y, x).unwrap().0.map(i32::from);
+        let white = at(200, 80);
+        assert!(white.iter().all(|&v| v > 235), "paper {white:?}");
+        let ink = at(200, 150);
+        let (top, low) = (*ink.iter().max().unwrap(), *ink.iter().min().unwrap());
+        assert!(top < 110 && top - low < 30, "ink {ink:?}");
         Ok(())
     }
 }
