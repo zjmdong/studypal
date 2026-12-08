@@ -662,6 +662,7 @@ svg.ico {
 }
 #send.stopping .ico path {
   fill: currentColor;
+  stroke: none;
 }
 
 #listen-layer,
