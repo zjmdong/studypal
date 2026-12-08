@@ -39,6 +39,8 @@ pub fn load(name: &str) -> Result<ort::session::Session> {
     crate::native::init_ort()?;
     Ok(ort::session::Session::builder()?
         .with_intra_threads(3)?
+        // Idle pool threads would otherwise busy-wait between frames.
+        .with_intra_op_spinning(false)?
         .commit_from_file(models().join(name))?)
 }
 fn infer<'a>(

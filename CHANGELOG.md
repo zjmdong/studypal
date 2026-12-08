@@ -8,7 +8,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 - Pages are turned upright automatically, however the paper lies and however the camera is mounted. The camera preview turns with them.
 - A resolution setting under the camera in **Settings → General**. It lists the modes the camera supports at 1080p or higher and 15 fps or faster, and remembers the choice for each camera. The live view shows the actual resolution and frame rate.
-- Page image styles: original, enhanced and black and white. Enhanced evens out the lighting, whitens the paper and darkens faint writing while keeping coloured ink and shading.
+- Page image styles: original (default), enhanced and black and white. Enhanced evens out the lighting, whitens the paper, darkens faint writing and sharpens small writing such as exponents, while keeping coloured ink and shading.
 - Automatic exposure correction on Windows. It meters only the page, so a dark desk no longer washes out white paper. The camera returns to its own automatic exposure when it closes.
 - A whole-picture mode that skips page detection, searches the full view for your finger and sends the whole picture, with a fixed rotation.
 
@@ -17,11 +17,12 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 - Pages are found by a segmentation model trained for StudyPal instead of edge and contour search. It handles patterned and light desks, clutter, several sheets, cut corners and a hand over the page, and follows the sheet you point at.
 - Each question uses the sharpest picture from the moment you pointed.
 - Page and hand detection work on at most 1920 pixels, so higher camera resolutions sharpen the page image without slowing detection in proportion.
+- Camera analysis uses far less CPU. Idle inference threads no longer busy-wait, and while no hand is in view the page is checked about ten times a second instead of on every frame.
 - `STUDYPAL_CAMERA_ROTATION` now fixes the rotation for development. Leave it unset for automatic orientation.
 
 ### Fixed
 
-- Camera modes that Windows cannot decode, such as 12 MP MJPEG, are decoded by StudyPal. If a mode still fails, the camera opens at 1080p.
+- Camera modes that Windows cannot decode, such as 12 MP MJPEG, are decoded by StudyPal. Modes above 4K that Media Foundation cannot stream, such as 4000×3000 and 4096×3072, open through DirectShow instead of stalling. If a mode still fails, the camera opens at 1080p.
 
 ## [0.1.13] - 2026-12-06
 

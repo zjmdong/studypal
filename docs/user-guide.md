@@ -121,7 +121,7 @@ No camera yet? Click **View sample page** in the empty paper view to try the flo
 | Option | What it does |
 |---|---|
 | **Camera view** | *Detect the page* finds, flattens and turns the sheet. If it struggles on your desk, choose *Whole picture*: StudyPal looks for your finger in the full view and sends the whole picture. Set **Rotate picture** if it is sideways or upside down. |
-| **Page image** | How the page is cleaned up before it is sent to the model. *Enhanced* (default) evens out the light and darkens faint writing while keeping colours. *Original* only flattens and turns the page. *Black and white* looks like a scan and may lose pale pencil and colours. |
+| **Page image** | How the page is cleaned up before it is sent to the model. *Original* (default) only flattens and turns the page. *Enhanced* evens out the light, removes shadows, darkens faint writing and sharpens small writing while keeping colours. *Black and white* looks like a scan and may lose pale pencil and colours; use it only for pages of plain text. |
 | **Adjust exposure** (Windows) | Darkens the camera when white paper looks washed out. Turn it off if you see flickering stripes. |
 
 ## Wake words and voice

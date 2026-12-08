@@ -8,18 +8,18 @@ use opencv::{
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Style {
-    Original,
-    /// Even lighting, white paper and dark ink. Colours stay.
     #[default]
+    Original,
+    /// Even lighting, white paper and dark, crisp ink. Colours stay.
     Enhanced,
     Mono,
 }
 impl Style {
     pub fn parse(text: &str) -> Self {
         match text {
-            "original" => Self::Original,
+            "enhanced" => Self::Enhanced,
             "mono" => Self::Mono,
-            _ => Self::Enhanced,
+            _ => Self::Original,
         }
     }
 }
@@ -101,12 +101,14 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
         *v = (f32::from(*v) * 255. / f32::from(s).max(1.)).min(255.) as u8;
     }
     let ink = 1. - percentile(&level, 0.015)? / 255.;
-    // Faint writing is pulled towards black, strong print keeps its range.
+    // Faint writing is pulled towards black, strong print keeps its range. The ramp is
+    // straight so the grey edges of small strokes keep their steps instead of filling
+    // the gaps inside tiny digits and exponents.
     let black = 1. - (ink * 1.15).clamp(0.22, 0.85);
     let curve: [f32; 256] = std::array::from_fn(|i| {
         let n = i as f32 / 255.;
         let t = ((n - black) / (0.955 - black)).clamp(0., 1.);
-        (0.06 + 0.94 * (0.5 * t + 0.5 * t * t * (3. - 2. * t))) / n.max(0.02)
+        (0.06 + 0.94 * t) / n.max(0.02)
     });
     // Neutral paper under warm or bluish lamps.
     let mut bright = Mat::default();
@@ -136,11 +138,26 @@ pub fn apply(image: &Mat, style: Style) -> Result<Mat> {
             *v = ((top - (top - c) * (1. + 0.7 * vivid)) * tone).clamp(0., 255.) as u8;
         }
     }
+    // Sharpen brightness only, on a fine radius: the same detail is added to all three
+    // channels, so colour fringes and compression blocks are not amplified.
+    let mut luma = Mat::default();
+    imgproc::cvt_color_def(&out, &mut luma, imgproc::COLOR_BGR2GRAY)?;
     let mut soft = Mat::default();
-    imgproc::gaussian_blur_def(&out, &mut soft, Size::new(0, 0), 1.2)?;
-    let mut sharp = Mat::default();
-    core::add_weighted_def(&out, 1.45, &soft, -0.45, 0., &mut sharp)?;
-    Ok(sharp)
+    imgproc::gaussian_blur_def(&luma, &mut soft, Size::new(0, 0), 1.)?;
+    for ((pixel, &y), &s) in out
+        .data_bytes_mut()?
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(luma.data_bytes()?)
+        .zip(soft.data_bytes()?)
+    {
+        let detail = 1.2 * (f32::from(y) - f32::from(s));
+        for v in pixel {
+            *v = (f32::from(*v) + detail).clamp(0., 255.) as u8;
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

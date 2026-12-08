@@ -224,34 +224,65 @@ impl Drop for Camera {
     }
 }
 
-/// Media Foundation converts frames to BGR. Its MJPEG path rejects some large modes
-/// (12 MP on a camera that streams 4K fine), so those are read raw and decoded here.
+/// How a Windows camera is read.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    /// Media Foundation converts frames to BGR.
+    Converted,
+    /// Media Foundation's MJPEG path rejects some large modes, so the
+    /// compressed frames are decoded here.
+    Raw,
+    /// Media Foundation negotiates some 12 MP modes and then never delivers a frame
+    /// (the C15-5000D at 4000×3000 and 4096×3072). DirectShow streams them.
+    DirectShow(i32),
+}
 #[cfg(windows)]
 pub struct Capture {
     source: videoio::VideoCapture,
     raw: bool,
+    directshow: bool,
     first: Option<Mat>,
 }
 #[cfg(windows)]
 impl Capture {
-    fn camera(index: i32, (width, height): (i32, i32), raw: bool) -> Result<Self> {
+    fn camera(index: i32, (width, height): (i32, i32), route: Route) -> Result<Self> {
         // Negotiate the stream type once. Setting properties individually can
         // restart a UVC device several times before the first frame arrives.
-        let params = Vector::from_slice(&[
-            videoio::CAP_PROP_FRAME_WIDTH,
-            width,
-            videoio::CAP_PROP_FRAME_HEIGHT,
-            height,
-            videoio::CAP_PROP_FPS,
-            30,
-            videoio::CAP_PROP_CONVERT_RGB,
-            i32::from(!raw),
-        ]);
-        let source = videoio::VideoCapture::new_with_params(index, videoio::CAP_MSMF, &params)?;
+        let (api, index, params) = match route {
+            Route::DirectShow(n) => (
+                videoio::CAP_DSHOW,
+                n,
+                vec![
+                    videoio::CAP_PROP_FRAME_WIDTH,
+                    width,
+                    videoio::CAP_PROP_FRAME_HEIGHT,
+                    height,
+                    videoio::CAP_PROP_FOURCC,
+                    videoio::VideoWriter::fourcc('M', 'J', 'P', 'G')?,
+                ],
+            ),
+            _ => (
+                videoio::CAP_MSMF,
+                index,
+                vec![
+                    videoio::CAP_PROP_FRAME_WIDTH,
+                    width,
+                    videoio::CAP_PROP_FRAME_HEIGHT,
+                    height,
+                    videoio::CAP_PROP_FPS,
+                    30,
+                    videoio::CAP_PROP_CONVERT_RGB,
+                    i32::from(route != Route::Raw),
+                ],
+            ),
+        };
+        let source = videoio::VideoCapture::new_with_params(index, api, &Vector::from(params))?;
         ensure!(source.is_opened()?, "无法打开摄像头");
         let mut capture = Self {
             source,
-            raw,
+            raw: route == Route::Raw,
+            directshow: matches!(route, Route::DirectShow(_)),
             first: None,
         };
         // A mode can open and still never deliver a picture.
@@ -259,6 +290,11 @@ impl Capture {
         ensure!(
             capture.read(&mut frame)? && !frame.empty(),
             "摄像头没有返回画面"
+        );
+        // DirectShow falls back to another size instead of failing.
+        ensure!(
+            !capture.directshow || (frame.cols(), frame.rows()) == (width, height),
+            "摄像头不支持该分辨率"
         );
         capture.first = Some(frame);
         Ok(capture)
@@ -290,7 +326,11 @@ impl Capture {
             .copy_to(frame)?;
         Ok(true)
     }
-    pub fn set(&mut self, property: i32, value: f64) -> Result<bool> {
+    pub fn set(&mut self, property: i32, mut value: f64) -> Result<bool> {
+        if self.directshow && property == videoio::CAP_PROP_AUTO_EXPOSURE {
+            // DirectShow turns automatic exposure on only for a positive value.
+            value = 0.75;
+        }
         Ok(self.source.set(property, value)?)
     }
 }
@@ -316,6 +356,7 @@ pub(super) fn open(
             Capture {
                 source: cap,
                 raw: false,
+                directshow: false,
                 first: None,
             },
             #[cfg(target_os = "macos")]
@@ -333,15 +374,27 @@ fn open_camera(selected: &str, size: Option<(i32, i32)>) -> Result<(Capture, Str
     let names = names()?;
     let index = devices::choose(&names, selected).context("找不到所选摄像头")?;
     let size = size.unwrap_or((1920, 1080));
+    let directshow = devices::directshow_index(&names[index]).map(|n| Route::DirectShow(n as i32));
+    // Above 4K, Media Foundation can wait ten seconds per attempt for frames that never
+    // come, so DirectShow goes first. Up to 4K, Media Foundation keeps the higher frame rate.
+    let tries = if size.0 as i64 * size.1 as i64 > 3840 * 2160 {
+        [directshow, Some(Route::Converted), Some(Route::Raw)]
+    } else {
+        [Some(Route::Converted), Some(Route::Raw), directshow]
+    };
     // A resolution that does not work must not cost the student the camera.
-    let cap = [(size, false), (size, true), ((1920, 1080), false)]
+    let cap = tries
         .into_iter()
-        .find_map(|(size, raw)| Capture::camera(index as i32, size, raw).ok());
+        .flatten()
+        .map(|route| (size, route))
+        .chain([((1920, 1080), Route::Converted)])
+        .find_map(|(size, route)| Capture::camera(index as i32, size, route).ok());
     let cap = match cap {
         Some(cap) => cap,
         None => Capture {
             source: videoio::VideoCapture::new(index as i32, videoio::CAP_MSMF)?,
             raw: false,
+            directshow: false,
             first: None,
         },
     };
@@ -350,6 +403,8 @@ fn open_camera(selected: &str, size: Option<(i32, i32)>) -> Result<(Capture, Str
 }
 /// Any valid exposure works here. Drivers ignore the number in automatic mode.
 const AUTOMATIC: f64 = -5.;
+/// Seconds between analysed frames while no hand is in view.
+const IDLE_PERIOD: f64 = 0.1;
 #[derive(Clone, Default)]
 struct Overlay {
     stamp: f64,
@@ -378,6 +433,7 @@ fn capture(
         flow.rotation = rotation;
         flow.whole = whole;
         let mut next_scene = 0.;
+        let mut next_frame = 0.;
         loop {
             let (m, c) = &*frames;
             let mut guard = c
@@ -390,7 +446,14 @@ fn capture(
             }
             let (stamp, frame) = guard.take().unwrap();
             drop(guard);
+            if stamp < next_frame {
+                continue;
+            }
             let (quad, tip, snap) = flow.analyze(&frame, stamp, stamp >= next_scene)?;
+            // With no hand in view nothing needs an instant answer, so the page is
+            // checked about ten times a second. A hand brings back every frame.
+            let hand = tip.is_some() || !flow.hands.skeletons.is_empty();
+            next_frame = if hand { 0. } else { stamp + IDLE_PERIOD };
             let mut scenes = scenes.lock().unwrap();
             let has_snapshot = snap.is_some();
             if let Some(s) = snap {

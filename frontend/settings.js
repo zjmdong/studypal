@@ -142,7 +142,7 @@ const defaultPrefs = {
   camera: "",
   viewMode: "page",
   viewTurn: "0",
-  imageStyle: "enhanced",
+  imageStyle: "original",
   autoExposure: true,
   microphone: "",
   nickname: "本地用户",
