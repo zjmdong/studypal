@@ -3,7 +3,11 @@ use anyhow::{anyhow, ensure, Result};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Condvar, Mutex},
+    time::Duration,
+};
 
 // All keys live in one keychain item. An ad-hoc signed app is a new app to the
 // keychain after every update, and macOS asks once per item, so one item means
@@ -30,7 +34,23 @@ fn read() -> Result<BTreeMap<String, String>> {
     }
 }
 
+// Set once the camera and microphone prompts at launch are answered. Until then a
+// keychain read waits, so its prompt comes after theirs instead of in between.
+static PERMISSIONS_ASKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+fn wait_for_permissions() {
+    let (asked, changed) = &PERMISSIONS_ASKED;
+    let guard = asked.lock().unwrap();
+    // Bounded, so a launch that never asks (such as an update test) cannot hang.
+    if let Ok((mut guard, _)) =
+        changed.wait_timeout_while(guard, Duration::from_secs(120), |asked| !*asked)
+    {
+        *guard = true;
+    }
+}
+
 fn with_keys<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<T>) -> Result<T> {
+    wait_for_permissions();
     let mut cache = KEYS.lock().unwrap();
     if cache.is_none() {
         *cache = Some(read()?);
@@ -38,8 +58,13 @@ fn with_keys<T>(f: impl FnOnce(&mut BTreeMap<String, String>) -> Result<T>) -> R
     f(cache.as_mut().unwrap())
 }
 
-/// Reads the keychain at launch, so any access prompt appears then rather than mid-session.
+/// Reads the keychain at launch, after the camera and microphone prompts, so its one
+/// access prompt appears then rather than mid-session. After "Always Allow" macOS does
+/// not ask again until the app changes, by an update or a reinstall.
 pub fn preload() {
+    let (asked, changed) = &PERMISSIONS_ASKED;
+    *asked.lock().unwrap() = true;
+    changed.notify_all();
     let _ = with_keys(|_| Ok(()));
 }
 

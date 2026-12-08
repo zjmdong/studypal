@@ -127,10 +127,11 @@ fn main() {
             {
                 // Ask for everything StudyPal needs while it opens, one prompt after
                 // another, so nothing pops up later in the middle of a question.
+                // Camera and microphone first, then the keychain.
                 std::thread::spawn(|| {
-                    credentials::preload();
                     let _ = native::permission(true, true);
                     let _ = native::permission(false, true);
+                    credentials::preload();
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
