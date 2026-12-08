@@ -229,6 +229,11 @@ async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
     Ok(res)
 }
 
+/// Room for a long reply: every sentence is written twice, as text and as speech.
+const ANSWER_TOKENS: u32 = 4096;
+/// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
+const ANSWER_TIME: Duration = Duration::from_secs(180);
+
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
@@ -247,6 +252,7 @@ impl Cloud {
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(8))
                 .timeout(Duration::from_secs(50))
+                .read_timeout(Duration::from_secs(30))
                 .build()?,
         })
     }
@@ -290,10 +296,10 @@ impl Cloud {
             }
             _ => "当前没有可用纸面图像。",
         };
-        let language = if question
+        let chinese = question
             .chars()
-            .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
-        {
+            .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
+        let language = if chinese {
             "本轮使用中文作答。"
         } else {
             "Answer this question in English, including display and speech."
@@ -317,15 +323,20 @@ impl Cloud {
             &ep.model
         };
         let mut body = json!({"model":model,"messages":messages,
-                          "response_format":{"type":"json_object"},"max_tokens":1200,"stream":true});
+                          "response_format":{"type":"json_object"},"max_tokens":ANSWER_TOKENS,"stream":true});
         if ep.official()? {
             body["thinking"] = json!({"type":"disabled"});
         }
-        let res = checked(self.post(Service::Chat)?.json(&body), "看题答疑").await?;
+        let res = checked(
+            self.post(Service::Chat)?.timeout(ANSWER_TIME).json(&body),
+            "看题答疑",
+        )
+        .await?;
         let mut stream = res.bytes_stream().eventsource();
         let mut pending = String::new();
         let mut done = false;
         let mut count = 0;
+        let mut cut = false;
         while let Some(event) = stream.next().await {
             let data = event?.data;
             if data == "[DONE]" {
@@ -334,6 +345,7 @@ impl Cloud {
             }
             let delta: Value = serde_json::from_str(&data)?;
             ensure!(delta.get("error").is_none(), "看题服务中断了本轮回答");
+            cut |= delta["choices"][0]["finish_reason"] == "length";
             if let Some(token) = delta["choices"][0]["delta"]["content"].as_str() {
                 pending.push_str(token);
                 if token.contains('}') {
@@ -350,8 +362,30 @@ impl Cloud {
             }
         }
         ensure!(done, "回答连接提前结束，请重试");
-        let answer: Answer = serde_json::from_str(&crate::reply_json::repair(&pending))
-            .context("模型未返回完整的字幕与朗读稿")?;
+        let parsed = serde_json::from_str::<Answer>(&crate::reply_json::repair(&pending));
+        if cut && parsed.is_err() {
+            // The reply hit the length limit mid-sentence: keep what was shown and say so.
+            crate::diag!(
+                "cloud",
+                "reply cut off at the length limit after {count} sentences"
+            );
+            ensure!(
+                count > 0,
+                "回答太长，超出了单次回答的长度上限，请把问题拆开问"
+            );
+            let notice = if chinese {
+                "回答太长，后面的内容没有说完。需要的话可以让我接着讲。"
+            } else {
+                "The answer was too long and got cut off. Ask me to continue if you need the rest."
+            };
+            let line = Line {
+                display: notice.into(),
+                speech: notice.into(),
+            };
+            tx.send(line).await?;
+            return Ok(());
+        }
+        let answer = parsed.context("模型未返回完整的字幕与朗读稿")?;
         ensure!(!answer.sentences.is_empty(), "模型返回了空回答");
         for line in answer.sentences.into_iter().skip(count).map(Line::tidy) {
             ensure!(
