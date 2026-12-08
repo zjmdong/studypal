@@ -113,11 +113,13 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
 /// that settings replace with the automatic one.
 #[tauri::command]
 pub fn tutor_profiles() -> Value {
+    // A Windows checkout may give the files CRLF line breaks; the settings field uses LF.
+    let text = |prompt: &str| prompt.trim().replace("\r\n", "\n");
     let profiles: Vec<_> = crate::cloud::TUTORS
         .iter()
-        .map(|(name, prompt)| json!({"name": name, "prompt": prompt.trim()}))
+        .map(|(name, prompt)| json!({"name": name, "prompt": text(prompt)}))
         .collect();
-    json!({"profiles": profiles, "legacy": [crate::cloud::LEGACY_TUTOR.trim()]})
+    json!({"profiles": profiles, "legacy": [text(crate::cloud::LEGACY_TUTOR)]})
 }
 
 #[tauri::command]

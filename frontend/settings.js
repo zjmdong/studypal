@@ -54,15 +54,31 @@ const legacyDefaults = {
   },
 };
 const builtinTutorNames = () => (window.builtinTutors || []).map((t) => t.name);
-// Settings saved before the built-in profiles: the old default prompt becomes the
-// automatic one, and the five single-style profiles are added once.
-function upgradeConfigs(configs, stored) {
-  if (stored.tutorProfiles >= 2) return configs;
-  const legacy = window.legacyTutorPrompts || [];
-  for (const config of configs) {
-    const old = legacy.find((p) => config.prompt.trim().startsWith(p));
-    if (old) config.prompt = window.defaultTutorPrompt + config.prompt.trim().slice(old.length);
+// Where `prompt` starts with `old`, ignoring spaces and line endings, the index just
+// after it; otherwise -1. Builds and edits may store different line breaks.
+function afterPrefix(prompt, old) {
+  const want = old.replace(/\s+/g, "");
+  let matched = 0, i = 0;
+  for (; i < prompt.length && matched < want.length; i++) {
+    if (/\s/.test(prompt[i])) continue;
+    if (prompt[i] !== want[matched]) return -1;
+    matched++;
   }
+  return matched === want.length ? i : -1;
+}
+// Settings saved before the built-in profiles. The old default prompt becomes the
+// automatic one on every launch, so a copy written back later is still replaced.
+// The five single-style profiles are added once, so deleting one sticks.
+function upgradeConfigs(configs, stored) {
+  for (const config of configs)
+    for (const old of window.legacyTutorPrompts || []) {
+      const end = afterPrefix(config.prompt, old);
+      if (end < 0) continue;
+      const rest = config.prompt.slice(end).trim();
+      config.prompt = window.defaultTutorPrompt + (rest ? "\n" + rest : "");
+      break;
+    }
+  if (stored.tutorProfiles >= 2) return configs;
   for (const tutor of window.builtinTutors || [])
     if (!configs.some((c) => c.name === tutor.name)) configs.push({ ...tutor });
   return configs;
