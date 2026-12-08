@@ -294,6 +294,10 @@ pub fn run() -> Result<()> {
             wake.reset();
         }
         was_muted = muted;
+        if muted && !recorder.recording() {
+            // StudyPal's own voice must not lead the next question.
+            recorder.forget();
+        }
         if !recorder.recording() {
             let source = if gesture.is_some() {
                 Some("gesture".to_owned())

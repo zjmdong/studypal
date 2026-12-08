@@ -559,6 +559,20 @@ fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
     {
         q = q[name.len()..].trim_matches(trim);
     }
+    // A question can also end with the name: "这一步怎么来的，小派？"
+    if let Some(name) = names
+        .iter()
+        .filter(|s| !s.is_empty() && q.len() > s.len())
+        .filter(|name| {
+            let cut = q.len() - name.len();
+            q.is_char_boundary(cut)
+                && q[cut..].eq_ignore_ascii_case(name)
+                && !(name.is_ascii() && q.as_bytes()[cut - 1].is_ascii_alphabetic())
+        })
+        .max_by_key(|s| s.len())
+    {
+        q = q[..q.len() - name.len()].trim_matches(trim);
+    }
     q
 }
 
@@ -626,13 +640,23 @@ mod tests {
         assert_eq!(unsay_wake_words("Hey pal here, look", &words), "here, look");
     }
     #[test]
-    fn remove_wake_only_at_start() {
+    fn remove_wake_at_either_end() {
         let names = ["小派", "Hey Pal", "小派同学", "Hi"].map(str::to_owned);
         assert_eq!(strip_wake("小派同学，这一步？", &names), "这一步");
         assert_eq!(strip_wake("History?", &names), "History");
         assert_eq!(strip_wake("Hey pal, why?", &names), "why");
         assert_eq!(strip_wake("小派！", &names), "");
         assert_eq!(strip_wake("为什么？", &names), "为什么");
+        assert_eq!(
+            strip_wake("这一步怎么来的，小派？", &names),
+            "这一步怎么来的"
+        );
+        assert_eq!(
+            strip_wake("Why is this true, hey pal?", &names),
+            "Why is this true"
+        );
+        assert_eq!(strip_wake("Is it Yeti", &names), "Is it Yeti");
+        assert_eq!(strip_wake("小派讲的小派", &names), "讲的");
     }
     #[test]
     fn stream_only_complete_sentences() {

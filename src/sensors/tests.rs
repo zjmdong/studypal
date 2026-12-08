@@ -216,9 +216,17 @@ fn noisy_question(voice: &[f32], noise_db: f32) -> (Vec<f32>, f64, f64) {
     }
     let end = (x.len() - 2400) as f64 / rate;
     x.resize(x.len() + 16000 * 12, 0.);
-    // Pink noise (Paul Kellet's filter) from a fixed linear congruential generator.
+    let noise = pink(x.len(), noise_db);
+    for (s, n) in x.iter_mut().zip(noise) {
+        *s += n;
+    }
+    (x, start, end)
+}
+// Pink noise (Paul Kellet's filter) from a fixed linear congruential generator, the given
+// number of dB below a 0.05 RMS voice.
+fn pink(len: usize, below_voice_db: f32) -> Vec<f32> {
     let (mut seed, mut b) = (1u32, [0f32; 3]);
-    let pink: Vec<f32> = (0..x.len())
+    let pink: Vec<f32> = (0..len)
         .map(|_| {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.;
@@ -229,11 +237,8 @@ fn noisy_question(voice: &[f32], noise_db: f32) -> (Vec<f32>, f64, f64) {
         })
         .collect();
     let power = (pink.iter().map(|v| v * v).sum::<f32>() / pink.len() as f32).sqrt();
-    let level = 0.05 * 10f32.powf(-noise_db / 20.) / power;
-    for (s, n) in x.iter_mut().zip(&pink) {
-        *s += n * level;
-    }
-    (x, start, end)
+    let level = 0.05 * 10f32.powf(-below_voice_db / 20.) / power;
+    pink.into_iter().map(|n| n * level).collect()
 }
 
 fn sample_voice() -> anyhow::Result<Vec<f32>> {
@@ -262,6 +267,83 @@ fn stops_soon_after_speech_in_steady_noise() -> anyhow::Result<()> {
     let stopped = record(&mut audio::Recorder::new(), &x, start - 0.3)?.expect("utterance");
     assert!(
         (end + 0.3..end + 1.2).contains(&stopped),
+        "stopped {:.2}s after speech",
+        stopped - end
+    );
+    Ok(())
+}
+fn quiet_room(len: usize) -> Vec<f32> {
+    pink(len, 25.)
+}
+fn voice_burst(voice: &[f32], gain: f32) -> Vec<f32> {
+    let voice = &voice[1120..9600];
+    let rms = (voice.iter().map(|v| v * v).sum::<f32>() / voice.len() as f32).sqrt();
+    voice.iter().map(|v| v / rms * gain).collect()
+}
+fn mix(base: &mut [f32], at: f64, part: &[f32]) {
+    let at = (at * 16000.) as usize;
+    for (s, v) in base[at..].iter_mut().zip(part) {
+        *s += v;
+    }
+}
+#[test]
+fn keeps_speech_that_ran_into_the_trigger() -> anyhow::Result<()> {
+    let voice = sample_voice()?;
+    let burst = voice_burst(&voice, 0.05);
+    let mut x = quiet_room(16000 * 12);
+    // Unrelated speech, a pause, then a question that starts 2.2 s before a pointing trigger.
+    mix(&mut x, 0.5, &burst);
+    for i in 0..5 {
+        mix(&mut x, 2.6 + i as f64 * 0.58, &burst);
+    }
+    let mut recorder = audio::Recorder::new();
+    let mut wav = None;
+    for (i, chunk) in x.as_chunks::<{ audio::BLOCK }>().0.iter().enumerate() {
+        let now = (i + 1) as f64 * audio::BLOCK as f64 / 16000.;
+        if (4.8..4.82).contains(&now) && !recorder.recording() {
+            recorder.arm(now, false);
+        }
+        if let Some(audio::Event::Utterance(data, _)) = recorder.feed(*chunk, now)? {
+            wav = Some((data, now));
+            break;
+        }
+    }
+    let (wav, stopped) = wav.expect("utterance");
+    // The clip must start shortly before 2.6 s: with the question's first word, without
+    // the speech before the pause.
+    let clip_start = stopped - (wav.len() - 44) as f64 / 32000.;
+    assert!(
+        (2.2..2.62).contains(&clip_start),
+        "clip starts at {clip_start:.2}s"
+    );
+    Ok(())
+}
+#[test]
+fn waits_through_breaths_and_short_openers() -> anyhow::Result<()> {
+    let voice = sample_voice()?;
+    let burst = voice_burst(&voice, 0.05);
+    let word = &burst[..4000];
+    let len = burst.len() as f64 / 16000.;
+    // An in-breath: broadband noise 14 dB below the voice.
+    let breath = pink(5600, 14.);
+    let mut x = quiet_room(16000 * 14);
+    // "嗯" then a 0.85 s pause, a question, then a 0.85 s pause with a breath that ends
+    // just before the next words.
+    mix(&mut x, 1.0, word);
+    let start = 1.25 + 0.85;
+    mix(&mut x, start, &burst);
+    mix(&mut x, start + len + 0.35, &breath);
+    let resume = start + len + 0.85;
+    mix(&mut x, resume, &burst);
+    let end = resume + len;
+    let stopped = record(&mut audio::Recorder::new(), &x, 0.9)?.expect("utterance");
+    assert!(
+        stopped > end,
+        "stopped {:.2}s before the speaker finished",
+        end - stopped
+    );
+    assert!(
+        stopped < end + 1.1,
         "stopped {:.2}s after speech",
         stopped - end
     );
