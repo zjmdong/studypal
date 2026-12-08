@@ -455,6 +455,11 @@ svg.ico {
   color: var(--sp-secondary);
   min-width: 65px;
 }
+.diagnostics {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--sp-divider);
+}
 .toast {
   pointer-events: none;
   position: fixed;

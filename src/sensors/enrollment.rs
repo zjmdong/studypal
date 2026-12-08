@@ -342,6 +342,11 @@ pub async fn train_wake_word(
     }
     let result = tokio::task::spawn_blocking(move || train(request, events, cancel)).await;
     state.0.lock().unwrap().take();
+    match &result {
+        Ok(Ok(_)) => crate::diag!("wake-training", "trained"),
+        Ok(Err(e)) => crate::diag!("wake-training", "not trained: {e:#}"),
+        Err(e) => crate::diag!("wake-training", "stopped: {e}"),
+    }
     result
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())

@@ -61,6 +61,56 @@ fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
     );
 }
 
+/// Logs what the sensors did, without the words, pictures or sound.
+fn log_sensor_event(data: &Value, stats_logged: &mut Option<std::time::Instant>) {
+    let kind = data["kind"].as_str().unwrap_or("");
+    match kind {
+        "ready" | "camera" => {
+            crate::diag!("sensors", "{kind} {}", data["name"].as_str().unwrap_or(""))
+        }
+        "camera_error" | "mic_error" | "error" => {
+            crate::diag!(
+                "sensors",
+                "{kind}: {}",
+                data["message"].as_str().unwrap_or("")
+            )
+        }
+        "camera_stats" => {
+            // Every two seconds from the camera; once a minute is enough here.
+            if stats_logged.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+                *stats_logged = Some(std::time::Instant::now());
+                crate::diag!(
+                    "camera",
+                    "{}x{} at {:.1} fps",
+                    data["width"],
+                    data["height"],
+                    data["fps"].as_f64().unwrap_or(0.)
+                );
+            }
+        }
+        "listening" => {
+            let wake = match data["wake"].as_str().unwrap_or("") {
+                how @ ("manual" | "follow" | "gesture" | "text") => how,
+                // The wake word itself may be a name the family chose.
+                _ => "keyword",
+            };
+            crate::diag!("voice", "listening ({wake})");
+        }
+        "utterance" => {
+            let bytes = data["wav"].as_str().map_or(0, str::len) * 3 / 4;
+            crate::diag!(
+                "voice",
+                "utterance {:.1}s, end detected after {} ms",
+                bytes.saturating_sub(44) as f64 / 32000.,
+                data["endpoint_ms"]
+            );
+        }
+        "typed" => crate::diag!("chat", "typed question"),
+        "empty" | "camera_off" | "mic_off" | "example" => crate::diag!("sensors", "{kind}"),
+        _ => {}
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct LiveOptions {
@@ -162,7 +212,23 @@ pub async fn start_session(
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::inherit());
+    .stderr(Stdio::piped());
+    crate::diag!(
+        "session",
+        "start: camera {} ({}, {}, style {}, exposure {}), microphone {}, camera {}, mic {}, speech {}, gesture wake {}, custom wake word {}, {} trained wake profiles",
+        if config.camera.is_empty() { "default" } else { &config.camera },
+        config.resolution,
+        config.whole_view,
+        config.image_style,
+        config.auto_exposure,
+        if config.microphone.is_empty() { "default" } else { &config.microphone },
+        if config.camera_off { "off" } else { "on" },
+        if config.mic_off { "off" } else { "on" },
+        if config.tts_off { "off" } else { "on" },
+        config.gesture_wake,
+        !config.custom_wake.trim().is_empty(),
+        config.wake_profiles.len()
+    );
     if config.camera_off {
         cmd.arg("--camera-off");
     }
@@ -182,7 +248,26 @@ pub async fn start_session(
             cmd.arg(flag).arg(value);
         }
     }
-    let child = cmd.spawn().map_err(|e| format!("采集进程启动失败：{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        crate::diag!("session", "sensors failed to start: {e}");
+        format!("采集进程启动失败：{e}")
+    })?;
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            // Library warnings and device errors. Capped so a noisy driver cannot flood the log.
+            let mut lines = BufReader::new(stderr).lines();
+            let mut count = 0;
+            while let Ok(Some(line)) = lines.next_line().await {
+                if count < 200 && !line.trim().is_empty() {
+                    crate::diag!("sensors-stderr", "{line}");
+                }
+                count += 1;
+            }
+            if count > 200 {
+                crate::diag!("sensors-stderr", "{} more lines not logged", count - 200);
+            }
+        });
+    }
     let (commands, rx) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let token = cancel.clone();
@@ -202,7 +287,10 @@ pub async fn start_session(
         )
         .await
         {
+            crate::diag!("session", "ended with error: {e:#}");
             notify(&app, id, 0, "fatal", json!({"message":e.to_string()}));
+        } else {
+            crate::diag!("session", "stopped");
         }
     });
     *lock = Some(Running {
@@ -304,6 +392,7 @@ async fn run(
     let mut page_id = 0;
     let mut typed_reply = false;
     let mut typed_files = std::collections::VecDeque::new();
+    let mut stats_logged = None;
     let result:Result<()> = async {
         loop {
             tokio::select! {
@@ -323,6 +412,7 @@ async fn run(
                     if command.action == "stop" {
                         jobs.abort_all();
                         turn += 1;
+                        crate::diag!("chat", "answer stopped by the person");
                         notify(app,id,turn,"stopped",json!({}));
                         continue;
                     }
@@ -344,13 +434,17 @@ async fn run(
                                 notify(app,id,turn,"complete",json!({}));
                             }
                             Ok(None) => {}
-                            Err(e) => notify(app,id,turn,"error",json!({"message":format!("{e:#}")})),
+                            Err(e) => {
+                                crate::diag!("chat", "answer failed: {e:#}");
+                                notify(app,id,turn,"error",json!({"message":format!("{e:#}")}))
+                            }
                         }
                     }
                 }
                 line = lines.next_line() => {
                     let line = line?.context("采集进程已退出")?;
                     let data:Value = serde_json::from_str(&line).context("无法读取采集事件")?;
+                    log_sensor_event(&data, &mut stats_logged);
                     match data["kind"].as_str().unwrap_or("") {
                         "error" => anyhow::bail!("{}",data["message"].as_str().unwrap_or("采集失败")),
                         "listening" => {

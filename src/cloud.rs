@@ -384,11 +384,24 @@ impl Cloud {
         let clock = Instant::now();
         let elapsed = || input.endpoint_ms + clock.elapsed().as_millis() as u64;
         event("stage", json!({"text":"正在转写"}));
-        let transcript = self.transcribe(input.wav).await?;
+        let transcript = self.transcribe(input.wav).await.inspect_err(|e| {
+            crate::diag!(
+                "cloud",
+                "transcription failed after {} ms: {e:#}",
+                clock.elapsed().as_millis()
+            )
+        })?;
+        crate::diag!(
+            "cloud",
+            "transcribed in {} ms ({} characters)",
+            clock.elapsed().as_millis(),
+            transcript.chars().count()
+        );
         event("transcript", json!({"text": transcript, "ms":elapsed()}));
         let question = strip_wake(&transcript, input.names);
         let last_answer = input.history.last().map_or("", |p| p.1.as_str());
         if question.is_empty() || echoes(question, last_answer) {
+            crate::diag!("cloud", "nothing to answer (empty or echo)");
             event("empty", json!({}));
             return Ok(None);
         }
@@ -423,8 +436,10 @@ impl Cloud {
         event("stage", json!({"text":"正在思考"}));
         let (tx, mut rx) = mpsc::channel::<Line>(4);
         let mut answer = String::new();
+        let first = std::sync::OnceLock::new();
         let consume = async {
             while let Some(line) = rx.recv().await {
+                first.get_or_init(|| clock.elapsed().as_millis());
                 let separator = if answer.ends_with(['.', '!', '?'])
                     && line.display.starts_with(|c: char| c.is_ascii_alphabetic())
                 {
@@ -456,7 +471,23 @@ impl Cloud {
             }
             Ok::<(), anyhow::Error>(())
         };
-        tokio::try_join!(self.answer(question, scene, history, tx), consume)?;
+        let result = tokio::try_join!(self.answer(question, scene, history, tx), consume);
+        let photos = usize::from(scene.page.is_some()) + scene.attachments.len();
+        match &result {
+            Ok(_) => crate::diag!(
+                "cloud",
+                "answered: first sentence {} ms, done {} ms, {} characters, {photos} images",
+                first.get().copied().unwrap_or_default(),
+                clock.elapsed().as_millis(),
+                answer.chars().count()
+            ),
+            Err(e) => crate::diag!(
+                "cloud",
+                "answer failed after {} ms: {e:#}",
+                clock.elapsed().as_millis()
+            ),
+        }
+        result?;
         Ok(answer)
     }
 }

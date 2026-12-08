@@ -143,7 +143,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 | **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
 | **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
 | **Software updates** | Automatic checks, preferred download source and manual update checks |
-| **About** | Version information |
+| **About** | Version information, and **Export diagnostic log** |
 
 ## Privacy and your data
 
@@ -176,6 +176,8 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | Installer blocked | SmartScreen → **More info → Run anyway** |
 
 Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your operating system version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
+
+To help the developer find the cause, choose **Settings → About → Export diagnostic log**. StudyPal saves a zip file in your Downloads folder and shows it in File Explorer or Finder; attach it to the issue. The log records only what each part of StudyPal did since it started (camera, microphone, wake word, cloud response times, updates and errors) and its CPU and memory use. It never contains your conversations, photos, recordings, wake words, names, service addresses or keys.
 
 ## Uninstall
 

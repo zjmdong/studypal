@@ -154,6 +154,14 @@ const english = {
   "训练「{phrase}」后，小派能更可靠地听出你的声音。":
     "After training “{phrase}”, StudyPal recognizes your voice more reliably.",
   "去训练": "Train now",
+  "导出诊断日志": "Export diagnostic log",
+  "只记录各模块的运行情况与 CPU、内存占用，不含对话内容、照片、录音和密钥。":
+    "Records only how each part of StudyPal ran and its CPU and memory use. No conversations, photos, recordings or keys.",
+  "诊断日志已导出": "Diagnostic log exported",
+  "文件已保存到“下载”文件夹并为你选中。遇到问题时，可以把这个 zip 文件发给开发者帮助排查。":
+    "The file is saved in your Downloads folder and selected for you. If something goes wrong, send this zip file to the developer to help find the cause.",
+  "无法导出诊断日志": "Couldn't export the diagnostic log",
+  "知道了": "OK",
   "第 {n} / 5 次": "Sample {n} of 5",
   "请说出这个词": "Say this phrase",
   "低头看着桌面，再说一次": "Look down at your desk and say it again",

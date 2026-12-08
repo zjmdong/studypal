@@ -3,6 +3,7 @@ mod chat;
 mod cloud;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
+mod diagnostics;
 mod math_speech;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
@@ -110,11 +111,16 @@ fn main() {
             credentials::save_service_key,
             chat::pdf_pages,
             chat::open_chat_link,
-            chat::check_service
+            chat::check_service,
+            diagnostics::diag_log,
+            diagnostics::export_diagnostics
         ])
         .build(context)
         .expect("StudyPal desktop")
         .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                diagnostics::init(app);
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Ready)
                 && std::env::args().nth(1).as_deref() != Some("--test-bundle-update")
@@ -128,6 +134,7 @@ fn main() {
                 });
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                diag!("app", "quit");
                 app.state::<sensors::enrollment::Recordings>().stop();
                 tauri::async_runtime::block_on(app.state::<session::Sessions>().close());
             }

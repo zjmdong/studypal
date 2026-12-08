@@ -36,6 +36,8 @@ opencv = {version = "0.102", default-features = false, features = ["imgproc", "i
 
 ort = {version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The updater uses reqwest 0.13. Set its redirect policy for loopback-only debug fixtures.
 [dependencies.updater-http]

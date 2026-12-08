@@ -131,7 +131,8 @@ function askChoice(title, detail, ok, cancel) {
   id("ask-label").textContent = tr(title);
   id("ask-detail").textContent = tr(detail);
   id("ask-ok").textContent = tr(ok);
-  id("ask-cancel").textContent = tr(cancel);
+  id("ask-cancel").textContent = cancel ? tr(cancel) : "";
+  id("ask-cancel").hidden = !cancel;
   return new Promise((resolve) => {
     let chosen = false;
     id("ask-cancel").onclick = () => dialog.close();
@@ -295,6 +296,7 @@ class PreferencesPanel {
     document
       .querySelectorAll("[data-tab]")
       .forEach((b) => (b.onclick = () => this.tab(b.dataset.tab)));
+    id("export-diagnostics").onclick = () => this.exportDiagnostics();
     for (const k of ["rate", "volume"])
       this.controls[k].oninput = () => this.rangeLabels();
     id("api-service").onchange = () => {
@@ -702,6 +704,39 @@ class PreferencesPanel {
     if (!model && this.draftApis[type].provider !== "deepseek")
       return tr("请填写模型名称。");
     return "";
+  }
+  // Settings that explain behaviour, never names, prompts, addresses or keys.
+  diagnosticSettings() {
+    const p = this.current;
+    const lines = [
+      `language ${p.language}, theme ${p.theme}, motion ${p.motion}`,
+      `camera ${p.camera || "default"}, view ${p.viewMode}, turn ${p.viewTurn}, image ${p.imageStyle}, auto exposure ${p.autoExposure}`,
+      `resolutions ${JSON.stringify(p.resolutions || {})}`,
+      `microphone ${p.microphone || "default"}`,
+      `speak ${p.speak}, follow-up ${p.followUp}, rate ${p.rate}, volume ${p.volume}`,
+      `custom wake word ${!!p.customWake.trim()}, trained wake profiles ${(p.wakeProfiles || []).length}`,
+      `tutor profiles ${p.configs.length}`,
+      `updates automatic ${p.updateAutomatic}, source ${p.updateSource}`,
+    ];
+    for (const type of apiTypes) {
+      const api = p.apis[type];
+      lines.push(`${type}: ${isOfficial(api.url) ? "official" : api.provider || "compatible"}, model ${api.model || "default"}`);
+    }
+    return lines.join("\n");
+  }
+  async exportDiagnostics() {
+    const button = id("export-diagnostics");
+    button.disabled = true;
+    try {
+      await invoke("export_diagnostics", { settings: this.diagnosticSettings() });
+      await askChoice("诊断日志已导出",
+        "文件已保存到“下载”文件夹并为你选中。遇到问题时，可以把这个 zip 文件发给开发者帮助排查。",
+        "知道了", "");
+    } catch (e) {
+      await askChoice("无法导出诊断日志", String(e), "知道了", "");
+    } finally {
+      button.disabled = false;
+    }
   }
   rangeLabels() {
     id("rate-value").textContent =
