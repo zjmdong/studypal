@@ -5,7 +5,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, Emitter, State,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -154,6 +157,7 @@ pub async fn start_session(
     zh: String,
     en: String,
     config: Option<LiveOptions>,
+    frames: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let mut lock = state.0.lock().await;
     if let Some(old) = lock.take() {
@@ -281,6 +285,7 @@ pub async fn start_session(
                 names,
                 config.history,
                 crate::cloud::speech_token(!config.tts_off),
+                frames,
             ),
             rx,
             token,
@@ -379,7 +384,12 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: (Vec<String>, Vec<Previous>, CancellationToken),
+    context: (
+        Vec<String>,
+        Vec<Previous>,
+        CancellationToken,
+        Channel<InvokeResponseBody>,
+    ),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
@@ -387,7 +397,7 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
-    let (names, mut history, mut speech) = context;
+    let (names, mut history, mut speech, frames) = context;
     history.drain(..history.len().saturating_sub(5));
     let mut page_id = 0;
     let mut typed_reply = false;
@@ -491,6 +501,17 @@ async fn run(
                                 let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names,speech:&speech};
                                 (tag, client.turn(input, |kind,data| notify(&handle,id,tag,kind,data)).await)
                             });
+                        }
+                        // Preview frames go to the page as raw JPEG bytes. As base64 text in
+                        // an event, each frame was copied several times inside the WebView,
+                        // which at 4K left gigabytes of garbage between collections.
+                        "preview" => {
+                            let image = data["image"].as_str().and_then(|url| url.split_once(","));
+                            if let Some((_, encoded)) = image {
+                                if let Ok(bytes) = STANDARD.decode(encoded) {
+                                    let _ = frames.send(InvokeResponseBody::Raw(bytes));
+                                }
+                            }
                         }
                         kind => notify(app,id,turn,kind,data.clone()),
                     }

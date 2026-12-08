@@ -33,7 +33,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ### Fixed
 
-- The interface no longer grows by hundreds of megabytes while the camera preview is shown. Each preview frame is drawn and released instead of being kept in the browser's image cache.
+- The interface no longer grows to gigabytes while the camera preview is shown. Preview frames reach it as raw image data and are drawn and released, instead of being copied several times as text and kept in the browser's image cache. With a 4000×3000 camera it stays at about 270 MB.
 - Reading a long answer aloud no longer stutters, crackles and then falls silent. Speech that arrives ahead of time waits in memory, and only a few seconds at a time are handed to the audio system.
 - Long answers, such as a list of many formulas, no longer fail with an incomplete-reply error. Answers can be about six times longer, keep streaming in while earlier sentences are spoken, and one that still reaches the limit keeps what was already shown and says it was cut off.
 - Formulas that rendered as raw LaTeX now render correctly.

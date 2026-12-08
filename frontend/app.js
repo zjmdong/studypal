@@ -102,7 +102,10 @@ async function drawPreview() {
       generation = previewGeneration;
     previewNext = null;
     try {
-      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      const bytes =
+        typeof url === "string"
+          ? Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0))
+          : url;
       const frame = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
       const el = id("camera-video");
       if (generation === previewGeneration) {
@@ -454,11 +457,19 @@ function restartLive(cameraOff = false, micOff = false) {
     if (session !== tag) return;
     config.history = await pairs();
     if (session !== tag) return;
+    // Camera preview frames arrive as raw JPEG bytes.
+    const frames = new Channel();
+    frames.onmessage = (frame) => {
+      if (session !== tag || slots.camera.state !== "on") return;
+      showPreview(frame);
+      if (id("camera-empty").hidden === false) renderDevices();
+    };
     await invoke("start_session", {
       id: tag,
       zh: prefs.zh,
       en: prefs.en,
       config,
+      frames,
     });
   }).catch((err) => {
     if (session === tag) {
