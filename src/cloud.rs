@@ -230,9 +230,12 @@ async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
 }
 
 /// Room for a long reply: every sentence is written twice, as text and as speech.
-const ANSWER_TOKENS: u32 = 4096;
+/// Only a ceiling: the model stops when its answer is done. 8192 is the most that
+/// common OpenAI-compatible services accept; one that allows less is retried with
+/// its own default.
+const ANSWER_TOKENS: u32 = 8192;
 /// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
-const ANSWER_TIME: Duration = Duration::from_secs(180);
+const ANSWER_TIME: Duration = Duration::from_secs(300);
 
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
@@ -327,11 +330,30 @@ impl Cloud {
         if ep.official()? {
             body["thinking"] = json!({"type":"disabled"});
         }
-        let res = checked(
-            self.post(Service::Chat)?.timeout(ANSWER_TIME).json(&body),
-            "看题答疑",
-        )
-        .await?;
+        let send = |body: &Value| -> Result<_> {
+            Ok(self
+                .post(Service::Chat)?
+                .timeout(ANSWER_TIME)
+                .json(body)
+                .send())
+        };
+        let mut res = send(&body)?.await.context("看题答疑连接失败")?;
+        if res.status() == reqwest::StatusCode::BAD_REQUEST {
+            // A service with a lower output limit rejects the ceiling: use its default.
+            let reason = res.text().await.unwrap_or_default();
+            ensure!(reason.contains("token"), "看题答疑返回 HTTP 400");
+            crate::diag!(
+                "cloud",
+                "output limit rejected; retrying with the service default"
+            );
+            body.as_object_mut().map(|b| b.remove("max_tokens"));
+            res = send(&body)?.await.context("看题答疑连接失败")?;
+        }
+        ensure!(
+            res.status().is_success(),
+            "看题答疑返回 HTTP {}",
+            res.status().as_u16()
+        );
         let mut stream = res.bytes_stream().eventsource();
         let mut pending = String::new();
         let mut done = false;
@@ -479,7 +501,10 @@ impl Cloud {
         let clock = Instant::now();
         let elapsed = || offset + clock.elapsed().as_millis() as u64;
         event("stage", json!({"text":"正在思考"}));
-        let (tx, mut rx) = mpsc::channel::<Line>(4);
+        // Room for every sentence of a long answer: the reply keeps streaming in while
+        // earlier sentences are spoken, instead of pausing the connection until it
+        // times out.
+        let (tx, mut rx) = mpsc::channel::<Line>(1024);
         let mut answer = String::new();
         let first = std::sync::OnceLock::new();
         let mut after_block = false;
