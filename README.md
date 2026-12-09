@@ -25,8 +25,8 @@ A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 
 <br>
 
-<!-- Keep "www." in these links: GitHub turns plain github.com video links into an embedded player. -->
-<a href="https://www.github.com/user-attachments/assets/e3cca3bb-d355-4327-bf63-a71bd2b93036"><img src="docs/assets/promo-en.gif" alt="StudyPal promo highlights. Click to watch the full video" width="880"></a>
+<!-- Keep "www." and <picture>: without them GitHub swaps the link for an embedded player and takes over clicks on the GIF. -->
+<a href="https://www.github.com/user-attachments/assets/e3cca3bb-d355-4327-bf63-a71bd2b93036"><picture><img src="docs/assets/promo-en.gif" alt="StudyPal promo highlights. Click to watch the full video" width="880"></picture></a>
 
 <a href="https://www.github.com/user-attachments/assets/e3cca3bb-d355-4327-bf63-a71bd2b93036"><b>▶ Watch the full video (57 s, with sound)</b></a>
 
