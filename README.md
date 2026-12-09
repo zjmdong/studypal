@@ -25,7 +25,7 @@ A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 
 <br>
 
-<img src="docs/assets/demo-en.gif" alt="StudyPal demo: pointing at a graph on paper and asking out loud, then asking about a worksheet photo" width="880">
+<video src="https://github.com/user-attachments/assets/e3cca3bb-d355-4327-bf63-a71bd2b93036" controls width="880"></video>
 
 </div>
 
