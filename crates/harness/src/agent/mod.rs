@@ -1,0 +1,3 @@
+//! The agent: the turn loop and what it reports (harness.md §5, §8).
+
+pub mod events;
