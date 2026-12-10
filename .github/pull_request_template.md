@@ -15,7 +15,7 @@
 ## Checklist · 检查清单
 
 - [ ] UI strings have both Chinese and English · 界面文字已提供中英文
-- [ ] Docs updated if behaviour or setup changed · 行为或安装有变化时已更新文档
+- [ ] Task PRs leave README, docs/, and CHANGELOG.md unchanged. List any needed updates in the PR description for the maintainer to make after the feature is complete. · 任务 PR 不改 README、docs/ 和 CHANGELOG.md。需要更新的文档已列在 PR 描述中，由维护者在功能完成后统一更新。
 - [ ] No keys, personal data or recordings included · 未包含密钥、个人信息或录音录像
 - [ ] No server addresses, keys, prices or other private service details · 本 PR 不含服务器地址、密钥、价格等私有信息
 - [ ] Screenshots attached for UI changes · 界面改动已附截图

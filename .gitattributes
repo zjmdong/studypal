@@ -1,0 +1,2 @@
+src/tutors/*.txt text eol=lf
+crates/harness/src/modules/tutor/prompts/*.txt text eol=lf
