@@ -1,11 +1,13 @@
 //! Tests of the model interface against recorded (fake) responses in tests/fixtures/llm
 //! and the 0.2.0 request baseline in the repository's tests/fixtures/baseline-0.2.0.
 
+mod common;
+
 use futures_util::stream::{self, StreamExt};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashSet;
 use std::convert::Infallible;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use studypal_harness::llm;
@@ -328,88 +330,12 @@ fn output_limit_rejection_matches_0_2_0() {
 
 // ---- requests ----
 
-fn baseline_folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/baseline-0.2.0")
-}
-
-/// Reads a recorded 0.2.0 request body back into a [`ChatRequest`].
-fn request_from_body(body: &Value) -> (ChatRequest, Wire) {
-    let messages = body["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| match m["role"].as_str().unwrap() {
-            "system" => Message::System(m["content"].as_str().unwrap().into()),
-            "assistant" => Message::Assistant {
-                content: Some(m["content"].as_str().unwrap().into()),
-                tool_calls: Vec::new(),
-            },
-            "user" => Message::User(match &m["content"] {
-                Value::String(s) => Content::Text(s.clone()),
-                Value::Array(parts) => Content::Parts(
-                    parts
-                        .iter()
-                        .map(|p| match p["type"].as_str().unwrap() {
-                            "text" => Part::Text(p["text"].as_str().unwrap().into()),
-                            "image_url" => {
-                                Part::Image(p["image_url"]["url"].as_str().unwrap().into())
-                            }
-                            other => panic!("unexpected part {other}"),
-                        })
-                        .collect(),
-                ),
-                other => panic!("unexpected content {other}"),
-            }),
-            other => panic!("unexpected role {other}"),
-        })
-        .collect();
-    assert_eq!(body["stream"], json!(true));
-    let thinking = body.get("thinking").is_some();
-    if thinking {
-        assert_eq!(body["thinking"], json!({"type": "disabled"}));
-    }
-    let request = ChatRequest {
-        model: body["model"].as_str().unwrap().into(),
-        messages,
-        tools: Vec::new(),
-        tool_choice: ToolChoice::Auto,
-        response_format: (body["response_format"] == json!({"type": "json_object"}))
-            .then_some(ResponseFormat::JsonObject),
-        max_output: body["max_tokens"].as_u64().map(|n| n as u32),
-        reasoning: if thinking {
-            Reasoning::Off
-        } else {
-            Reasoning::Default
-        },
-        purpose: Purpose::Chat,
-        request_id: new_request_id(),
-    };
-    let wire = Wire {
-        reasoning: if thinking {
-            ReasoningField::Thinking
-        } else {
-            ReasoningField::None
-        },
-        include_usage: false,
-    };
-    (request, wire)
-}
-
 #[test]
 fn the_types_express_every_0_2_0_request_byte_for_byte() {
-    let mut count = 0;
-    for entry in std::fs::read_dir(baseline_folder()).unwrap() {
-        let path = entry.unwrap().path();
-        if !path.to_string_lossy().ends_with(".request.json") {
-            continue;
-        }
-        let recorded = std::fs::read(&path).unwrap();
-        let (request, wire) = request_from_body(&serde_json::from_slice(&recorded).unwrap());
-        let sent = serde_json::to_vec(&request.body(&wire)).unwrap();
-        assert!(sent == recorded, "{} differs", path.display());
-        count += 1;
+    for case in common::baselines() {
+        let sent = serde_json::to_vec(&case.request.body(&case.wire)).unwrap();
+        assert!(sent == case.bytes, "{} differs", case.name);
     }
-    assert_eq!(count, 23, "every recorded 0.2.0 request is covered");
 }
 
 #[test]
