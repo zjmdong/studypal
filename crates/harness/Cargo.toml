@@ -28,14 +28,14 @@ regex = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.65", default-features = false }
 # The same version and TLS setup as the app, so the workspace builds one reqwest.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "json", "multipart", "stream"] }
 rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 tokio-util = "0.7"
-uuid = { version = "1", features = ["v7"] }
+uuid = { version = "1", features = ["v4", "v7"] }
 
 [dev-dependencies]
 # The integration tests use the test tools.

@@ -1,162 +1,16 @@
 //! Speech synthesis against a local mock server (H-72): each service's address, sign-in,
 //! request body and audio parsing, the errors, the queue and interruption.
 
+mod mock_http;
+
 use base64::{engine::general_purpose::STANDARD, Engine};
+use mock_http::{endpoint, nowhere, Reply, Server, KEY};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use studypal_harness::channels::endpoint::{Endpoint, Provider};
 use studypal_harness::channels::speech::{SpeechQueue, Spoken, Synthesizer};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
-
-const KEY: &str = "fake-speech-key-for-tests";
-
-#[derive(Clone)]
-struct Reply {
-    status: u16,
-    content_type: &'static str,
-    chunks: Vec<Vec<u8>>,
-    pause: Duration,
-    /// Keep sending the last chunk forever.
-    endless: bool,
-}
-
-impl Reply {
-    fn ok(content_type: &'static str, chunks: Vec<Vec<u8>>) -> Self {
-        Self {
-            status: 200,
-            content_type,
-            chunks,
-            pause: Duration::ZERO,
-            endless: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Seen {
-    path: String,
-    headers: Vec<(String, String)>,
-    body: Value,
-}
-
-impl Seen {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-struct Server {
-    url: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
-}
-
-impl Server {
-    async fn start(reply: Reply) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                let (reply, log) = (reply.clone(), log.clone());
-                tokio::spawn(async move { answer(socket, reply, log).await });
-            }
-        });
-        Self { url, seen }
-    }
-
-    fn seen(&self) -> Vec<Seen> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-async fn answer(mut socket: TcpStream, reply: Reply, log: Arc<Mutex<Vec<Seen>>>) {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 8192];
-    let head_end = loop {
-        let n = socket.read(&mut buf).await.unwrap_or(0);
-        if n == 0 {
-            return;
-        }
-        data.extend_from_slice(&buf[..n]);
-        if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at;
-        }
-    };
-    let head = String::from_utf8_lossy(&data[..head_end]).to_string();
-    let mut lines = head.split("\r\n");
-    let path = lines
-        .next()
-        .unwrap_or_default()
-        .split(' ')
-        .nth(1)
-        .unwrap_or_default()
-        .to_owned();
-    let headers: Vec<(String, String)> = lines
-        .filter_map(|l| l.split_once(':'))
-        .map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_owned()))
-        .collect();
-    let length: usize = headers
-        .iter()
-        .find(|(n, _)| n == "content-length")
-        .map(|(_, v)| v.parse().unwrap())
-        .unwrap_or(0);
-    let mut body = data[head_end + 4..].to_vec();
-    while body.len() < length {
-        let n = socket.read(&mut buf).await.unwrap_or(0);
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&buf[..n]);
-    }
-    log.lock().unwrap().push(Seen {
-        path,
-        headers,
-        body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-    });
-    let head = format!(
-        "HTTP/1.1 {} X\r\ncontent-type: {}\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
-        reply.status, reply.content_type
-    );
-    if socket.write_all(head.as_bytes()).await.is_err() {
-        return;
-    }
-    let mut chunks = reply.chunks.clone().into_iter().peekable();
-    while let Some(chunk) = chunks.next() {
-        let last = chunks.peek().is_none();
-        loop {
-            let frame = [
-                format!("{:x}\r\n", chunk.len()).into_bytes(),
-                chunk.clone(),
-                b"\r\n".to_vec(),
-            ]
-            .concat();
-            if socket.write_all(&frame).await.is_err() {
-                return;
-            }
-            tokio::time::sleep(reply.pause).await;
-            if !(last && reply.endless) {
-                break;
-            }
-        }
-    }
-    let _ = socket.write_all(b"0\r\n\r\n").await;
-}
-
-fn endpoint(server: &Server, provider: Option<Provider>, path: &str, model: &str) -> Endpoint {
-    Endpoint {
-        provider,
-        url: format!("{}{path}", server.url),
-        model: model.into(),
-        key: KEY.into(),
-    }
-}
 
 async fn speak(ep: Endpoint, voice: &str) -> anyhow::Result<Vec<u8>> {
     let mut audio = Vec::new();
@@ -357,16 +211,7 @@ async fn errors_say_what_went_wrong_without_the_key() {
             .unwrap_err(),
         "播报音频为空或不完整",
     );
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
-    let gone = Endpoint {
-        url: format!("http://127.0.0.1:{port}"),
-        key: KEY.into(),
-        ..Default::default()
-    };
-    check(speak(gone, "").await.unwrap_err(), "语音合成连接失败");
+    check(speak(nowhere(), "").await.unwrap_err(), "语音合成连接失败");
     for e in errors {
         assert!(!e.contains(KEY), "{e}");
     }

@@ -3,17 +3,18 @@ mod baseline;
 #[cfg(test)]
 mod golden;
 mod speech;
-use crate::options::{Endpoint, Options, Service, SpeechProvider};
+use crate::options::{Endpoint, Options, SpeechProvider};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use studypal_harness::channels::endpoint as harness_endpoint;
+use studypal_harness::channels::listen::{self, Transcriber};
 use studypal_harness::channels::output::{Captions, ReplyEnd, ReplyProcessor, Sentences};
 use studypal_harness::channels::speech::{spoken_text, SpeechQueue, Synthesizer};
 use tokio::sync::mpsc;
@@ -120,8 +121,8 @@ impl LiveHistory {
     }
 }
 
-// Cutting the reply into sentences, and speaking them, live in the harness (output and
-// speech channels).
+// Hearing the question, cutting the reply into sentences and speaking them live in the
+// harness (listen, output and speech channels).
 pub use studypal_harness::channels::output::Line;
 
 #[derive(Clone)]
@@ -129,11 +130,12 @@ pub struct Cloud {
     http: Client,
     key: String,
     options: Options,
+    listen: Transcriber,
     speech: Arc<SpeechQueue>,
 }
 
-/// The speech service as the harness takes it: the key to use, with the project's
-/// DeepSeek key standing in for an empty one on DeepSeek's own address.
+/// A speech service (recognition or synthesis) as the harness takes it: the key to use,
+/// with the project's DeepSeek key standing in for an empty one on DeepSeek's own address.
 fn speech_endpoint(ep: &Endpoint, fallback: &str) -> harness_endpoint::Endpoint {
     use harness_endpoint::Provider;
     let provider = ep.provider.map(|p| match p {
@@ -225,19 +227,6 @@ fn development_key(root: &std::path::Path) -> Option<String> {
         })
 }
 
-async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
-    let res = req
-        .send()
-        .await
-        .with_context(|| format!("{stage}连接失败"))?;
-    ensure!(
-        res.status().is_success(),
-        "{stage}返回 HTTP {}",
-        res.status().as_u16()
-    );
-    Ok(res)
-}
-
 /// Room for a long reply: every sentence is written twice, as text and as speech.
 /// Only a ceiling: the model stops when its answer is done. 8192 is the most that
 /// common OpenAI-compatible services accept; one that allows less is retried with
@@ -306,20 +295,18 @@ impl Cloud {
             speech_endpoint(&options.apis.tts, &key),
             options.voice.clone(),
         );
+        let listen = Transcriber::new(http.clone(), speech_endpoint(&options.apis.asr, &key));
         Ok(Self {
             key,
             options,
             http,
+            listen,
             speech: Arc::new(SpeechQueue::new(voice)),
         })
     }
 
-    fn post(&self, service: Service) -> Result<RequestBuilder> {
-        let ep = match service {
-            Service::Chat => &self.options.apis.chat,
-            Service::Asr => &self.options.apis.asr,
-        };
-        ep.request(&self.http, &self.key, service)
+    fn post(&self) -> Result<RequestBuilder> {
+        self.options.apis.chat.request(&self.http, &self.key)
     }
 
     async fn answer(
@@ -331,13 +318,8 @@ impl Cloud {
     ) -> Result<()> {
         let mut body = chat_request(&self.options, question, scene, history)?;
         let chinese = asks_in_chinese(question);
-        let send = |body: &Value| -> Result<_> {
-            Ok(self
-                .post(Service::Chat)?
-                .timeout(ANSWER_TIME)
-                .json(body)
-                .send())
-        };
+        let send =
+            |body: &Value| -> Result<_> { Ok(self.post()?.timeout(ANSWER_TIME).json(body).send()) };
         let mut res = send(&body)?.await.context("看题答疑连接失败")?;
         if res.status() == reqwest::StatusCode::BAD_REQUEST {
             // A service with a lower output limit rejects the ceiling: use its default.
@@ -443,13 +425,12 @@ impl Cloud {
             transcript.chars().count()
         );
         event("transcript", json!({"text": transcript, "ms":elapsed()}));
-        let question = strip_wake(&transcript, input.names);
         let last_answer = input.history.last().map_or("", |p| p.1.as_str());
-        if question.is_empty() || echoes(question, last_answer) {
+        let Some(question) = listen::question(&transcript, input.names, last_answer) else {
             crate::diag!("cloud", "nothing to answer (empty or echo)");
             event("empty", json!({}));
             return Ok(None);
-        }
+        };
         let answer = self
             .reply(
                 question,
@@ -535,60 +516,6 @@ pub struct Turn<'a> {
     pub endpoint_ms: u64,
     pub history: &'a [Previous],
     pub names: &'a [String],
-}
-
-fn letters(text: &str) -> Vec<char> {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// Whether a transcript is StudyPal's own previous reply picked up by the microphone.
-fn echoes(question: &str, answer: &str) -> bool {
-    let (q, a) = (letters(question), letters(answer));
-    if q.len() < 6 || a.is_empty() {
-        return false;
-    }
-    let pairs: std::collections::HashSet<_> = a.windows(2).collect();
-    let found = q.windows(2).filter(|w| pairs.contains(w)).count();
-    // Transcription changes some words ("3" heard as "三"), so most, not all, must match.
-    found * 10 >= (q.len() - 1) * 6
-}
-
-fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
-    let trim = |c: char| c.is_whitespace() || "，。！？、,.!?：:".contains(c);
-    let mut q = text.trim_matches(trim);
-    if let Some(name) = names
-        .iter()
-        .filter(|s| !s.is_empty())
-        .filter(|name| {
-            q.get(..name.len())
-                .is_some_and(|s| s.eq_ignore_ascii_case(name))
-                && !(name.is_ascii()
-                    && q.as_bytes()
-                        .get(name.len())
-                        .is_some_and(u8::is_ascii_alphabetic))
-        })
-        .max_by_key(|s| s.len())
-    {
-        q = q[name.len()..].trim_matches(trim);
-    }
-    // A question can also end with the name: "这一步怎么来的，小派？"
-    if let Some(name) = names
-        .iter()
-        .filter(|s| !s.is_empty() && q.len() > s.len())
-        .filter(|name| {
-            let cut = q.len() - name.len();
-            q.is_char_boundary(cut)
-                && q[cut..].eq_ignore_ascii_case(name)
-                && !(name.is_ascii() && q.as_bytes()[cut - 1].is_ascii_alphabetic())
-        })
-        .max_by_key(|s| s.len())
-    {
-        q = q[..q.len() - name.len()].trim_matches(trim);
-    }
-    q
 }
 
 #[cfg(test)]
@@ -686,32 +613,5 @@ mod tests {
             }
         }
         Ok(())
-    }
-    #[test]
-    fn own_voice_is_not_a_question() {
-        let answer = "小派觉得这一步要先移项，把 3 移到右边。";
-        assert!(echoes("小派觉得这一步要先移项", answer));
-        assert!(echoes("这一步要先移像，把三移到右边", answer));
-        assert!(!echoes("为什么要先移项呢，我没听懂", answer));
-        assert!(!echoes("移项", answer));
-    }
-    #[test]
-    fn remove_wake_at_either_end() {
-        let names = ["小派", "Hey Pal", "小派同学", "Hi"].map(str::to_owned);
-        assert_eq!(strip_wake("小派同学，这一步？", &names), "这一步");
-        assert_eq!(strip_wake("History?", &names), "History");
-        assert_eq!(strip_wake("Hey pal, why?", &names), "why");
-        assert_eq!(strip_wake("小派！", &names), "");
-        assert_eq!(strip_wake("为什么？", &names), "为什么");
-        assert_eq!(
-            strip_wake("这一步怎么来的，小派？", &names),
-            "这一步怎么来的"
-        );
-        assert_eq!(
-            strip_wake("Why is this true, hey pal?", &names),
-            "Why is this true"
-        );
-        assert_eq!(strip_wake("Is it Yeti", &names), "Is it Yeti");
-        assert_eq!(strip_wake("小派讲的小派", &names), "讲的");
     }
 }

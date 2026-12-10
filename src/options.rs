@@ -39,12 +39,6 @@ pub struct Options {
     /// The wake words in use. Replies must not say them aloud.
     pub wake_words: Vec<String>,
 }
-#[derive(Clone, Copy)]
-pub enum Service {
-    Chat,
-    Asr,
-}
-
 impl Endpoint {
     pub fn base(&self) -> Result<Url> {
         let raw = if self.url.is_empty() {
@@ -71,52 +65,18 @@ impl Endpoint {
         let url = self.base()?;
         Ok(url.origin().ascii_serialization() == "https://api.deepseek.com")
     }
-    pub fn request(
-        &self,
-        http: &reqwest::Client,
-        fallback: &str,
-        kind: Service,
-    ) -> Result<RequestBuilder> {
-        let provider = match kind {
-            Service::Chat => SpeechProvider::Compatible,
-            _ => self.speech_provider()?,
-        };
-        let path = match (kind, provider) {
-            (Service::Chat, _) | (Service::Asr, SpeechProvider::Bailian) => "chat/completions",
-            (Service::Asr, SpeechProvider::Deepseek) => "v1/tools/asr",
-            (Service::Asr, SpeechProvider::Doubao) => "api/v3/auc/bigmodel/recognize/flash",
-            (Service::Asr, _) => "audio/transcriptions",
-        };
-        self.post_path(http, fallback, provider, path)
-    }
-
-    pub fn speech_provider(&self) -> Result<SpeechProvider> {
-        Ok(match self.provider {
-            Some(p) => p,
-            None if self.official()? => SpeechProvider::Deepseek,
-            None => SpeechProvider::Compatible,
-        })
-    }
-
-    pub fn post_path(
-        &self,
-        http: &reqwest::Client,
-        fallback: &str,
-        provider: SpeechProvider,
-        path: &str,
-    ) -> Result<RequestBuilder> {
+    /// A chat request to this service: `chat/completions` under the base address, with
+    /// the project's DeepSeek key standing in for an empty one on DeepSeek's own address.
+    /// Recognition and synthesis are in the harness (listen and speech channels).
+    pub fn request(&self, http: &reqwest::Client, fallback: &str) -> Result<RequestBuilder> {
+        const PATH: &str = "chat/completions";
         let base = self.base()?;
         let official = base.origin().ascii_serialization() == "https://api.deepseek.com";
         let base = base.as_str().trim_end_matches('/');
-        let prefix = if path.starts_with("v1/tools/") {
-            base.strip_suffix("/v1").unwrap_or(base)
-        } else {
-            base
-        };
-        let target = if base.ends_with(&format!("/{path}")) {
+        let target = if base.ends_with(&format!("/{PATH}")) {
             base.to_owned()
         } else {
-            format!("{prefix}/{path}")
+            format!("{base}/{PATH}")
         };
         let req = http.post(target);
         let key = if self.key.is_empty() && official {
@@ -125,10 +85,7 @@ impl Endpoint {
             &self.key
         };
         ensure!(!official || !key.is_empty(), "请配置 DeepSeek API Key");
-        Ok(if provider == SpeechProvider::Doubao {
-            ensure!(!key.is_empty(), "请填写豆包语音 API Key");
-            req.header("X-Api-Key", key)
-        } else if key.is_empty() {
+        Ok(if key.is_empty() {
             req
         } else {
             req.bearer_auth(key)
@@ -145,25 +102,25 @@ mod tests {
             ..Default::default()
         };
         let request = ep
-            .request(&reqwest::Client::new(), "private", Service::Asr)
+            .request(&reqwest::Client::new(), "private")
             .unwrap()
             .build()
             .unwrap();
         assert!(request.headers().get("authorization").is_none());
         assert_eq!(
             request.url().as_str(),
-            "http://localhost:5432/v1/audio/transcriptions"
+            "http://localhost:5432/v1/chat/completions"
         );
         let ep = Endpoint {
-            url: "https://api.deepseek.com/v1".into(),
+            url: "https://api.deepseek.com/v1/chat/completions".into(),
             ..Default::default()
         };
         let req = ep
-            .request(&reqwest::Client::new(), "private", Service::Asr)
+            .request(&reqwest::Client::new(), "private")
             .unwrap()
             .build()
             .unwrap();
-        assert_eq!(req.url().path(), "/v1/tools/asr");
-        assert!(req.headers().contains_key("authorization"));
+        assert_eq!(req.url().path(), "/v1/chat/completions");
+        assert_eq!(req.headers()["authorization"], "Bearer private");
     }
 }
