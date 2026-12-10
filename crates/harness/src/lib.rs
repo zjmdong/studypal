@@ -10,7 +10,7 @@ pub mod llm;
 pub mod registry;
 pub mod runtime;
 pub mod store;
-#[cfg(any(test, feature = "testing"))]
+#[cfg(any(debug_assertions, test, feature = "testing"))]
 pub mod testing;
 
 /// The harness version, for diagnostics.

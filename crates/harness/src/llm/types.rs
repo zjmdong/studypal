@@ -205,7 +205,7 @@ impl ChatRequest {
 }
 
 impl Message {
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         match self {
             Message::System(text) => json!({"role": "system", "content": text}),
             Message::User(Content::Text(text)) => json!({"role": "user", "content": text}),

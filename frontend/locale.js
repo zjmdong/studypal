@@ -1,6 +1,15 @@
 "use strict";
 
 const english = {
+  开发者面板: "Developer panel", 运行演示回合: "Run demo turn", 回合记录: "Turn history",
+  导出本轮: "Export turn", "已导出到 {path}": "Exported to {path}", 暂无回合记录: "No turns recorded yet",
+  无记录: "No entries", 首字: "First token", 总耗时: "Total time", "输入 / 缓存 / 输出": "Input / cached / output",
+  上下文账本: "Context ledger", 上下文块: "Context block", 条目: "Entries", 稳定前缀: "Stable prefix",
+  项目与档案: "Project and profile", 召回: "Recall", 检查点: "Checkpoint", 最近回合: "Recent turns", 场景: "Scene",
+  本轮输入: "Current input", 已发送的消息: "Messages sent", 工具调用和结果: "Tool calls and results",
+  压缩记录: "Compactions", 进行中: "In progress", 已完成: "Completed", 已取消: "Canceled", 失败: "Failed", 错误: "Errors",
+  找不到该回合: "Turn unavailable", 导出失败: "Export failed", 找不到下载目录: "Downloads folder unavailable",
+  开发者模式已关闭: "Developer mode is off", 演示回合失败: "Demo turn failed",
   "无法打开对话数据库，本次对话仍可查看。": "Couldn’t open the conversation database. You can still view this session.",
   "对话存储失败，请重试。": "Couldn’t access the conversation store. Try again.",
   "对话历史导入失败，下次打开时将重试。": "Couldn’t import chat history. StudyPal will retry at the next launch.",

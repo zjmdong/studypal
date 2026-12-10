@@ -63,13 +63,13 @@ pub struct Context<'a> {
     pub max_context: u32,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize)]
 pub struct BlockUsage {
     pub tokens: u64,
     pub entries: Vec<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Ledger {
     /// Stable prefix, profile, recall, checkpoint, recent turns, scene, student input.
     pub blocks: [BlockUsage; 7],
