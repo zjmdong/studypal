@@ -25,7 +25,10 @@
 
 <br>
 
-<img src="docs/assets/demo-zh.gif" alt="StudyPal 演示：先在纸上指着图像开口提问，再就一张题图提问" width="880">
+<!-- Keep "www." and <picture>: without them GitHub swaps the link for an embedded player and takes over clicks on the GIF. -->
+<a href="https://www.github.com/user-attachments/assets/f51adcd4-fe8f-47f3-91a3-a2ef76e1bdbe"><picture><img src="docs/assets/promo-zh.gif" alt="StudyPal 宣传片精华，点击观看完整视频" width="880"></picture></a>
+
+<a href="https://www.github.com/user-attachments/assets/f51adcd4-fe8f-47f3-91a3-a2ef76e1bdbe"><b>▶ 观看完整视频（57 秒，有声）</b></a>
 
 </div>
 
