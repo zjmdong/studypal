@@ -43,7 +43,6 @@ pub struct Options {
 pub enum Service {
     Chat,
     Asr,
-    Tts,
 }
 
 impl Endpoint {
@@ -85,14 +84,8 @@ impl Endpoint {
         let path = match (kind, provider) {
             (Service::Chat, _) | (Service::Asr, SpeechProvider::Bailian) => "chat/completions",
             (Service::Asr, SpeechProvider::Deepseek) => "v1/tools/asr",
-            (Service::Tts, SpeechProvider::Deepseek) => "v1/tools/tts",
             (Service::Asr, SpeechProvider::Doubao) => "api/v3/auc/bigmodel/recognize/flash",
-            (Service::Tts, SpeechProvider::Bailian) => {
-                "services/aigc/multimodal-generation/generation"
-            }
-            (Service::Tts, SpeechProvider::Doubao) => anyhow::bail!("豆包合成需要音色 ID"),
             (Service::Asr, _) => "audio/transcriptions",
-            (Service::Tts, _) => "audio/speech",
         };
         self.post_path(http, fallback, provider, path)
     }
@@ -117,9 +110,6 @@ impl Endpoint {
         let base = base.as_str().trim_end_matches('/');
         let prefix = if path.starts_with("v1/tools/") {
             base.strip_suffix("/v1").unwrap_or(base)
-        } else if path.starts_with("api/v3/text-to-speech/") {
-            base.split_once("/api/v3/text-to-speech/")
-                .map_or(base, |(prefix, _)| prefix)
         } else {
             base
         };
@@ -155,14 +145,14 @@ mod tests {
             ..Default::default()
         };
         let request = ep
-            .request(&reqwest::Client::new(), "private", Service::Tts)
+            .request(&reqwest::Client::new(), "private", Service::Asr)
             .unwrap()
             .build()
             .unwrap();
         assert!(request.headers().get("authorization").is_none());
         assert_eq!(
             request.url().as_str(),
-            "http://localhost:5432/v1/audio/speech"
+            "http://localhost:5432/v1/audio/transcriptions"
         );
         let ep = Endpoint {
             url: "https://api.deepseek.com/v1".into(),

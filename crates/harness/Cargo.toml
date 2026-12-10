@@ -21,6 +21,10 @@ testing = []
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
+# The speech channel: the same crates and versions the app already uses.
+base64 = "0.22"
+eventsource-stream = "0.2"
+regex = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.65", default-features = false }
 # The same version and TLS setup as the app, so the workspace builds one reqwest.
