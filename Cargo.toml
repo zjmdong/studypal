@@ -8,6 +8,12 @@ repository = "https://github.com/zjmdong/studypal"
 publish = false
 default-run = "studypal"
 
+# The app is the root package. The harness is a separate crate with no native
+# dependencies, so its tests run on any machine. Commands run here still build
+# only the app unless they name a package (-p) or pass --workspace.
+[workspace]
+members = [".", "crates/harness"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
