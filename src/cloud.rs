@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
 use reqwest::{Client, RequestBuilder, Response};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -35,60 +35,9 @@ pub fn speech_token(enabled: bool) -> CancellationToken {
 }
 const OUTPUT_FORMAT: &str = r#"回答简洁，通常一至三句，不说空话；只有讲解、对比、总结或复习时才写长一些，也尽量不超过十个短条目。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句或一个块放在一个对象内。display 用 Markdown 排版：关键结论用 **加粗**，最需要记住的一处用 ==高亮==（高亮里不放公式），内容较多时用“### 小标题”分段，并列要点用列表，对比用表格；一张表格或一个列表整体放在同一个 display 中，块与块之间分成不同对象，短回答不要加标题。数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语，不念 Markdown 符号，表格和列表只念出要点。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Attachment {
-    pub name: String,
-    #[serde(default)]
-    pub images: Vec<String>,
-    #[serde(default)]
-    pub text: String,
-}
-
-pub fn validate_attachments(items: &[Attachment]) -> Result<()> {
-    ensure!(items.len() <= 6, "每条消息最多添加 6 个附件");
-    let mut images = 0;
-    let mut size = 0;
-    for item in items {
-        ensure!(
-            item.name.chars().count() <= 255 && item.text.chars().count() <= 40000,
-            "附件名称或文本过长"
-        );
-        ensure!(
-            !item.images.is_empty() || !item.text.trim().is_empty(),
-            "附件为空"
-        );
-        for url in &item.images {
-            ensure!(
-                [
-                    "data:image/jpeg;base64,",
-                    "data:image/png;base64,",
-                    "data:image/webp;base64,"
-                ]
-                .iter()
-                .any(|p| url.starts_with(p)),
-                "图片格式无效"
-            );
-            images += 1;
-            size += url.len();
-        }
-    }
-    ensure!(
-        images <= 12 && size <= 20 * 1024 * 1024,
-        "图片总量过大，请减少附件"
-    );
-    Ok(())
-}
-
-#[derive(Clone, Default, Debug, Deserialize, Serialize)]
-pub struct Scene {
-    #[serde(default)]
-    pub attachments: Vec<Attachment>,
-    pub page: Option<String>,
-    pub roi: Option<String>,
-    pub page_id: u64,
-    #[serde(default)]
-    pub example: bool,
-}
+// The scene of a turn and its attachments now live in the harness (scene channel).
+use studypal_harness::channels::scene::{append_files, asks_in_chinese};
+pub use studypal_harness::channels::scene::{validate_attachments, Attachment, Scene};
 
 /// The third field is optional for clients with legacy text-only histories.
 #[derive(Clone, Deserialize)]
@@ -162,15 +111,6 @@ impl LiveHistory {
 
     pub fn pairs(&self) -> &[Previous] {
         &self.pairs
-    }
-}
-
-fn append_files(parts: &mut Vec<Value>, files: &[Attachment]) {
-    for item in files {
-        parts.push(json!({"type":"text","text":format!("学生附件《{}》\n{}",item.name,item.text)}));
-        for url in &item.images {
-            parts.push(json!({"type":"image_url","image_url":{"url":url}}));
-        }
     }
 }
 
@@ -289,13 +229,6 @@ const ANSWER_TOKENS: u32 = 8192;
 /// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
 const ANSWER_TIME: Duration = Duration::from_secs(300);
 
-/// Whether the question is written in Chinese, which sets the language of the reply.
-fn asks_in_chinese(question: &str) -> bool {
-    question
-        .chars()
-        .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
-}
-
 /// The body of the chat request for one question, exactly as it is sent.
 pub fn chat_request(
     options: &Options,
@@ -316,31 +249,9 @@ pub fn chat_request(
         let prior = json!({"sentences":[{"display":a,"speech":a}]}).to_string();
         messages.push(json!({"role":"assistant", "content":prior}));
     }
-    let context = match (&scene.page, &scene.roi) {
-        _ if scene.example => "正在看应用内示例题面：3(x + 2) = 15，下一行是 3x + 6 = 15。",
-        (_, Some(_)) => "有整页及指尖局部。",
-        (Some(_), _) => "只有整页，当前未定位到指尖。",
-        _ if scene.attachments.iter().any(|file| !file.images.is_empty()) => {
-            "学生附上了题图，请结合图中的标记和学生的问题讲解。"
-        }
-        _ => "当前没有可用纸面图像。",
-    };
-    let language = if asks_in_chinese(question) {
-        "本轮使用中文作答。"
-    } else {
-        "Answer this question in English, including display and speech."
-    };
-    let mut parts =
-        vec![json!({"type":"text","text":format!("{language}\n{context}\n学生问：{question}")})];
-    for url in [scene.page.as_ref(), scene.roi.as_ref()]
-        .into_iter()
-        .flatten()
-    {
-        parts.push(json!({"type":"image_url","image_url":{"url":url}}));
-    }
-    validate_attachments(&scene.attachments)?;
-    append_files(&mut parts, &scene.attachments);
-    messages.push(json!({"role":"user","content":parts}));
+    messages.push(studypal_harness::channels::scene::user_message(
+        question, scene,
+    )?);
     let ep = &options.apis.chat;
     let model = if ep.model.is_empty() {
         "deepseek-flash"

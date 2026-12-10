@@ -5,6 +5,7 @@
 //! that its tests run in PR CI on Linux.
 
 pub mod agent;
+pub mod channels;
 pub mod llm;
 pub mod registry;
 pub mod store;
