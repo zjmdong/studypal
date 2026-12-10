@@ -1,0 +1,4 @@
+data: {"id":"fake-4","choices":[{"index":0,"delta":{"role":"assistant","content":"{\"sentences\":[{\"display\":\"第一步"},"finish_reason":null}]}
+
+data: {"id":"fake-4","choices":[{"index":0,"delta":{"content":"，两边"},"finish_reason":null}]}
+

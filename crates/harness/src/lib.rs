@@ -4,6 +4,8 @@
 //! This crate must stay free of native libraries (OpenCV, sherpa-onnx, ort, Tauri) so
 //! that its tests run in PR CI on Linux.
 
+pub mod llm;
+
 /// The harness version, for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

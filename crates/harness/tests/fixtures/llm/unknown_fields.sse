@@ -1,0 +1,16 @@
+: keep-alive comment from a proxy
+retry: 3000
+
+event: message
+id: 17
+data: {"id":"fake-3","system_fingerprint":"fp_fake","service_tier":"default","choices":[{"index":0,"logprobs":null,"delta":{"role":"assistant","reasoning_content":"想一想……","content":"好","refusal":null,"audio":null},"finish_reason":null,"extra":{"a":1}}],"x_vendor":{"trace":"abc"}}
+
+data: {"id":"fake-3","choices":[{"index":0,"delta":{"content":"的。"},"finish_reason":null}],
+data:  "x_studypal":{"credits":12,"balance":8388}}
+
+: another comment
+
+data: {"id":"fake-3","choices":[{"index":0,"delta":{},"finish_reason":"stop","stop_reason":"eos"}],"usage":{"prompt_tokens":10,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2}}}
+
+data: [DONE]
+
