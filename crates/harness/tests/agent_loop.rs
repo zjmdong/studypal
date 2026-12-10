@@ -1,0 +1,403 @@
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use studypal_harness::agent::events::{Envelope, EventBus, EventSink, TurnEvent, TurnStatus};
+use studypal_harness::agent::r#loop::*;
+use studypal_harness::channels::output::{Line, ReplyEnd, ReplyProcessor, Sentences};
+use studypal_harness::llm::*;
+use studypal_harness::registry::executor::Executor;
+use studypal_harness::registry::tool::*;
+use studypal_harness::testing::*;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct Events(Mutex<Vec<TurnEvent>>);
+impl EventSink for Events {
+    fn send(&self, envelope: &Envelope) {
+        self.0.lock().unwrap().push(envelope.event.clone());
+    }
+}
+
+#[derive(Default, Clone)]
+struct Output {
+    deltas: Arc<Mutex<Vec<String>>>,
+    cancel_on_text: Option<CancellationToken>,
+}
+impl ReplyProcessor for Output {
+    type Item = Line;
+    fn push(&mut self, text: &str, _: &mut Vec<Line>) -> anyhow::Result<()> {
+        self.deltas.lock().unwrap().push(text.into());
+        if let Some(cancel) = &self.cancel_on_text {
+            cancel.cancel()
+        }
+        Ok(())
+    }
+    fn finish(&mut self, _: ReplyEnd, _: &mut Vec<Line>) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+#[derive(Default)]
+struct Log(Vec<Message>);
+impl History for Log {
+    fn record(&mut self, message: &Message) {
+        self.0.push(message.clone())
+    }
+}
+
+struct TestTool {
+    spec: ToolSpec,
+    order: Arc<Mutex<Vec<String>>>,
+    reads: tokio::sync::Barrier,
+    cancel: CancellationToken,
+}
+#[async_trait]
+impl Tool for TestTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+    async fn call(&self, ctx: &ToolContext, args: Value) -> ToolResult {
+        self.order
+            .lock()
+            .unwrap()
+            .push(format!("start {}", ctx.call_id));
+        match args["op"].as_str() {
+            Some("wait_read") => {
+                self.reads.wait().await;
+            }
+            Some("cancel") => {
+                self.cancel.cancel();
+                ctx.cancel.cancelled().await;
+            }
+            Some("hang") => std::future::pending().await,
+            _ => tokio::task::yield_now().await,
+        }
+        self.order
+            .lock()
+            .unwrap()
+            .push(format!("end {}", ctx.call_id));
+        ToolResult::ok(format!("result {}", ctx.call_id))
+    }
+}
+
+struct Case {
+    fake: FakeProvider,
+    executor: Executor,
+    tools: Vec<Arc<TestTool>>,
+    request: ChatRequest,
+    budget: Budget,
+    choices: &'static [ToolChoice],
+    cancel: CancellationToken,
+    history: Log,
+    reply: Output,
+    sentences: bool,
+    events: Arc<Events>,
+    order: Arc<Mutex<Vec<String>>>,
+}
+
+impl Case {
+    fn new(scripts: impl IntoIterator<Item = Script>) -> Self {
+        let cancel = CancellationToken::new();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut executor = Executor::new();
+        let mut tools = Vec::new();
+        for (name, perm) in [("read", Permission::Read), ("write", Permission::Write)] {
+            let tool = Arc::new(TestTool {
+                spec: ToolSpec::new(name, "fixture", json!({"type":"object"}), perm),
+                order: order.clone(),
+                reads: tokio::sync::Barrier::new(2),
+                cancel: cancel.clone(),
+            });
+            executor.register(tool.clone()).unwrap();
+            tools.push(tool);
+        }
+        let request = ChatRequest {
+            tools: executor.schemas(&["read", "write"]),
+            model: "fake".into(),
+            messages: vec![Message::User(Content::Text("question".into()))],
+            tool_choice: ToolChoice::Auto,
+            response_format: Some(ResponseFormat::JsonObject),
+            max_output: Some(8192),
+            reasoning: Reasoning::Off,
+            purpose: Purpose::Live,
+            request_id: new_request_id(),
+        };
+        Self {
+            fake: FakeProvider::with(scripts),
+            tools,
+            executor,
+            order,
+            cancel,
+            request,
+            budget: Budget::default(),
+            choices: &[ToolChoice::Auto, ToolChoice::None],
+            reply: Output::default(),
+            sentences: false,
+            history: Log::default(),
+            events: Arc::default(),
+        }
+    }
+    async fn run(&mut self, status: TurnStatus) -> Duration {
+        let turn = EventBus::new(64, vec![self.events.clone()]).start_turn("conv", "tutor", "fake");
+        let allowed: Vec<_> = self.tools.iter().map(|tool| tool.spec()).collect();
+        let mut agent = AgentLoop {
+            provider: &self.fake,
+            executor: &self.executor,
+            allowed: &allowed,
+            results: Arc::new(MemoryResults::default()),
+            reply: &mut || {
+                if self.sentences {
+                    Box::new(Sentences::new(true))
+                } else {
+                    Box::new(self.reply.clone())
+                }
+            },
+            history: &mut self.history,
+            budget: self.budget,
+            tool_choices: self.choices,
+            next_request: append_messages,
+        };
+        let request = self.request.clone();
+        let probe = Probe::start();
+        fn sendable<F: std::future::Future + Send>(future: F) -> F {
+            future
+        }
+        assert_eq!(
+            sendable(agent.run(request, turn, self.cancel.clone())).await,
+            status
+        );
+        let elapsed = probe.until_first_call(&self.fake).unwrap();
+        let events = self.events.0.lock().unwrap();
+        assert!(matches!(events.first(), Some(TurnEvent::Started { .. })));
+        assert_eq!(events.last(), Some(&TurnEvent::Finished { status }));
+        assert_eq!(events.iter().filter(|e| e.is_finished()).count(), 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, TurnEvent::Usage { .. }))
+                .count(),
+            1
+        );
+        elapsed
+    }
+}
+
+#[tokio::test]
+async fn sentence_parser_starts_fresh_after_tools_and_handles_length_limit() {
+    let mut c = Case::new([
+        Script::call("a", "read", "{}"),
+        Script::new()
+            .text(r#"{"sentences":[{"display":"第一句","speech":"第一句"},"#)
+            .text(r#"{"display":"未完成"#)
+            .done(FinishReason::Length),
+    ]);
+    c.sentences = true;
+    c.run(TurnStatus::Completed).await;
+    let events = c.events.0.lock().unwrap();
+    let lines: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::Sentence { display, .. } => Some(display.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0], "第一句");
+    assert!(lines[1].contains("太长"));
+}
+
+#[tokio::test]
+async fn direct_answer_starts_immediately_and_streams_text() {
+    let mut samples = vec![];
+    for _ in 0..50 {
+        let mut c = Case::new([Script::new().text("a").text("b").done(FinishReason::Stop)]);
+        c.request.tools.clear();
+        samples.push(c.run(TurnStatus::Completed).await);
+        assert_eq!(c.fake.requests(), [c.request]);
+        assert_eq!(*c.reply.deltas.lock().unwrap(), ["a", "b"]);
+        assert!(matches!(
+            c.events.0.lock().unwrap().as_slice(),
+            [
+                TurnEvent::Started { .. },
+                TurnEvent::Text { .. },
+                TurnEvent::Text { .. },
+                TurnEvent::Usage { .. },
+                TurnEvent::Finished { .. }
+            ]
+        ));
+    }
+    let overhead = Overhead::of(&samples).unwrap();
+    println!("input to chat: {overhead:?}");
+    assert!(overhead.within(OVERHEAD_LIMIT));
+}
+
+#[tokio::test]
+async fn a_tool_round_appends_messages_and_accumulates_usage() {
+    let mut c = Case::new([
+        Script::new()
+            .text("checking")
+            .tool_call(0, "a", "read", &["{", "}"])
+            .usage(7, 3, 5)
+            .done(FinishReason::ToolCalls),
+        Script::new()
+            .text("answer")
+            .usage(15, 8, 3)
+            .done(FinishReason::Stop),
+    ]);
+    c.run(TurnStatus::Completed).await;
+    let requests = c.fake.requests();
+    assert_eq!(requests.len(), 2);
+    assert_ne!(requests[0].request_id, requests[1].request_id);
+    assert_eq!(requests[1].messages[1..], c.history.0[..2]);
+    assert!(
+        matches!(&requests[1].messages[1], Message::Assistant{content:Some(t),tool_calls} if t=="checking" && tool_calls[0].arguments=="{}")
+    );
+    assert!(
+        matches!(&requests[1].messages[2], Message::Tool{call_id,content} if call_id=="a" && content=="result a")
+    );
+    assert_eq!(requests[1].tool_choice, ToolChoice::Auto);
+    assert!(c.events.0.lock().unwrap().contains(&TurnEvent::Usage {
+        input: 22,
+        cached: 11,
+        output: 8
+    }));
+}
+
+#[tokio::test]
+async fn two_tool_rounds_then_exactly_one_final_request_for_both_presets() {
+    for none in [true, false] {
+        let mut c = Case::new([
+            Script::call("a", "read", "{}"),
+            Script::call("b", "write", "{}"),
+            Script::answer("done"),
+        ]);
+        if !none {
+            c.choices = &[ToolChoice::Auto];
+        }
+        c.run(TurnStatus::Completed).await;
+        let requests = c.fake.requests();
+        assert_eq!(requests.len(), 3);
+        let body = requests[2].body(&Wire::default());
+        assert_eq!(body["max_tokens"], 8192);
+        assert_eq!(
+            body["messages"][5]["content"],
+            "请根据已有信息作答，不要再调用工具"
+        );
+        if none {
+            assert_eq!(body["tool_choice"], "none");
+        } else {
+            assert!(body.get("tools").is_none() && body.get("tool_choice").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn time_limit_stops_a_tool_and_leaves_the_final_answer_unlimited() {
+    let mut c = Case::new([
+        Script::call("a", "read", r#"{"op":"hang"}"#),
+        Script::new()
+            .delay(Duration::from_millis(80))
+            .text("long answer")
+            .done(FinishReason::Stop),
+    ]);
+    c.budget.tool_time = Duration::from_millis(30);
+    c.run(TurnStatus::Completed).await;
+    assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content.contains("timeout")));
+    assert_eq!(*c.reply.deltas.lock().unwrap(), ["long answer"]);
+    assert_eq!(c.fake.requests()[1].tool_choice, ToolChoice::None);
+}
+
+#[tokio::test]
+async fn ordinary_answer_with_tools_offered_can_outlive_tool_time() {
+    let mut c = Case::new([Script::new()
+        .delay(Duration::from_millis(40))
+        .text("done")
+        .done(FinishReason::Stop)]);
+    c.budget.tool_time = Duration::from_millis(10);
+    c.run(TurnStatus::Completed).await;
+    assert_eq!(c.fake.calls(), 1);
+}
+
+#[tokio::test]
+async fn tool_errors_go_back_to_model_and_unoffered_tools_never_run() {
+    let mut c = Case::new([
+        Script::new()
+            .tool_call(0, "a", "read", &["bad"])
+            .tool_call(1, "b", "write", &["{}"])
+            .done(FinishReason::ToolCalls),
+        Script::answer("answer"),
+    ]);
+    c.request.tools.retain(|s| s.name == "read");
+    c.run(TurnStatus::Completed).await;
+    assert!(
+        matches!(&c.fake.requests()[1].messages[2], Message::Tool{content,..} if content.contains("invalid_args"))
+    );
+    assert!(
+        matches!(&c.fake.requests()[1].messages[3], Message::Tool{content,..} if content.contains("denied"))
+    );
+    assert!(c.order.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn model_failure_before_or_during_stream_fails_the_turn() {
+    for script in [
+        Script::refuse(ErrorCode::Network, "private fixture text"),
+        Script::new()
+            .text("partial")
+            .error(ErrorCode::Network, "private fixture text"),
+    ] {
+        let mut c = Case::new([script]);
+        c.run(TurnStatus::Failed).await;
+        let events = c.events.0.lock().unwrap();
+        assert!(
+            matches!(&events[events.len()-2], TurnEvent::Error{code:ErrorCode::Network,message} if !message.contains("fixture"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancel_in_model_stream_or_tool_saves_generated_messages() {
+    let mut c = Case::new([Script::new()
+        .text("partial")
+        .delay(Duration::from_secs(60))
+        .text("late")]);
+    c.reply.cancel_on_text = Some(c.cancel.clone());
+    c.run(TurnStatus::Cancelled).await;
+    assert!(matches!(&c.history.0[..],[Message::Assistant{content:Some(t),..}] if t=="partial"));
+    let mut c = Case::new([Script::new()
+        .tool_call(0, "a", "write", &["{}"])
+        .tool_call(1, "b", "read", &[r#"{"op":"cancel"}"#])
+        .done(FinishReason::ToolCalls)]);
+    c.run(TurnStatus::Cancelled).await;
+    assert_eq!(c.fake.calls(), 1);
+    assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content=="result a"));
+}
+
+#[tokio::test]
+async fn parallel_reads_join_in_model_order_and_writes_are_barriers() {
+    let mut c = Case::new([
+        Script::new()
+            .tool_call(0, "a", "read", &[r#"{"op":"wait_read"}"#])
+            .tool_call(1, "b", "read", &[r#"{"op":"wait_read"}"#])
+            .tool_call(2, "c", "write", &["{}"])
+            .tool_call(3, "d", "write", &["{}"])
+            .done(FinishReason::ToolCalls),
+        Script::answer("ok"),
+    ]);
+    tokio::time::timeout(Duration::from_secs(3), c.run(TurnStatus::Completed))
+        .await
+        .unwrap();
+    let order = c.order.lock().unwrap();
+    assert_eq!(&order[..2], ["start a", "start b"]);
+    assert_eq!(&order[4..], ["start c", "end c", "start d", "end d"]);
+    let ids: Vec<_> = c
+        .history
+        .0
+        .iter()
+        .filter_map(|m| match m {
+            Message::Tool { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, ["a", "b", "c", "d"]);
+}
