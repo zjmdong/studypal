@@ -1,51 +1,69 @@
 mod mock_http;
-use mock_http::{endpoint, Reply, Server};
+use mock_http::{endpoint, nowhere, Reply, Server};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use studypal_harness::agent::events::{Envelope, EventBus, EventSink, TurnEvent, TurnStatus};
 use studypal_harness::channels::{
-    endpoint::Provider,
+    endpoint::{Endpoint, Provider},
     speech::{SpeechQueue, Synthesizer},
 };
+use studypal_harness::llm::{catalog::*, tokens::TokenEstimator, ErrorCode, FinishReason, Purpose};
+use studypal_harness::registry::executor::Executor;
+use studypal_harness::runtime::turn::{SpeechOutput, TurnReport};
+use studypal_harness::testing::{FakeProvider, Script};
 use tokio_util::sync::CancellationToken;
 
 #[path = "common/turn.rs"]
 mod turn;
 
-#[tokio::test]
-async fn runner_displays_and_speaks_each_sentence_in_order_and_stops_on_interrupt() {
-    use studypal_harness::agent::events::{Envelope, EventBus, EventSink, TurnEvent, TurnStatus};
-    use studypal_harness::llm::{catalog::*, tokens::TokenEstimator, FinishReason, Purpose};
-    use studypal_harness::registry::executor::Executor;
-    use studypal_harness::runtime::turn::SpeechOutput;
-    use studypal_harness::testing::{FakeProvider, Script};
+#[derive(Debug, PartialEq)]
+enum Playback {
+    Caption(String),
+    Audio(u8),
+}
 
-    #[derive(Default)]
-    struct Log(Mutex<Vec<TurnEvent>>);
-    impl EventSink for Log {
-        fn send(&self, e: &Envelope) {
-            self.0.lock().unwrap().push(e.event.clone());
+#[derive(Default)]
+struct Log {
+    events: Mutex<Vec<TurnEvent>>,
+    playback: Mutex<Vec<Playback>>,
+}
+
+impl EventSink for Log {
+    fn send(&self, e: &Envelope) {
+        if let TurnEvent::Sentence { display, .. } = &e.event {
+            self.playback
+                .lock()
+                .unwrap()
+                .push(Playback::Caption(display.clone()));
+        }
+        self.events.lock().unwrap().push(e.event.clone());
+    }
+}
+
+struct Case {
+    log: Arc<Log>,
+    turn_cancel: CancellationToken,
+    voice_cancel: CancellationToken,
+    fake: FakeProvider,
+}
+
+impl Case {
+    fn new(script: Script) -> Self {
+        Self {
+            log: Arc::default(),
+            turn_cancel: Default::default(),
+            voice_cancel: Default::default(),
+            fake: FakeProvider::with([script]),
         }
     }
-    for interrupt in [false, true] {
-        let server = Server::start(Reply::ok("audio/pcm", vec![vec![0, 0]])).await;
-        let queue = SpeechQueue::new(Synthesizer::new(
-            reqwest::Client::new(),
-            endpoint(&server, Some(Provider::Compatible), "/v1", "fake"),
-            "voice",
-        ));
-        let log = Arc::new(Log::default());
-        let bus = EventBus::new(16, vec![log.clone()]);
-        let (first, second) = turn::ANSWER.split_once(",{").unwrap();
-        let script = Script::new()
-            .text(first)
-            .delay(if interrupt {
-                Duration::from_secs(10)
-            } else {
-                Duration::ZERO
-            })
-            .text(&format!(",{{{second}"))
-            .done(FinishReason::Stop);
-        let fake = FakeProvider::with([script]);
+
+    async fn run(
+        &self,
+        speak: bool,
+        queue: Option<&SpeechQueue>,
+        after_audio: impl Fn() + Send + Sync,
+    ) -> TurnReport {
+        let bus = EventBus::new(16, vec![self.log.clone()]);
         let selection = select_for_settings(
             &ChatSettings::default(),
             Purpose::Chat,
@@ -54,65 +72,192 @@ async fn runner_displays_and_speaks_each_sentence_in_order_and_stops_on_interrup
         .unwrap();
         let executor = Executor::new();
         let est = TokenEstimator::default();
-        let cancel = CancellationToken::new();
-        let on_audio = |_: &[u8]| {
-            assert!(!log.0.lock().unwrap().iter().any(TurnEvent::is_finished));
-            if interrupt {
-                cancel.cancel();
-            }
+        let on_audio = |chunk: &[u8]| {
+            assert!(!self
+                .log
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(TurnEvent::is_finished));
+            self.log
+                .playback
+                .lock()
+                .unwrap()
+                .extend(chunk.iter().copied().map(Playback::Audio));
+            after_audio();
         };
-        let mut runner = turn::runner(&fake, &selection, &executor, &bus, &est);
-        runner.speech = Some(SpeechOutput {
-            queue: &queue,
+        let mut runner = turn::runner(&self.fake, &selection, &executor, &bus, &est);
+        runner.speech = queue.map(|queue| SpeechOutput {
+            queue,
+            cancel: &self.voice_cancel,
             wake_words: &[],
             audio: &on_audio,
         });
-        let cap = turn::capability();
+        let mut cap = turn::capability();
+        cap.speak = speak;
         let scene = Default::default();
         let report = tokio::time::timeout(
             Duration::from_secs(3),
-            runner.run(&cap, turn::input(&scene), cancel.clone()),
+            runner.run(&cap, turn::input(&scene), self.turn_cancel.clone()),
         )
         .await
         .unwrap();
-        let status = if interrupt {
-            TurnStatus::Cancelled
-        } else {
-            TurnStatus::Completed
-        };
-        assert_eq!(report.status, status);
-        let spoken: Vec<_> = server
-            .seen()
-            .into_iter()
-            .map(|r| r.body["input"].as_str().unwrap().to_owned())
-            .collect();
-        let expected = if interrupt {
-            vec!["First."]
-        } else {
-            vec!["First.", "Second."]
-        };
-        assert_eq!(spoken, expected);
-        let events = log.0.lock().unwrap();
-        let shown: Vec<_> = events
-            .iter()
-            .filter_map(|e| match e {
-                TurnEvent::Sentence { display, .. } => Some(display.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(shown, expected);
+        let events = self.log.events.lock().unwrap();
         assert!(matches!(events.first(), Some(TurnEvent::Started { .. })));
-        assert!(matches!(
-            events.first_chunk::<3>(),
-            Some([
-                TurnEvent::Started { .. },
-                TurnEvent::Text { .. },
-                TurnEvent::Sentence { .. }
-            ])
-        ));
-        assert!(matches!(events[events.len() - 2], TurnEvent::Usage { .. }));
-        assert_eq!(events.last(), Some(&TurnEvent::Finished { status }));
+        assert_eq!(
+            events.last(),
+            Some(&TurnEvent::Finished {
+                status: report.status
+            })
+        );
         assert_eq!(events.iter().filter(|e| e.is_finished()).count(), 1);
-        assert_eq!(report.messages.len(), 1);
+        report
     }
+}
+
+fn queue(ep: Endpoint) -> SpeechQueue {
+    SpeechQueue::new(Synthesizer::new(reqwest::Client::new(), ep, "voice"))
+}
+
+fn local_queue(server: &Server) -> SpeechQueue {
+    queue(endpoint(server, Some(Provider::Compatible), "/v1", "fake"))
+}
+
+#[tokio::test]
+async fn each_caption_precedes_its_audio_and_waits_for_all_previous_audio() {
+    let mut reply = Reply::ok("audio/pcm", vec![vec![1, 2], vec![3, 4]]);
+    reply.pause = Duration::from_millis(25);
+    let server = Server::start(reply).await;
+    let case = Case::new(Script::answer(turn::ANSWER)); // Both sentences arrive in one delta.
+    let report = case.run(true, Some(&local_queue(&server)), || {}).await;
+    assert_eq!(report.status, TurnStatus::Completed);
+    use Playback::{Audio, Caption};
+    assert_eq!(
+        *case.log.playback.lock().unwrap(),
+        [
+            Caption("First.".into()),
+            Audio(1),
+            Audio(2),
+            Audio(3),
+            Audio(4),
+            Caption("Second.".into()),
+            Audio(1),
+            Audio(2),
+            Audio(3),
+            Audio(4),
+        ]
+    );
+    let seen = server.seen();
+    assert_eq!(
+        seen.iter()
+            .map(|r| r.body["input"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["First.", "Second."]
+    );
+}
+
+fn two_deltas(gap: Duration) -> Script {
+    let (first, second) = turn::ANSWER.split_once(",{").unwrap();
+    let mut script = Script::new().text(first);
+    if !gap.is_zero() {
+        script = script.delay(gap);
+    }
+    script
+        .text(&format!(",{{{second}"))
+        .done(FinishReason::Stop)
+}
+
+#[tokio::test]
+async fn disabled_speech_publishes_each_caption_as_soon_as_it_is_parsed() {
+    let server = Server::start(Reply::ok("audio/pcm", vec![vec![1, 2]])).await;
+    let queue = local_queue(&server);
+    for (speak, output, muted) in [
+        (false, Some(&queue), false),
+        (true, None, false),
+        (true, Some(&queue), true),
+    ] {
+        let case = Case::new(two_deltas(Duration::ZERO));
+        if muted {
+            case.voice_cancel.cancel();
+        }
+        let report = case.run(speak, output, || panic!("unexpected audio")).await;
+        assert_eq!(report.status, TurnStatus::Completed);
+        let events = case.log.events.lock().unwrap();
+        assert!(matches!(events.as_slice(), [
+            TurnEvent::Started{..}, TurnEvent::Text{..}, TurnEvent::Sentence{display:first,..},
+            TurnEvent::Text{..}, TurnEvent::Sentence{display:second,..}, TurnEvent::Usage{..}, TurnEvent::Finished{..}
+        ] if first == "First." && second == "Second."));
+    }
+    assert!(server.seen().is_empty());
+}
+
+#[tokio::test]
+async fn synthesis_errors_reach_the_student_verbatim() {
+    let mut reply = Reply::ok("text/plain", vec![b"fixture response body".to_vec()]);
+    reply.status = 401;
+    let server = Server::start(reply).await;
+    for (queue, message) in [
+        (local_queue(&server), "语音合成返回 HTTP 401"),
+        (queue(nowhere()), "语音合成连接失败"),
+    ] {
+        let case = Case::new(Script::answer(turn::ANSWER));
+        let report = case
+            .run(true, Some(&queue), || panic!("unexpected audio"))
+            .await;
+        assert_eq!(report.status, TurnStatus::Failed);
+        let events = case.log.events.lock().unwrap();
+        assert_eq!(
+            events[events.len() - 2],
+            TurnEvent::Error {
+                code: ErrorCode::Internal,
+                message: message.into()
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn muting_during_audio_releases_queued_captions_without_cancelling_the_turn() {
+    let mut reply = Reply::ok("audio/pcm", vec![vec![1, 2]]);
+    reply.pause = Duration::from_millis(25);
+    reply.endless = true;
+    let server = Server::start(reply).await;
+    let case = Case::new(Script::answer(turn::ANSWER));
+    let report = case
+        .run(true, Some(&local_queue(&server)), || {
+            case.voice_cancel.cancel()
+        })
+        .await;
+    assert_eq!(report.status, TurnStatus::Completed);
+    assert_eq!(server.seen().len(), 1);
+    use Playback::{Audio, Caption};
+    assert_eq!(
+        *case.log.playback.lock().unwrap(),
+        [
+            Caption("First.".into()),
+            Audio(1),
+            Audio(2),
+            Caption("Second.".into())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn interrupting_the_turn_stops_speech_and_keeps_the_partial_answer() {
+    let server = Server::start(Reply::ok("audio/pcm", vec![vec![1, 2]])).await;
+    let case = Case::new(two_deltas(Duration::from_secs(10)));
+    let report = case
+        .run(true, Some(&local_queue(&server)), || {
+            case.turn_cancel.cancel()
+        })
+        .await;
+    assert_eq!(report.status, TurnStatus::Cancelled);
+    assert_eq!(report.messages.len(), 1);
+    assert_eq!(server.seen().len(), 1);
+    use Playback::{Audio, Caption};
+    assert_eq!(
+        *case.log.playback.lock().unwrap(),
+        [Caption("First.".into()), Audio(1), Audio(2)]
+    );
 }

@@ -1,6 +1,6 @@
 use crate::agent::{
     context::{AnsweredTurn, Context, ExtraBlocks, Ledger},
-    events::{EventBus, Turn, TurnStatus},
+    events::{EventBus, Turn, TurnEvent, TurnStatus},
     r#loop::{append_messages, finish_turn, AgentLoop, History},
 };
 use crate::channels::{
@@ -33,6 +33,8 @@ pub struct TurnInput<'a> {
 
 pub struct SpeechOutput<'a> {
     pub queue: &'a SpeechQueue,
+    /// Muting speech interrupts audio while the turn continues to produce captions.
+    pub cancel: &'a CancellationToken,
     pub wake_words: &'a [String],
     pub audio: &'a (dyn Fn(&[u8]) + Send + Sync),
 }
@@ -203,7 +205,10 @@ impl TurnRunner<'_> {
             .start_turn(input.conversation_id, cap.id, &self.selection.model.id);
         let turn_id = turn.id().to_owned();
         let turn = Arc::new(Mutex::new(turn));
-        let speech = self.speech.as_ref().filter(|_| cap.speak);
+        let speech = self
+            .speech
+            .as_ref()
+            .filter(|s| cap.speak && !s.cancel.is_cancelled());
         let (sender, receiver) = speech.map(|_| mpsc::unbounded_channel()).unzip();
         let mut steps = TurnSteps {
             runner: self,
@@ -230,15 +235,29 @@ impl TurnRunner<'_> {
         };
         let speak = async {
             if let (Some(speech), Some(mut lines)) = (speech, receiver) {
-                while let Some(line) = lines.recv().await {
-                    let text = spoken_text(&line.display, &line.speech, speech.wake_words);
-                    speech
-                        .queue
-                        .say(&text, &cancel, speech.audio)
-                        .await
-                        .map_err(|_| {
-                            LlmError::new(ErrorCode::Internal, "朗读失败，请检查语音设置")
-                        })?;
+                while let Some(Line {
+                    display,
+                    speech: script,
+                }) = lines.recv().await
+                {
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let text = (!speech.cancel.is_cancelled())
+                        .then(|| spoken_text(&display, &script, speech.wake_words));
+                    turn.lock().unwrap().emit(TurnEvent::Sentence {
+                        display,
+                        speech: script,
+                    });
+                    if let Some(text) = text {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break,
+                            result = speech.queue.say(&text, speech.cancel, speech.audio) => {
+                                result.map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
+                            }
+                        }
+                    }
                 }
             }
             Ok(())

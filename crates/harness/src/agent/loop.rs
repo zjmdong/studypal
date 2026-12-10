@@ -20,21 +20,22 @@ use tokio_util::sync::CancellationToken;
 
 const WRAP_UP: &str = "请根据已有信息作答，不要再调用工具";
 
-/// Each model response has its own parser. The event sink can queue completed
-/// sentences for speech while the next text delta is still arriving.
+/// Each model response has its own parser.
 pub type ReplyFactory<'a> = dyn FnMut() -> Box<dyn ReplyProcessor<Item = Line>> + Send + 'a;
 
 fn emit_lines(state: &RunningTurn<'_>, lines: &mut Vec<Line>) {
     for line in lines.drain(..) {
         if let Some(sender) = state.speech {
-            let _ = sender.send(line.clone());
+            // The speech consumer displays each caption when it reaches that line.
+            let _ = sender.send(line);
+        } else {
+            let Line { display, speech } = line;
+            state
+                .turn
+                .lock()
+                .unwrap()
+                .emit(TurnEvent::Sentence { display, speech });
         }
-        let Line { display, speech } = line;
-        state
-            .turn
-            .lock()
-            .unwrap()
-            .emit(TurnEvent::Sentence { display, speech });
     }
 }
 
