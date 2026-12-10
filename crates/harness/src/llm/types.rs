@@ -1,0 +1,340 @@
+//! Requests, messages and stream events, and how a request becomes the JSON body of
+//! an OpenAI-compatible `POST /chat/completions`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// A new request id. Time-ordered (UUID v7). One per logical request: a network retry
+/// sends the same id again.
+pub fn new_request_id() -> Uuid {
+    Uuid::now_v7()
+}
+
+/// What a request is for. Picks the default model and is sent as `X-StudyPal-Purpose`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    Live,
+    Chat,
+    Memory,
+    Compact,
+    Practice,
+}
+
+impl Purpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Purpose::Live => "live",
+            Purpose::Chat => "chat",
+            Purpose::Memory => "memory",
+            Purpose::Compact => "compact",
+            Purpose::Practice => "practice",
+        }
+    }
+}
+
+/// One message of the conversation sent to the model.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    System(String),
+    User(Content),
+    /// A reply. `content` is `None` only for a reply that is nothing but tool calls.
+    Assistant {
+        content: Option<String>,
+        tool_calls: Vec<ToolCall>,
+    },
+    /// The result of one tool call, given back to the model as data.
+    Tool {
+        call_id: String,
+        content: String,
+    },
+}
+
+/// A user message: plain text, or text and pictures in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    Text(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Text(String),
+    /// A picture as a `data:` URL.
+    Image(String),
+}
+
+/// A complete tool call the model asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// The arguments exactly as the model wrote them. Usually JSON, but not checked
+    /// here: invalid arguments go back to the model as a tool error.
+    pub arguments: String,
+}
+
+/// A tool the model may call this round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSchema {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the arguments.
+    pub parameters: Value,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolChoice {
+    #[default]
+    Auto,
+    None,
+    Required,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResponseFormat {
+    /// `{"type":"json_object"}`: the reply is one JSON object.
+    JsonObject,
+}
+
+/// Whether the model should think before answering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reasoning {
+    Off,
+    On,
+    /// Leave it to the service.
+    #[default]
+    Default,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatRequest {
+    /// A StudyPal Cloud model code, or the provider's own model name.
+    pub model: String,
+    pub messages: Vec<Message>,
+    pub tools: Vec<ToolSchema>,
+    pub tool_choice: ToolChoice,
+    pub response_format: Option<ResponseFormat>,
+    /// Sent as `max_tokens`. `None` leaves the service's default.
+    pub max_output: Option<u32>,
+    pub reasoning: Reasoning,
+    pub purpose: Purpose,
+    pub request_id: Uuid,
+}
+
+/// How a service expects the parts of a request that providers do not agree on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wire {
+    pub reasoning: ReasoningField,
+    /// Send `stream_options: {"include_usage": true}` so the last event carries usage.
+    /// The protocol asks for it, but 0.2.0 never sent it: turning it on changes the
+    /// request body.
+    pub include_usage: bool,
+}
+
+/// Where a service reads the thinking switch from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReasoningField {
+    /// The service has no switch: send nothing.
+    #[default]
+    None,
+    /// `thinking: {"type": "disabled" | "enabled"}`, as DeepSeek's own API reads it.
+    Thinking,
+    /// `x_studypal: {"reasoning": "off" | "on"}`, the protocol's extension field.
+    StudyPal,
+}
+
+impl ChatRequest {
+    /// The JSON body of the streaming request. Object keys come out in alphabetical
+    /// order (serde_json without `preserve_order`), as the 0.2.0 app sent them.
+    pub fn body(&self, wire: &Wire) -> Value {
+        let mut body = Map::new();
+        body.insert("model".into(), json!(self.model));
+        body.insert(
+            "messages".into(),
+            Value::Array(self.messages.iter().map(Message::to_json).collect()),
+        );
+        body.insert("stream".into(), json!(true));
+        if let Some(ResponseFormat::JsonObject) = self.response_format {
+            body.insert("response_format".into(), json!({"type": "json_object"}));
+        }
+        if let Some(max) = self.max_output {
+            body.insert("max_tokens".into(), json!(max));
+        }
+        if !self.tools.is_empty() {
+            let tools = self.tools.iter().map(|tool| {
+                json!({"type": "function", "function": {
+                    "name": tool.name, "description": tool.description, "parameters": tool.parameters}})
+            });
+            body.insert("tools".into(), Value::Array(tools.collect()));
+            let choice = match self.tool_choice {
+                ToolChoice::Auto => "auto",
+                ToolChoice::None => "none",
+                ToolChoice::Required => "required",
+            };
+            body.insert("tool_choice".into(), json!(choice));
+        }
+        if wire.include_usage {
+            body.insert("stream_options".into(), json!({"include_usage": true}));
+        }
+        let switch = match self.reasoning {
+            Reasoning::Off => Some(false),
+            Reasoning::On => Some(true),
+            Reasoning::Default => None,
+        };
+        match (wire.reasoning, switch) {
+            (ReasoningField::Thinking, Some(on)) => {
+                let kind = if on { "enabled" } else { "disabled" };
+                body.insert("thinking".into(), json!({"type": kind}));
+            }
+            (ReasoningField::StudyPal, Some(on)) => {
+                let value = if on { "on" } else { "off" };
+                body.insert("x_studypal".into(), json!({"reasoning": value}));
+            }
+            _ => {}
+        }
+        Value::Object(body)
+    }
+}
+
+impl Message {
+    fn to_json(&self) -> Value {
+        match self {
+            Message::System(text) => json!({"role": "system", "content": text}),
+            Message::User(Content::Text(text)) => json!({"role": "user", "content": text}),
+            Message::User(Content::Parts(parts)) => {
+                let parts: Vec<Value> = parts
+                    .iter()
+                    .map(|part| match part {
+                        Part::Text(text) => json!({"type": "text", "text": text}),
+                        Part::Image(url) => json!({"type": "image_url", "image_url": {"url": url}}),
+                    })
+                    .collect();
+                json!({"role": "user", "content": parts})
+            }
+            Message::Assistant {
+                content,
+                tool_calls,
+            } => {
+                let mut message = Map::new();
+                message.insert("role".into(), json!("assistant"));
+                message.insert("content".into(), json!(content));
+                if !tool_calls.is_empty() {
+                    let calls = tool_calls.iter().map(|call| {
+                        json!({"id": call.id, "type": "function",
+                               "function": {"name": call.name, "arguments": call.arguments}})
+                    });
+                    message.insert("tool_calls".into(), Value::Array(calls.collect()));
+                }
+                Value::Object(message)
+            }
+            Message::Tool { call_id, content } => {
+                json!({"role": "tool", "tool_call_id": call_id, "content": content})
+            }
+        }
+    }
+}
+
+/// Token counts of one response.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input_tokens: u32,
+    /// Input tokens served from the provider's prompt cache. Part of `input_tokens`.
+    pub cached_tokens: u32,
+    pub output_tokens: u32,
+}
+
+/// Why the model stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FinishReason {
+    Stop,
+    /// It hit `max_tokens`: the reply is cut off.
+    Length,
+    ToolCalls,
+    ContentFilter,
+    Other(String),
+}
+
+impl FinishReason {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "stop" => FinishReason::Stop,
+            "length" => FinishReason::Length,
+            "tool_calls" | "function_call" => FinishReason::ToolCalls,
+            "content_filter" | "sensitive" => FinishReason::ContentFilter,
+            other => FinishReason::Other(other.to_owned()),
+        }
+    }
+}
+
+/// One step of a streamed reply.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamEvent {
+    /// More reply text.
+    Text(String),
+    /// A piece of a tool call. The id and name come once, usually in the first piece;
+    /// the arguments arrive in fragments to be joined in order.
+    ToolCallDelta {
+        index: u32,
+        id: Option<String>,
+        name: Option<String>,
+        args_fragment: String,
+    },
+    Usage(Usage),
+    /// The reply is complete. Always the last event.
+    Done {
+        finish: FinishReason,
+    },
+}
+
+/// Kinds of input a model accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputKind {
+    Text,
+    Image,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningSupport {
+    #[default]
+    None,
+    Optional,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelStatus {
+    #[default]
+    Active,
+    Deprecated,
+    Retired,
+}
+
+/// What a model can do. Filled from `GET /models` or from a built-in provider preset.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub display_name: String,
+    pub context_window: u32,
+    pub max_output: u32,
+    pub input: Vec<InputKind>,
+    pub tools: bool,
+    pub json_mode: bool,
+    pub reasoning: ReasoningSupport,
+    pub prompt_cache: bool,
+    pub status: ModelStatus,
+    pub replaced_by: Option<String>,
+}
+
+/// The models a provider offers and its default for each purpose. Choosing among them
+/// is H-05.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Catalog {
+    pub models: Vec<ModelInfo>,
+    pub defaults: HashMap<Purpose, String>,
+}

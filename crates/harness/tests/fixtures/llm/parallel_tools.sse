@@ -1,0 +1,18 @@
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read_aloud","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"text\":\"床前"}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"read_turns","arguments":"{\"turns\":"}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"明月光\",\"rate\":"}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"[3,4]}"}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"0.8,\"language\":\"zh\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"fake-2","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"fake-2","choices":[],"usage":{"prompt_tokens":812,"completion_tokens":44,"prompt_tokens_details":{"cached_tokens":0}}}
+
+data: [DONE]
+

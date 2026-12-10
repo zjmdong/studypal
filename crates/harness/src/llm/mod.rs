@@ -1,0 +1,13 @@
+//! The model interface: request and response types, the streaming parser, unified
+//! errors and the [`Provider`] trait. Every model source (your own API key today,
+//! StudyPal Cloud later) speaks the same OpenAI-compatible protocol through these.
+
+pub mod error;
+pub mod provider;
+pub mod stream;
+pub mod types;
+
+pub use error::{ErrorCode, Language, LlmError};
+pub use provider::{EventStream, Provider};
+pub use stream::{events, ChunkParser, SseDecoder, ToolCallAssembler};
+pub use types::*;
