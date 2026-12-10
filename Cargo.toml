@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 studypal-harness = { path = "crates/harness" }
+rusqlite = "0.43"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["macros", "sync", "process", "io-util", "time", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["rt"] }
