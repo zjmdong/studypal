@@ -2,6 +2,7 @@
 //! errors and the [`Provider`] trait. Every model source (your own API key today,
 //! StudyPal Cloud later) speaks the same OpenAI-compatible protocol through these.
 
+pub mod catalog;
 pub mod client;
 pub mod error;
 pub mod provider;

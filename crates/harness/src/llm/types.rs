@@ -142,6 +142,8 @@ pub enum ReasoningField {
     None,
     /// `thinking: {"type": "disabled" | "enabled"}`, as DeepSeek's own API reads it.
     Thinking,
+    /// `enable_thinking: false | true`, as Alibaba Cloud Bailian and SiliconFlow read it.
+    EnableThinking,
     /// `x_studypal: {"reasoning": "off" | "on"}`, the protocol's extension field.
     StudyPal,
 }
@@ -188,6 +190,9 @@ impl ChatRequest {
             (ReasoningField::Thinking, Some(on)) => {
                 let kind = if on { "enabled" } else { "disabled" };
                 body.insert("thinking".into(), json!({"type": kind}));
+            }
+            (ReasoningField::EnableThinking, Some(on)) => {
+                body.insert("enable_thinking".into(), json!(on));
             }
             (ReasoningField::StudyPal, Some(on)) => {
                 let value = if on { "on" } else { "off" };
