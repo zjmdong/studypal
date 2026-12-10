@@ -70,7 +70,7 @@ pub async fn ask_text(
         attachments: request.attachments,
         ..Default::default()
     };
-    let history = &request.history[request.history.len().saturating_sub(10)..];
+    let history = crate::cloud::text_history(&request.history);
     let speech = crate::cloud::speech_token(request.speak);
     let result = tokio::select! {
         _=token.cancelled()=>Ok(()),

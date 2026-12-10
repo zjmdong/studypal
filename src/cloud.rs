@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod baseline;
 mod speech;
 use crate::options::{Options, Service};
 use anyhow::{ensure, Context, Result};
@@ -110,6 +112,56 @@ impl Previous {
         }
         files.extend(scene.attachments.iter().cloned());
         Self(question, answer, files)
+    }
+}
+
+/// Earlier questions a live session sends with each new one.
+pub const LIVE_TURNS: usize = 5;
+/// Earlier questions a text chat sends with each new one.
+pub const TEXT_TURNS: usize = 10;
+
+/// The part of a text chat's history sent with the next question.
+pub fn text_history(history: &[Previous]) -> &[Previous] {
+    &history[history.len().saturating_sub(TEXT_TURNS)..]
+}
+
+/// The history a live session sends: the last few answered questions on the current
+/// page. Only the newest question with pictures keeps them.
+#[derive(Clone, Default)]
+pub struct LiveHistory {
+    pairs: Vec<Previous>,
+    page_id: u64,
+}
+
+impl LiveHistory {
+    pub fn new(mut pairs: Vec<Previous>) -> Self {
+        pairs.drain(..pairs.len().saturating_sub(LIVE_TURNS));
+        Self { pairs, page_id: 0 }
+    }
+
+    /// A question arrived about this page. Turning to another page starts afresh.
+    pub fn turn_page(&mut self, page_id: u64) {
+        if self.page_id != 0 && page_id != 0 && self.page_id != page_id {
+            self.pairs.clear();
+        }
+        self.page_id = page_id;
+    }
+
+    /// A question was answered.
+    pub fn push(&mut self, pair: Previous) {
+        if !pair.2.is_empty() {
+            for old in &mut self.pairs {
+                old.2.clear();
+            }
+        }
+        self.pairs.push(pair);
+        if self.pairs.len() > LIVE_TURNS {
+            self.pairs.remove(0);
+        }
+    }
+
+    pub fn pairs(&self) -> &[Previous] {
+        &self.pairs
     }
 }
 
@@ -237,6 +289,72 @@ const ANSWER_TOKENS: u32 = 8192;
 /// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
 const ANSWER_TIME: Duration = Duration::from_secs(300);
 
+/// Whether the question is written in Chinese, which sets the language of the reply.
+fn asks_in_chinese(question: &str) -> bool {
+    question
+        .chars()
+        .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c))
+}
+
+/// The body of the chat request for one question, exactly as it is sent.
+pub fn chat_request(
+    options: &Options,
+    question: &str,
+    scene: &Scene,
+    history: &[Previous],
+) -> Result<Value> {
+    let mut messages = vec![json!({"role":"system","content":system_instruction(options)})];
+    let latest_files = history.iter().rposition(|pair| !pair.2.is_empty());
+    for (index, Previous(q, a, files)) in history.iter().enumerate() {
+        if Some(index) == latest_files {
+            let mut content = vec![json!({"type":"text","text":q})];
+            append_files(&mut content, files);
+            messages.push(json!({"role":"user","content":content}));
+        } else {
+            messages.push(json!({"role":"user","content":q}));
+        }
+        let prior = json!({"sentences":[{"display":a,"speech":a}]}).to_string();
+        messages.push(json!({"role":"assistant", "content":prior}));
+    }
+    let context = match (&scene.page, &scene.roi) {
+        _ if scene.example => "正在看应用内示例题面：3(x + 2) = 15，下一行是 3x + 6 = 15。",
+        (_, Some(_)) => "有整页及指尖局部。",
+        (Some(_), _) => "只有整页，当前未定位到指尖。",
+        _ if scene.attachments.iter().any(|file| !file.images.is_empty()) => {
+            "学生附上了题图，请结合图中的标记和学生的问题讲解。"
+        }
+        _ => "当前没有可用纸面图像。",
+    };
+    let language = if asks_in_chinese(question) {
+        "本轮使用中文作答。"
+    } else {
+        "Answer this question in English, including display and speech."
+    };
+    let mut parts =
+        vec![json!({"type":"text","text":format!("{language}\n{context}\n学生问：{question}")})];
+    for url in [scene.page.as_ref(), scene.roi.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        parts.push(json!({"type":"image_url","image_url":{"url":url}}));
+    }
+    validate_attachments(&scene.attachments)?;
+    append_files(&mut parts, &scene.attachments);
+    messages.push(json!({"role":"user","content":parts}));
+    let ep = &options.apis.chat;
+    let model = if ep.model.is_empty() {
+        "deepseek-flash"
+    } else {
+        &ep.model
+    };
+    let mut body = json!({"model":model,"messages":messages,
+                      "response_format":{"type":"json_object"},"max_tokens":ANSWER_TOKENS,"stream":true});
+    if ep.official()? {
+        body["thinking"] = json!({"type":"disabled"});
+    }
+    Ok(body)
+}
+
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
@@ -276,60 +394,8 @@ impl Cloud {
         history: &[Previous],
         tx: mpsc::Sender<Line>,
     ) -> Result<()> {
-        let mut messages =
-            vec![json!({"role":"system","content":system_instruction(&self.options)})];
-        let latest_files = history.iter().rposition(|pair| !pair.2.is_empty());
-        for (index, Previous(q, a, files)) in history.iter().enumerate() {
-            if Some(index) == latest_files {
-                let mut content = vec![json!({"type":"text","text":q})];
-                append_files(&mut content, files);
-                messages.push(json!({"role":"user","content":content}));
-            } else {
-                messages.push(json!({"role":"user","content":q}));
-            }
-            let prior = json!({"sentences":[{"display":a,"speech":a}]}).to_string();
-            messages.push(json!({"role":"assistant", "content":prior}));
-        }
-        let context = match (&scene.page, &scene.roi) {
-            _ if scene.example => "正在看应用内示例题面：3(x + 2) = 15，下一行是 3x + 6 = 15。",
-            (_, Some(_)) => "有整页及指尖局部。",
-            (Some(_), _) => "只有整页，当前未定位到指尖。",
-            _ if scene.attachments.iter().any(|file| !file.images.is_empty()) => {
-                "学生附上了题图，请结合图中的标记和学生的问题讲解。"
-            }
-            _ => "当前没有可用纸面图像。",
-        };
-        let chinese = question
-            .chars()
-            .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
-        let language = if chinese {
-            "本轮使用中文作答。"
-        } else {
-            "Answer this question in English, including display and speech."
-        };
-        let mut parts = vec![
-            json!({"type":"text","text":format!("{language}\n{context}\n学生问：{question}")}),
-        ];
-        for url in [scene.page.as_ref(), scene.roi.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            parts.push(json!({"type":"image_url","image_url":{"url":url}}));
-        }
-        validate_attachments(&scene.attachments)?;
-        append_files(&mut parts, &scene.attachments);
-        messages.push(json!({"role":"user","content":parts}));
-        let ep = &self.options.apis.chat;
-        let model = if ep.model.is_empty() {
-            "deepseek-flash"
-        } else {
-            &ep.model
-        };
-        let mut body = json!({"model":model,"messages":messages,
-                          "response_format":{"type":"json_object"},"max_tokens":ANSWER_TOKENS,"stream":true});
-        if ep.official()? {
-            body["thinking"] = json!({"type":"disabled"});
-        }
+        let mut body = chat_request(&self.options, question, scene, history)?;
+        let chinese = asks_in_chinese(question);
         let send = |body: &Value| -> Result<_> {
             Ok(self
                 .post(Service::Chat)?
