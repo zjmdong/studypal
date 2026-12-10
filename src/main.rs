@@ -4,11 +4,9 @@ mod cloud;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
 mod diagnostics;
-mod math_speech;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
-mod reply_json;
 // The harness reads scenes through it once the turn flow moves there (H-14).
 #[cfg_attr(not(test), allow(dead_code))]
 mod scene_source;

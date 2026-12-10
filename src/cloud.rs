@@ -3,7 +3,7 @@ mod baseline;
 #[cfg(test)]
 mod golden;
 mod speech;
-use crate::options::{Options, Service};
+use crate::options::{Endpoint, Options, Service, SpeechProvider};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use eventsource_stream::Eventsource;
@@ -11,7 +11,11 @@ use futures_util::StreamExt;
 use reqwest::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use studypal_harness::channels::endpoint as harness_endpoint;
+use studypal_harness::channels::output::{Captions, ReplyEnd, ReplyProcessor, Sentences};
+use studypal_harness::channels::speech::{spoken_text, SpeechQueue, Synthesizer};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -116,30 +120,41 @@ impl LiveHistory {
     }
 }
 
-#[derive(Clone, Deserialize)]
-pub struct Line {
-    pub display: String,
-    pub speech: String,
-}
-impl Line {
-    fn tidy(self) -> Self {
-        Self {
-            display: crate::reply_json::tidy(&self.display),
-            speech: crate::reply_json::tidy(&self.speech),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct Answer {
-    sentences: Vec<Line>,
-}
+// Cutting the reply into sentences, and speaking them, live in the harness (output and
+// speech channels).
+pub use studypal_harness::channels::output::Line;
 
 #[derive(Clone)]
 pub struct Cloud {
     http: Client,
     key: String,
     options: Options,
+    speech: Arc<SpeechQueue>,
+}
+
+/// The speech service as the harness takes it: the key to use, with the project's
+/// DeepSeek key standing in for an empty one on DeepSeek's own address.
+fn speech_endpoint(ep: &Endpoint, fallback: &str) -> harness_endpoint::Endpoint {
+    use harness_endpoint::Provider;
+    let provider = ep.provider.map(|p| match p {
+        SpeechProvider::Deepseek => Provider::Deepseek,
+        SpeechProvider::Zhipu => Provider::Zhipu,
+        SpeechProvider::Siliconflow => Provider::Siliconflow,
+        SpeechProvider::Bailian => Provider::Bailian,
+        SpeechProvider::Doubao => Provider::Doubao,
+        SpeechProvider::Compatible => Provider::Compatible,
+    });
+    let key = if ep.key.is_empty() && ep.official().unwrap_or(false) {
+        fallback
+    } else {
+        &ep.key
+    };
+    harness_endpoint::Endpoint {
+        provider,
+        url: ep.url.clone(),
+        model: ep.model.clone(),
+        key: key.to_owned(),
+    }
 }
 
 pub fn system_instruction(options: &Options) -> String {
@@ -279,15 +294,23 @@ impl Cloud {
                 ep.key = crate::credentials::get(name, ep)?.unwrap_or_default();
             }
         }
+        let key = deepseek_key().unwrap_or_default();
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(50))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        let voice = Synthesizer::new(
+            http.clone(),
+            speech_endpoint(&options.apis.tts, &key),
+            options.voice.clone(),
+        );
         Ok(Self {
-            key: deepseek_key().unwrap_or_default(),
+            key,
             options,
-            http: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(8))
-                .timeout(Duration::from_secs(50))
-                .read_timeout(Duration::from_secs(30))
-                .build()?,
+            http,
+            speech: Arc::new(SpeechQueue::new(voice)),
         })
     }
 
@@ -295,7 +318,6 @@ impl Cloud {
         let ep = match service {
             Service::Chat => &self.options.apis.chat,
             Service::Asr => &self.options.apis.asr,
-            Service::Tts => &self.options.apis.tts,
         };
         ep.request(&self.http, &self.key, service)
     }
@@ -334,9 +356,9 @@ impl Cloud {
             res.status().as_u16()
         );
         let mut stream = res.bytes_stream().eventsource();
-        let mut pending = String::new();
+        let mut sentences = Sentences::new(chinese);
+        let mut lines = Vec::new();
         let mut done = false;
-        let mut count = 0;
         let mut cut = false;
         while let Some(event) = stream.next().await {
             let data = event?.data;
@@ -348,54 +370,31 @@ impl Cloud {
             ensure!(delta.get("error").is_none(), "看题服务中断了本轮回答");
             cut |= delta["choices"][0]["finish_reason"] == "length";
             if let Some(token) = delta["choices"][0]["delta"]["content"].as_str() {
-                pending.push_str(token);
-                if token.contains('}') {
-                    let repaired = crate::reply_json::repair(&pending);
-                    for line in complete_sentences(&repaired).into_iter().skip(count) {
-                        ensure!(
-                            !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
-                            "模型返回空句"
-                        );
-                        tx.send(line).await?;
-                        count += 1;
-                    }
+                let pushed = sentences.push(token, &mut lines);
+                for line in lines.drain(..) {
+                    tx.send(line).await?;
                 }
+                pushed?;
             }
         }
-        ensure!(done, "回答连接提前结束，请重试");
-        let parsed = serde_json::from_str::<Answer>(&crate::reply_json::repair(&pending));
-        if cut && parsed.is_err() {
-            // The reply hit the length limit mid-sentence: keep what was shown and say so.
+        let count = sentences.count();
+        let finished = sentences.finish(
+            ReplyEnd {
+                complete: done,
+                cut,
+            },
+            &mut lines,
+        );
+        if sentences.cut_off() {
             crate::diag!(
                 "cloud",
                 "reply cut off at the length limit after {count} sentences"
             );
-            ensure!(
-                count > 0,
-                "回答太长，超出了单次回答的长度上限，请把问题拆开问"
-            );
-            let notice = if chinese {
-                "回答太长，后面的内容没有说完。需要的话可以让我接着讲。"
-            } else {
-                "The answer was too long and got cut off. Ask me to continue if you need the rest."
-            };
-            let line = Line {
-                display: notice.into(),
-                speech: notice.into(),
-            };
-            tx.send(line).await?;
-            return Ok(());
         }
-        let answer = parsed.context("模型未返回完整的字幕与朗读稿")?;
-        ensure!(!answer.sentences.is_empty(), "模型返回了空回答");
-        for line in answer.sentences.into_iter().skip(count).map(Line::tidy) {
-            ensure!(
-                !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
-                "模型返回空句"
-            );
+        for line in lines.drain(..) {
             tx.send(line).await?;
         }
-        Ok(())
+        finished
     }
 
     pub async fn check(&self, service: &str) -> Result<()> {
@@ -484,50 +483,31 @@ impl Cloud {
         // earlier sentences are spoken, instead of pausing the connection until it
         // times out.
         let (tx, mut rx) = mpsc::channel::<Line>(1024);
-        let mut answer = String::new();
+        let mut captions = Captions::new();
         let first = std::sync::OnceLock::new();
-        let mut after_block = false;
         let consume = async {
             while let Some(line) = rx.recv().await {
                 first.get_or_init(|| clock.elapsed().as_millis());
-                let block = is_block(&line.display);
-                let separator = if answer.is_empty() {
-                    ""
-                } else if block || after_block {
-                    "\n\n"
-                } else if answer.ends_with(['.', '!', '?'])
-                    && line.display.starts_with(|c: char| c.is_ascii_alphabetic())
-                {
-                    " "
-                } else {
-                    ""
-                };
-                after_block = block;
-                let caption = format!("{separator}{}", line.display);
+                let caption = captions.caption(&line.display);
                 event("answer", json!({"text":caption,"ms":elapsed()}));
-                answer.push_str(&caption);
                 if speech.is_cancelled() {
                     continue;
                 }
-                let spoken = unsay_wake_words(
-                    &crate::math_speech::render(&line.display, &line.speech),
-                    &self.options.wake_words,
-                );
-                let tts = self.speak(&spoken, |bytes| {
-                    event(
-                        "audio",
-                        json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
-                    )
-                });
-                tokio::select! {
-                    biased;
-                    _ = speech.cancelled() => {}
-                    result = tts => result?,
-                }
+                let spoken = spoken_text(&line.display, &line.speech, &self.options.wake_words);
+                // The next caption waits until this sentence's audio is all out, as before.
+                self.speech
+                    .say(&spoken, speech, |bytes| {
+                        event(
+                            "audio",
+                            json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
+                        )
+                    })
+                    .await?;
             }
             Ok::<(), anyhow::Error>(())
         };
         let result = tokio::try_join!(self.answer(question, scene, history, tx), consume);
+        let answer = captions.into_text();
         let photos = usize::from(scene.page.is_some()) + scene.attachments.len();
         match &result {
             Ok(_) => crate::diag!(
@@ -548,23 +528,6 @@ impl Cloud {
     }
 }
 
-/// Whether a caption is a Markdown block (heading, list, table, quote or display
-/// formula) that needs blank lines around it instead of running on after the last one.
-fn is_block(display: &str) -> bool {
-    let text = display.trim_start();
-    let numbered = text.find(['.', ')']).is_some_and(|at| {
-        at > 0
-            && at <= 3
-            && text[..at].chars().all(|c| c.is_ascii_digit())
-            && text[at + 1..].starts_with(' ')
-    });
-    numbered
-        || text.contains('\n')
-        || ["#", "|", "- ", "* ", "+ ", "> ", "$$", "\\["]
-            .iter()
-            .any(|p| text.starts_with(p))
-}
-
 pub struct Turn<'a> {
     pub speech: &'a CancellationToken,
     pub wav: Vec<u8>,
@@ -572,35 +535,6 @@ pub struct Turn<'a> {
     pub endpoint_ms: u64,
     pub history: &'a [Previous],
     pub names: &'a [String],
-}
-
-fn complete_sentences(partial: &str) -> Vec<Line> {
-    let mut lines = Vec::new();
-    let Some((_, suffix)) = partial.split_once("\"sentences\"") else {
-        return lines;
-    };
-    let Some(mut remaining) = suffix
-        .trim_start()
-        .strip_prefix(':')
-        .and_then(|s| s.trim_start().strip_prefix('['))
-    else {
-        return lines;
-    };
-    loop {
-        let mut stream = serde_json::Deserializer::from_str(remaining).into_iter::<Line>();
-        let Some(Ok(line)) = stream.next() else {
-            break;
-        };
-        lines.push(line.tidy());
-        let Some(next) = remaining[stream.byte_offset()..]
-            .trim_start()
-            .strip_prefix(',')
-        else {
-            break;
-        };
-        remaining = next;
-    }
-    lines
 }
 
 fn letters(text: &str) -> Vec<char> {
@@ -620,29 +554,6 @@ fn echoes(question: &str, answer: &str) -> bool {
     let found = q.windows(2).filter(|w| pairs.contains(w)).count();
     // Transcription changes some words ("3" heard as "三"), so most, not all, must match.
     found * 10 >= (q.len() - 1) * 6
-}
-
-/// Keeps wake words out of the voice: "小派觉得" is read as "我觉得".
-fn unsay_wake_words(text: &str, words: &[String]) -> String {
-    let mut out = text.to_owned();
-    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
-        let pattern = regex::RegexBuilder::new(&regex::escape(word))
-            .case_insensitive(true)
-            .build();
-        let Ok(pattern) = pattern else { continue };
-        out = pattern
-            .replace_all(&out, |c: &regex::Captures<'_>| {
-                let start = c.get(0).unwrap().start();
-                let before = out[..start].chars().last();
-                match before {
-                    Some('是' | '叫') => "你的学习伙伴".to_owned(),
-                    _ if word.is_ascii() => String::new(),
-                    _ => "我".to_owned(),
-                }
-            })
-            .into_owned();
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
@@ -684,25 +595,39 @@ fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
 mod tests {
     use super::*;
     #[test]
-    fn markdown_blocks_get_their_own_paragraph() {
-        for block in [
-            "### 思路",
-            "| 量 | 值 |\n|---|---|",
-            "- 先通分",
-            "1. 移项",
-            "$$x=1$$",
-            "> 注意",
-        ] {
-            assert!(is_block(block), "{block}");
-        }
-        for line in [
-            "**结论**：对。",
-            "2x+1=5，所以 x=2。",
-            "10.5 是对的。",
-            "*斜体*",
-        ] {
-            assert!(!is_block(line), "{line}");
-        }
+    fn the_project_key_only_goes_to_deepseek_speech() {
+        use harness_endpoint::Provider;
+        let local = Endpoint {
+            url: "http://localhost:5432/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(speech_endpoint(&local, "private").key, "");
+        let official = Endpoint {
+            url: "https://api.deepseek.com/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(speech_endpoint(&official, "private").key, "private");
+        let own = Endpoint {
+            provider: Some(SpeechProvider::Doubao),
+            url: "https://api.deepseek.com".into(),
+            model: "m".into(),
+            key: "own".into(),
+        };
+        let ep = speech_endpoint(&own, "private");
+        assert_eq!(
+            (
+                ep.provider,
+                ep.url.as_str(),
+                ep.model.as_str(),
+                ep.key.as_str()
+            ),
+            (
+                Some(Provider::Doubao),
+                "https://api.deepseek.com",
+                "m",
+                "own"
+            )
+        );
     }
 
     #[test]
@@ -732,7 +657,7 @@ mod tests {
                 "这是链式法则。",
             ),
         ] {
-            let line = crate::math_speech::render(display, speech);
+            let line = studypal_harness::channels::speech::math::render(display, speech);
             let mut pcm = Vec::new();
             client
                 .speak(&line, |chunk| pcm.extend_from_slice(chunk))
@@ -769,10 +694,6 @@ mod tests {
         assert!(echoes("这一步要先移像，把三移到右边", answer));
         assert!(!echoes("为什么要先移项呢，我没听懂", answer));
         assert!(!echoes("移项", answer));
-        let words = ["小派".to_owned(), "Hey Pal".to_owned()];
-        assert_eq!(unsay_wake_words("小派觉得可以", &words), "我觉得可以");
-        assert_eq!(unsay_wake_words("我是小派。", &words), "我是你的学习伙伴。");
-        assert_eq!(unsay_wake_words("Hey pal here, look", &words), "here, look");
     }
     #[test]
     fn remove_wake_at_either_end() {
@@ -792,18 +713,5 @@ mod tests {
         );
         assert_eq!(strip_wake("Is it Yeti", &names), "Is it Yeti");
         assert_eq!(strip_wake("小派讲的小派", &names), "讲的");
-    }
-    #[test]
-    fn stream_only_complete_sentences() {
-        let partial =
-            r#"{"sentences":[{"display":"区间 [0,1]","speech":"从零到一"}, {"display":"下一句","#;
-        let lines = complete_sentences(partial);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].display, "区间 [0,1]");
-        assert_eq!(
-            complete_sentences(&format!(r#"{partial}"speech":"下一句"}}]}}"#)).len(),
-            2
-        );
-        assert!(complete_sentences(r#"{"sentences":[{"display":"a"}]}"#).is_empty());
     }
 }
