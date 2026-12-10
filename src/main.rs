@@ -4,6 +4,7 @@ mod cloud;
 mod conversations;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
+mod developer_panel;
 mod diagnostics;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
@@ -82,6 +83,7 @@ fn main() {
         .manage(sensors::lab::Lab::default())
         .manage(session::Sessions::default())
         .manage(sensors::enrollment::Recordings::default())
+        .manage(studypal_harness::agent::devlog::DevLog::default())
         .manage(chat::TextJobs::default())
         .on_page_load(|view, load| {
             if view.label() == "main"
@@ -127,6 +129,11 @@ fn main() {
             chat::pdf_pages,
             chat::open_chat_link,
             chat::check_service,
+            developer_panel::set_developer_mode,
+            developer_panel::developer_turns,
+            developer_panel::export_developer_turn,
+            #[cfg(debug_assertions)]
+            developer_panel::developer_demo,
             diagnostics::diag_log,
             diagnostics::export_diagnostics
         ])

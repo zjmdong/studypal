@@ -11,6 +11,7 @@ import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
 import { updateChecks, updateFixtures } from "./updates.mjs";
 import { providerChecks } from "./providers.mjs";
+import { developerChecks } from "./developer.mjs";
 import { historyChecks } from "./history.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
@@ -27,6 +28,7 @@ assert(
     "training",
     "training-zh",
     "workspace",
+    "developer",
     "history",
     "interface",
     "text",
@@ -50,7 +52,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (lang === "history")
+if (["history", "developer"].includes(lang))
   env.WEBVIEW2_USER_DATA_FOLDER = resolve(env.STUDYPAL_TEST_DATA_DIR, "webview");
 const mirrors = lang === "updates" ? await updateFixtures(process.env.STUDYPAL_TEST_INSTALLER) : [];
 if (mirrors.length) {
@@ -58,7 +60,7 @@ if (mirrors.length) {
   env.WEBVIEW2_USER_DATA_FOLDER = await mkdtemp(resolve(dir, "update-webview-"));
 }
 if (["settings", "workspace", "providers", "updates"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
-if (!["hardware", "devices", "text", "fps"].includes(lang))
+if (!["hardware", "devices", "text", "fps", "developer"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
@@ -187,6 +189,8 @@ try {
     await delay(2400);
     assert.equal((await readdir(captures)).length, 1);
     console.log("All five native CV panels and single auto-capture passed.");
+  } else if (lang === "developer") {
+    await developerChecks(evaluate, until, cdp, dir, env.STUDYPAL_TEST_DATA_DIR);
   } else if (lang === "training") {
     await trainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV, cdp);
   } else if (lang === "training-zh") {

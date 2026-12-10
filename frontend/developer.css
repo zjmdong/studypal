@@ -1,0 +1,33 @@
+#developer-entry[hidden], #dev-demo[hidden] { display: none; }
+#developer-entry { margin-inline-start: auto; }
+#developer-panel {
+  box-sizing: border-box; width: min(920px, 92vw); max-height: 86vh; padding: 0;
+  border: 1px solid var(--sp-divider); border-radius: 18px;
+  color: var(--sp-ink); background: var(--sp-bg); font: inherit;
+}
+#developer-panel::backdrop { background: rgb(0 0 0 / .38); }
+#developer-panel header, .dev-record-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#developer-panel header { padding: 14px 22px; border-bottom: 1px solid var(--sp-divider); }
+#developer-panel h2, #developer-panel h3 { margin: 0; }
+#developer-panel h2 { font-size: 1.1rem; }
+#developer-panel h3 { font-size: 1.35rem; }
+.dev-actions { display: flex; align-items: center; gap: 8px; }
+#developer-panel button { cursor: pointer; font: inherit; color: inherit; background: var(--sp-surface); border: 1px solid var(--sp-divider); border-radius: 8px; padding: 6px 12px; }
+#developer-panel button:focus-visible, #developer-panel summary:focus-visible { outline: 2px solid var(--sp-focus); outline-offset: 2px; }
+.dev-body { display: grid; grid-template-columns: minmax(132px, 23%) minmax(0, 1fr); height: min(540px, 66vh); }
+#dev-list, #dev-detail { overflow: auto; }
+#dev-list { padding: 10px; border-right: 1px solid var(--sp-divider); background: var(--sp-surface); }
+#dev-list button { display: grid; gap: 3px; width: 100%; text-align: start; margin-block-end: 4px; overflow-wrap:anywhere; border-color: transparent; }
+#dev-list button[aria-current=true] { background: var(--sp-primary-container); color: var(--sp-brand); }
+#dev-list small, #dev-list code { font-size: .75rem; }
+#dev-detail { padding: 20px 24px; }
+.dev-muted, .dev-meta, .dev-metrics dt { font-size: .82rem; color: var(--sp-secondary); }
+.dev-meta { overflow-wrap: anywhere; }
+.dev-metrics { margin: 18px 0; display: flex; flex-wrap: wrap; gap: 24px; }
+.dev-metrics dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; font-weight: 650; }
+#dev-detail details { border-top: 1px solid var(--sp-divider); padding: 10px 0; }
+#dev-detail summary { font-weight: 600; cursor: pointer; }
+#dev-detail table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: .82rem; }
+#dev-detail th, #dev-detail td { padding: 3px 8px; text-align: start; overflow-wrap:anywhere; }
+#dev-detail th { color: var(--sp-secondary); background: var(--sp-surface); }
+#dev-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--sp-surface); padding: 12px; font-size: .78rem; }
