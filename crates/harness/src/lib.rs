@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod llm;
+pub mod store;
 
 /// The harness version, for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
