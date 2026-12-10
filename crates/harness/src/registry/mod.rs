@@ -2,5 +2,6 @@
 
 pub mod capability;
 pub mod executor;
+pub mod read_aloud;
 pub mod schema;
 pub mod tool;
