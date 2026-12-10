@@ -207,6 +207,47 @@ async fn sentence_parser_starts_fresh_after_tools_and_handles_length_limit() {
 }
 
 #[tokio::test]
+async fn sentence_parser_errors_reach_the_student_verbatim() {
+    let partial = r#"{"sentences":[{"display":"还没写完"#;
+    for (script, code, message) in [
+        (
+            Script::answer(r#"{"sentences":[{"display":"","speech":"朗读"}]}"#),
+            ErrorCode::Internal,
+            "模型返回空句",
+        ),
+        (
+            Script::new().text(partial).done(FinishReason::Length),
+            ErrorCode::Internal,
+            "回答太长，超出了单次回答的长度上限，请把问题拆开问",
+        ),
+        (
+            Script::new().text(partial),
+            ErrorCode::Network,
+            "回答连接提前结束，请重试",
+        ),
+        (
+            Script::new()
+                .text(partial)
+                .error(ErrorCode::Network, "private transport detail"),
+            ErrorCode::Network,
+            "回答连接提前结束，请重试",
+        ),
+    ] {
+        let mut c = Case::new([script]);
+        c.sentences = true;
+        c.run(TurnStatus::Failed).await;
+        let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events[events.len() - 2],
+            TurnEvent::Error {
+                code,
+                message: message.into()
+            }
+        );
+    }
+}
+
+#[tokio::test]
 async fn direct_answer_starts_immediately_and_streams_text() {
     let mut samples = vec![];
     for _ in 0..50 {
@@ -353,6 +394,21 @@ async fn model_failure_before_or_during_stream_fails_the_turn() {
             matches!(&events[events.len()-2], TurnEvent::Error{code:ErrorCode::Network,message} if !message.contains("fixture"))
         );
     }
+
+    // An unfinished sentence document must not mask an explicit provider error.
+    let mut c = Case::new([Script::new()
+        .text("partial")
+        .error(ErrorCode::Internal, "private provider detail")]);
+    c.sentences = true;
+    c.run(TurnStatus::Failed).await;
+    let events = c.events.0.lock().unwrap();
+    assert_eq!(
+        events[events.len() - 2],
+        TurnEvent::Error {
+            code: ErrorCode::Internal,
+            message: ErrorCode::Internal.user_message(Language::Chinese).into(),
+        }
+    );
 }
 
 #[tokio::test]

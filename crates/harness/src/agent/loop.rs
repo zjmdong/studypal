@@ -106,6 +106,31 @@ struct Response {
     expired: bool,
 }
 
+// Only the local reply processor supplies messages suitable for the student.
+enum TurnFailure {
+    Model(ErrorCode),
+    Reply(LlmError),
+}
+
+impl From<LlmError> for TurnFailure {
+    fn from(error: LlmError) -> Self {
+        Self::Model(error.code)
+    }
+}
+
+impl TurnFailure {
+    fn reply(code: ErrorCode, error: anyhow::Error) -> Self {
+        Self::Reply(LlmError::new(code, error.to_string()))
+    }
+
+    fn into_user_error(self) -> LlmError {
+        match self {
+            Self::Model(code) => LlmError::new(code, code.user_message(Language::Chinese)),
+            Self::Reply(error) => error,
+        }
+    }
+}
+
 impl AgentLoop<'_> {
     pub async fn run(
         &mut self,
@@ -122,7 +147,10 @@ impl AgentLoop<'_> {
             usage: Usage::default(),
             deadline: Instant::now() + self.budget.tool_time.min(Budget::default().tool_time),
         };
-        let outcome = self.rounds(&mut state, request).await;
+        let outcome = self
+            .rounds(&mut state, request)
+            .await
+            .map_err(TurnFailure::into_user_error);
         let status = match &outcome {
             _ if state.cancel.is_cancelled() => TurnStatus::Cancelled,
             Err(err) if err.code == ErrorCode::Cancelled => TurnStatus::Cancelled,
@@ -137,7 +165,7 @@ impl AgentLoop<'_> {
             output: usage.output_tokens,
         });
         if let (TurnStatus::Failed, Err(error)) = (status, outcome) {
-            turn.fail(error.code, error.code.user_message(Language::Chinese));
+            turn.fail(error.code, error.message);
         } else {
             turn.finish(status);
         }
@@ -148,7 +176,7 @@ impl AgentLoop<'_> {
         &mut self,
         state: &mut RunningTurn,
         mut request: ChatRequest,
-    ) -> Result<(), LlmError> {
+    ) -> Result<(), TurnFailure> {
         let mut rounds_left = self.budget.tool_rounds.min(Budget::default().tool_rounds);
         let mut forced = false;
         loop {
@@ -193,10 +221,7 @@ impl AgentLoop<'_> {
                 return Ok(());
             }
             let Some(mut next) = previous else {
-                return Err(LlmError::new(
-                    ErrorCode::Internal,
-                    "unexpected tool call in final answer",
-                ));
+                return Err(TurnFailure::Model(ErrorCode::Internal));
             };
             let mut messages = Vec::new();
             if !calls.is_empty() {
@@ -214,7 +239,7 @@ impl AgentLoop<'_> {
                 messages.push(assistant);
             }
             if state.cancel.is_cancelled() {
-                return Err(LlmError::cancelled());
+                return Err(TurnFailure::Model(ErrorCode::Cancelled));
             }
             (self.next_request)(&mut next, messages);
             next.request_id = new_request_id();
@@ -229,11 +254,11 @@ impl AgentLoop<'_> {
         request: ChatRequest,
         response: &mut Response,
         can_call: bool,
-    ) -> Result<(), LlmError> {
+    ) -> Result<(), TurnFailure> {
         let cancel = state.cancel.child_token();
         let mut stream = tokio::select! {
             biased;
-            _ = cancel.cancelled() => return Err(LlmError::cancelled()),
+            _ = cancel.cancelled() => return Err(TurnFailure::Model(ErrorCode::Cancelled)),
             result = self.provider.chat(request, cancel.clone()) => result?,
         };
         let mut reply = (self.reply)();
@@ -243,13 +268,18 @@ impl AgentLoop<'_> {
             // Until a tool delta arrives this may be the final, arbitrarily long answer.
             let event = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return Err(LlmError::cancelled()),
+                _ = cancel.cancelled() => return Err(TurnFailure::Model(ErrorCode::Cancelled)),
                 _ = sleep_until(state.deadline), if can_call && !response.calls.is_empty() => {
                     response.expired = true;
                     cancel.cancel();
                     return Ok(ReplyEnd::default());
                 }
-                next = stream.next() => next.ok_or_else(|| LlmError::network("missing end of model stream"))??,
+                next = stream.next() => match next {
+                    Some(Ok(event)) => event,
+                    // Providers can report a broken connection or simply end without Done.
+                    None | Some(Err(LlmError { code: ErrorCode::Network, .. })) => return Ok(ReplyEnd::default()),
+                    Some(Err(error)) => return Err(error.into()),
+                },
             };
             match event {
                 StreamEvent::Text(delta) => {
@@ -259,7 +289,7 @@ impl AgentLoop<'_> {
                     });
                     let parsed = reply.push(&delta, &mut lines);
                     emit_lines(state, &mut lines);
-                    parsed.map_err(|_| LlmError::new(ErrorCode::Internal, "invalid reply text"))?;
+                    parsed.map_err(|error| TurnFailure::reply(ErrorCode::Internal, error))?;
                 }
                 StreamEvent::Usage(usage) => {
                     state.usage.input_tokens =
@@ -279,12 +309,12 @@ impl AgentLoop<'_> {
                 StreamEvent::Done {
                     finish: FinishReason::ContentFilter,
                 } => {
-                    return Err(LlmError::new(ErrorCode::ContentBlocked, "content filtered"));
+                    return Err(TurnFailure::Model(ErrorCode::ContentBlocked));
                 }
                 StreamEvent::Done {
                     finish: FinishReason::Length,
                 } if !response.calls.is_empty() => {
-                    return Err(LlmError::new(ErrorCode::Internal, "incomplete tool call"));
+                    return Err(TurnFailure::Model(ErrorCode::Internal));
                 }
                 StreamEvent::Done { finish } => return Ok(ReplyEnd {
                     complete: true, cut: finish == FinishReason::Length,
@@ -303,9 +333,18 @@ impl AgentLoop<'_> {
             &mut lines,
         );
         emit_lines(state, &mut lines);
-        outcome?;
+        let end = outcome?;
+        let disconnected = !end.complete && !response.expired;
         if final_answer {
-            finished.map_err(|_| LlmError::new(ErrorCode::Internal, "incomplete reply text"))?;
+            let code = if disconnected {
+                ErrorCode::Network
+            } else {
+                ErrorCode::Internal
+            };
+            finished.map_err(|error| TurnFailure::reply(code, error))?;
+        }
+        if disconnected {
+            return Err(TurnFailure::Model(ErrorCode::Network));
         }
         Ok(())
     }
