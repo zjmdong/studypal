@@ -5,7 +5,7 @@ use crate::llm::tokens::TokenEstimator;
 use crate::llm::*;
 use serde_json::{json, Value};
 
-const ANSWER_TOKENS: u32 = 8192;
+pub const ANSWER_TOKENS: u32 = 8192;
 
 pub struct AnsweredTurn {
     pub seq: u64,
@@ -120,8 +120,7 @@ fn parts(value: Value) -> Result<Vec<Part>, ContextError> {
         .collect()
 }
 
-fn window<'a>(ctx: &Context<'a>) -> &'a [AnsweredTurn] {
-    let live = ctx.purpose == Purpose::Live;
+fn window<'a>(ctx: &Context<'a>, live: bool) -> &'a [AnsweredTurn] {
     let limit = if live { 5 } else { 10 };
     let recent = &ctx.history[ctx.history.len().saturating_sub(limit)..];
     if live {
@@ -175,13 +174,23 @@ impl Context<'_> {
         selection: &Selection,
         est: &TokenEstimator,
     ) -> Result<Assembled, ContextError> {
+        self.assemble_for(selection, est, self.purpose == Purpose::Live, ANSWER_TOKENS)
+    }
+
+    pub(crate) fn assemble_for(
+        &self,
+        selection: &Selection,
+        est: &TokenEstimator,
+        live: bool,
+        output_tokens: u32,
+    ) -> Result<Assembled, ContextError> {
         let window_limit = match selection.model.context_window {
             0 => self.max_context, // H-05 uses zero when the BYOK model's limit is unknown.
             known => known.min(self.max_context),
         };
         let available = window_limit
             .saturating_sub(window_limit.div_ceil(20))
-            .saturating_sub(ANSWER_TOKENS);
+            .saturating_sub(output_tokens);
         let mut ledger = Ledger {
             blocks: Default::default(),
             turns: vec![],
@@ -206,7 +215,7 @@ impl Context<'_> {
         ledger.blocks[6].tokens = input_cost;
         ledger.blocks[5].tokens = est.message(&current) - input_cost;
 
-        let recent = window(self);
+        let recent = window(self, live);
         let latest = recent.iter().rposition(|t| !t.attachments.is_empty());
         let mut turns = Vec::new();
         for (i, turn) in recent.iter().enumerate() {
@@ -271,7 +280,7 @@ impl Context<'_> {
                 tools: vec![],
                 tool_choice: ToolChoice::Auto,
                 response_format: Some(ResponseFormat::JsonObject),
-                max_output: Some(ANSWER_TOKENS),
+                max_output: Some(output_tokens),
                 reasoning: selection.reasoning,
                 purpose: self.purpose,
                 request_id: new_request_id(),
