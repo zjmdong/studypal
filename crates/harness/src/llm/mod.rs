@@ -7,6 +7,7 @@ pub mod client;
 pub mod error;
 pub mod provider;
 pub mod stream;
+pub mod tokens;
 pub mod types;
 
 pub use client::{
