@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod llm;
+pub mod registry;
 pub mod store;
 
 /// The harness version, for diagnostics.
