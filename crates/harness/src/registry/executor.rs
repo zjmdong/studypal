@@ -68,6 +68,10 @@ impl Executor {
         self.tools.contains_key(name)
     }
 
+    pub fn spec(&self, name: &str) -> Option<&super::tool::ToolSpec> {
+        self.tools.get(name).map(|entry| entry.tool.spec())
+    }
+
     /// Registered tool names, sorted.
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.tools.keys().copied()

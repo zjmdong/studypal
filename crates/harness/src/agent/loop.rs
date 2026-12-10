@@ -20,17 +20,22 @@ use tokio_util::sync::CancellationToken;
 
 const WRAP_UP: &str = "请根据已有信息作答，不要再调用工具";
 
-/// Each model response has its own parser. The event sink can queue completed
-/// sentences for speech while the next text delta is still arriving.
+/// Each model response has its own parser.
 pub type ReplyFactory<'a> = dyn FnMut() -> Box<dyn ReplyProcessor<Item = Line>> + Send + 'a;
 
-fn emit_lines(state: &RunningTurn, lines: &mut Vec<Line>) {
-    for Line { display, speech } in lines.drain(..) {
-        state
-            .turn
-            .lock()
-            .unwrap()
-            .emit(TurnEvent::Sentence { display, speech });
+fn emit_lines(state: &RunningTurn<'_>, lines: &mut Vec<Line>) {
+    for line in lines.drain(..) {
+        if let Some(sender) = state.speech {
+            // The speech consumer displays each caption when it reaches that line.
+            let _ = sender.send(line);
+        } else {
+            let Line { display, speech } = line;
+            state
+                .turn
+                .lock()
+                .unwrap()
+                .emit(TurnEvent::Sentence { display, speech });
+        }
     }
 }
 
@@ -76,14 +81,15 @@ pub struct AgentLoop<'a> {
     pub budget: Budget,
 }
 
-struct RunningTurn {
+struct RunningTurn<'a> {
+    speech: Option<&'a tokio::sync::mpsc::UnboundedSender<Line>>,
     turn: Arc<Mutex<Turn>>,
     cancel: CancellationToken,
     usage: Usage,
     deadline: Instant,
 }
 
-impl RunningTurn {
+impl RunningTurn<'_> {
     fn tool_context(&self, results: Arc<dyn ResultStore>) -> ToolContext {
         let turn = self.turn.lock().unwrap();
         let events = self.turn.clone();
@@ -134,47 +140,48 @@ impl TurnFailure {
 impl AgentLoop<'_> {
     pub async fn run(
         &mut self,
-        mut request: ChatRequest,
+        request: ChatRequest,
         turn: Turn,
         cancel: CancellationToken,
     ) -> TurnStatus {
+        let turn = Arc::new(Mutex::new(turn));
+        let mut usage = Usage::default();
+        let result = self
+            .generate(request, turn.clone(), &cancel, None, &mut usage)
+            .await;
+        let mut turn = turn.lock().unwrap();
+        finish_turn(&mut turn, &cancel, usage, result)
+    }
+
+    pub(crate) async fn generate(
+        &mut self,
+        mut request: ChatRequest,
+        turn: Arc<Mutex<Turn>>,
+        cancel: &CancellationToken,
+        speech: Option<&tokio::sync::mpsc::UnboundedSender<Line>>,
+        usage: &mut Usage,
+    ) -> Result<(), LlmError> {
         request
             .tools
             .retain(|schema| self.allowed.iter().any(|spec| spec.name == schema.name));
         let mut state = RunningTurn {
-            turn: Arc::new(Mutex::new(turn)),
-            cancel,
-            usage: Usage::default(),
+            turn,
+            speech,
+            cancel: cancel.clone(),
+            usage: *usage,
             deadline: Instant::now() + self.budget.tool_time.min(Budget::default().tool_time),
         };
-        let outcome = self
+        let result = self
             .rounds(&mut state, request)
             .await
             .map_err(TurnFailure::into_user_error);
-        let status = match &outcome {
-            _ if state.cancel.is_cancelled() => TurnStatus::Cancelled,
-            Err(err) if err.code == ErrorCode::Cancelled => TurnStatus::Cancelled,
-            Err(_) => TurnStatus::Failed,
-            Ok(()) => TurnStatus::Completed,
-        };
-        let mut turn = state.turn.lock().unwrap();
-        let usage = state.usage;
-        turn.emit(TurnEvent::Usage {
-            input: usage.input_tokens,
-            cached: usage.cached_tokens,
-            output: usage.output_tokens,
-        });
-        if let (TurnStatus::Failed, Err(error)) = (status, outcome) {
-            turn.fail(error.code, error.message);
-        } else {
-            turn.finish(status);
-        }
-        status
+        *usage = state.usage;
+        result
     }
 
     async fn rounds(
         &mut self,
-        state: &mut RunningTurn,
+        state: &mut RunningTurn<'_>,
         mut request: ChatRequest,
     ) -> Result<(), TurnFailure> {
         let mut rounds_left = self.budget.tool_rounds.min(Budget::default().tool_rounds);
@@ -250,7 +257,7 @@ impl AgentLoop<'_> {
 
     async fn stream(
         &mut self,
-        state: &mut RunningTurn,
+        state: &mut RunningTurn<'_>,
         request: ChatRequest,
         response: &mut Response,
         can_call: bool,
@@ -410,4 +417,28 @@ impl AgentLoop<'_> {
 
 fn tool_timeout() -> ToolResult {
     ToolResult::error(ToolError::Timeout("工具轮时间已用完".into()))
+}
+
+pub(crate) fn finish_turn(
+    turn: &mut Turn,
+    cancel: &CancellationToken,
+    usage: Usage,
+    result: Result<(), LlmError>,
+) -> TurnStatus {
+    turn.emit(TurnEvent::Usage {
+        input: usage.input_tokens,
+        cached: usage.cached_tokens,
+        output: usage.output_tokens,
+    });
+    if cancel.is_cancelled() || matches!(&result, Err(error) if error.code == ErrorCode::Cancelled)
+    {
+        turn.cancel();
+        TurnStatus::Cancelled
+    } else if let Err(error) = result {
+        turn.fail(error.code, error.message);
+        TurnStatus::Failed
+    } else {
+        turn.finish(TurnStatus::Completed);
+        TurnStatus::Completed
+    }
 }

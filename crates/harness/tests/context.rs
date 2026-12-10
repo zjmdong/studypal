@@ -1,3 +1,5 @@
+#[path = "common/turn.rs"]
+mod turn;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::Value;
@@ -5,6 +7,12 @@ use std::path::Path;
 use studypal_harness::agent::context::*;
 use studypal_harness::channels::scene::{Attachment, Scene};
 use studypal_harness::llm::{catalog::*, tokens::TokenEstimator, *};
+use studypal_harness::{
+    agent::events::{EventBus, TurnStatus},
+    registry::capability::Kind,
+    registry::executor::Executor,
+    testing::{FakeProvider, Script},
+};
 
 #[derive(Deserialize)]
 struct Pair(String, String, #[serde(default)] Vec<Attachment>);
@@ -40,7 +48,7 @@ fn resolve_images(input: &mut Value, dir: &Path) {
     }
 }
 
-fn check_cases(folder: &str, count: usize) {
+async fn check_cases(folder: &str, count: usize, check_runner: bool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests")
         .join(folder);
@@ -122,18 +130,40 @@ fn check_cases(folder: &str, count: usize) {
             "{case}: first mismatch at byte {:?}",
             expected.iter().zip(&actual).position(|(a, b)| a != b)
         );
+        if check_runner {
+            let fake = FakeProvider::with([Script::answer(turn::ANSWER)]);
+            let cap = turn::capability();
+            let bus = EventBus::default();
+            let executor = Executor::new();
+            let runner = turn::runner(&fake, &selection, &executor, &bus, &est);
+            let mut request = turn::input(&input.scene);
+            request.history = &history;
+            request.system = system;
+            request.kind = if purpose == Purpose::Live {
+                Kind::Live
+            } else {
+                Kind::Text
+            };
+            request.question = &input.question;
+            let report = runner.run(&cap, request, Default::default()).await;
+            assert_eq!(report.status, TurnStatus::Completed, "{case}");
+            let requests = fake.requests();
+            assert_eq!(requests.len(), 1, "{case}");
+            let bytes = serde_json::to_vec(&requests[0].body(&selection.wire)).unwrap();
+            assert!(bytes == expected, "{case}: runner changed the request");
+        }
         tested += 1;
     }
     assert_eq!(tested, count);
 }
 
-#[test]
-fn all_23_baselines_match_without_budget_trimming() {
-    check_cases("fixtures/baseline-0.2.0", 23)
+#[tokio::test]
+async fn all_23_baselines_match_without_budget_trimming() {
+    check_cases("fixtures/baseline-0.2.0", 23, true).await
 }
-#[test]
-fn all_30_golden_cases_match_without_budget_trimming() {
-    check_cases("golden", 30)
+#[tokio::test]
+async fn all_30_golden_cases_match_without_budget_trimming() {
+    check_cases("golden", 30, false).await
 }
 
 #[test]
