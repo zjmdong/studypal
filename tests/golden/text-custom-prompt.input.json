@@ -1,0 +1,21 @@
+{
+  "mode": "text",
+  "options": {
+    "apis": {
+      "chat": {
+        "key": "",
+        "model": "",
+        "url": "https://api.deepseek.com"
+      }
+    },
+    "preferences": "",
+    "systemPrompt": "你是一位耐心的物理老师。\n先问我卡在哪里，再一步步提示，不要直接给答案。",
+    "wakeWords": [
+      "小派"
+    ]
+  },
+  "question": "小派，为什么绕地球转的卫星不会掉下来？",
+  "scene": {
+    "page_id": 0
+  }
+}

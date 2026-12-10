@@ -17,7 +17,7 @@ const PHOTO: &str = "data:image/png;base64,cGhvdG8tMQ==";
 const PHOTO_2: &str = "data:image/webp;base64,cGhvdG8tMg==";
 
 #[derive(Deserialize)]
-struct Case {
+pub(super) struct Case {
     /// `live` (camera session: spoken or typed) or `text` (the chat page).
     mode: String,
     options: Options,
@@ -44,7 +44,7 @@ fn folder() -> PathBuf {
 }
 
 /// The request body as the app puts it on the wire.
-fn wire(case: &Case) -> Result<Vec<u8>> {
+pub(super) fn wire(case: &Case) -> Result<Vec<u8>> {
     let body = match case.mode.as_str() {
         "live" => {
             let mut history = LiveHistory::new(case.history.clone());
@@ -71,7 +71,7 @@ fn wire(case: &Case) -> Result<Vec<u8>> {
 }
 
 /// What the settings page sends for a built-in profile.
-fn preset(prompt: &str) -> String {
+pub(super) fn preset(prompt: &str) -> String {
     prompt.trim().replace("\r\n", "\n")
 }
 
@@ -254,7 +254,7 @@ fn request_path(name: &str) -> PathBuf {
 }
 
 /// Where two byte strings first differ, with a little context, for a readable failure.
-fn first_difference(expected: &[u8], actual: &[u8]) -> String {
+pub(super) fn first_difference(expected: &[u8], actual: &[u8]) -> String {
     let at = expected
         .iter()
         .zip(actual)
