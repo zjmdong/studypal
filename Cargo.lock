@@ -4310,6 +4310,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sherpa-onnx",
+ "studypal-harness",
  "sysinfo",
  "tauri",
  "tauri-build",
