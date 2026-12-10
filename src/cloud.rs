@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod baseline;
+#[cfg(test)]
+mod golden;
 mod speech;
 use crate::options::{Options, Service};
 use anyhow::{ensure, Context, Result};

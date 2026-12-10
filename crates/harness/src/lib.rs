@@ -9,6 +9,8 @@ pub mod channels;
 pub mod llm;
 pub mod registry;
 pub mod store;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// The harness version, for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

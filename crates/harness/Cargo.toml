@@ -7,6 +7,10 @@ license = "Apache-2.0"
 repository = "https://github.com/zjmdong/studypal"
 publish = false
 
+[features]
+# Test tools (FakeProvider, overhead measurement) for this crate's and the app's tests.
+testing = []
+
 # Pure Rust only: no OpenCV, sherpa-onnx, ort or Tauri. Native pieces are traits that
 # the app implements, so `cargo test -p studypal-harness` runs anywhere.
 #
@@ -30,5 +34,7 @@ tokio-util = "0.7"
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
+# The integration tests use the test tools.
+studypal-harness = { path = ".", features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }
