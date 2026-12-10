@@ -20,6 +20,8 @@ pub struct Baseline {
     pub bytes: Vec<u8>,
     pub request: ChatRequest,
     pub wire: Wire,
+    /// The recorded input (`<name>.input.json`): options, history, question, scene.
+    pub input: Value,
 }
 
 pub fn baseline_folder() -> PathBuf {
@@ -36,11 +38,14 @@ pub fn baselines() -> Vec<Baseline> {
             let name = file.strip_suffix(".request.json")?.to_owned();
             let bytes = std::fs::read(&path).unwrap();
             let (request, wire) = request_from_body(&serde_json::from_slice(&bytes).unwrap());
+            let input =
+                std::fs::read(baseline_folder().join(format!("{name}.input.json"))).unwrap();
             Some(Baseline {
                 name,
                 bytes,
                 request,
                 wire,
+                input: serde_json::from_slice(&input).unwrap(),
             })
         })
         .collect();
