@@ -1,4 +1,4 @@
-use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene, Turn};
+use crate::cloud::{validate_attachments, Attachment, Cloud, LiveHistory, Previous, Scene, Turn};
 use crate::options::Options;
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -397,9 +397,8 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
-    let (names, mut history, mut speech, frames) = context;
-    history.drain(..history.len().saturating_sub(5));
-    let mut page_id = 0;
+    let (names, history, mut speech, frames) = context;
+    let mut history = LiveHistory::new(history);
     let mut typed_reply = false;
     let mut typed_files = std::collections::VecDeque::new();
     let mut stats_logged = None;
@@ -438,9 +437,7 @@ async fn run(
                         if tag != turn { continue; }
                         match result {
                             Ok(Some(pair)) => {
-                                if !pair.2.is_empty() { for old in &mut history { old.2.clear(); } }
                                 history.push(pair);
-                                if history.len()>5 { history.remove(0); }
                                 notify(app,id,turn,"complete",json!({}));
                             }
                             Ok(None) => {}
@@ -469,13 +466,12 @@ async fn run(
                             typed_reply=true;
                             let mut scene:Scene=serde_json::from_value(data["scene"].clone())?;
                             scene.attachments=typed_files.pop_front().unwrap_or_default();
-                            if page_id!=0 && scene.page_id!=0 && page_id!=scene.page_id {history.clear();}
-                            page_id=scene.page_id;
+                            history.turn_page(scene.page_id);
                             let question=data["text"].as_str().unwrap_or("").to_owned();
                             notify(app,id,turn,"listening",json!({"wake":"text"}));
                             notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
                             notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
-                            let (client,prior,handle)=(cloud.clone(),history.clone(),app.clone());
+                            let (client,prior,handle)=(cloud.clone(),history.pairs().to_vec(),app.clone());
                             let speech = speech.clone();
                             let tag=turn;
                             jobs.spawn(async move {
@@ -490,11 +486,10 @@ async fn run(
                         }
                         "utterance" => {
                             let clip:Utterance = serde_json::from_value(data)?;
-                            if page_id != 0 && clip.scene.page_id!=0 && page_id != clip.scene.page_id { history.clear(); }
-                            page_id = clip.scene.page_id;
+                            history.turn_page(clip.scene.page_id);
                             notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
                             let wav = STANDARD.decode(&clip.wav)?;
-                            let (client, names, prior, handle) = (cloud.clone(),names.clone(),history.clone(),app.clone());
+                            let (client, names, prior, handle) = (cloud.clone(),names.clone(),history.pairs().to_vec(),app.clone());
                             let speech = speech.clone();
                             let tag = turn;
                             jobs.spawn(async move {

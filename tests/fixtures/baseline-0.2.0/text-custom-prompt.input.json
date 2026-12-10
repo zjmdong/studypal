@@ -1,0 +1,22 @@
+{
+  "mode": "text",
+  "options": {
+    "apis": {
+      "chat": {
+        "key": "",
+        "model": "example-vision-1",
+        "url": "https://llm.example.com/v1"
+      }
+    },
+    "preferences": "我是高二学生，物理比较弱。讲题时多画受力分析。",
+    "systemPrompt": "你是一位耐心的物理老师。\n先问我卡在哪里，再一步步提示，不要直接给答案。",
+    "wakeWords": [
+      "小派",
+      "Hey Pal"
+    ]
+  },
+  "question": "小派，斜面上的物块为什么会下滑？",
+  "scene": {
+    "page_id": 0
+  }
+}
