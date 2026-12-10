@@ -1,0 +1,12 @@
+[package]
+name = "studypal-harness"
+version = "0.1.0"
+edition = "2021"
+description = "StudyPal's AI harness: context, tools, memory and the model protocol client"
+license = "Apache-2.0"
+repository = "https://github.com/zjmdong/studypal"
+publish = false
+
+# Pure Rust only: no OpenCV, sherpa-onnx, ort or Tauri. Native pieces are traits that
+# the app implements, so `cargo test -p studypal-harness` runs anywhere.
+[dependencies]
