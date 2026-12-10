@@ -10,6 +10,34 @@ use futures_util::StreamExt;
 use reqwest::Response;
 use serde_json::{json, Value};
 
+/// How fast to read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    #[default]
+    Normal,
+    /// For dictation and reading a text to follow along.
+    Slow,
+}
+
+/// The language of a text, for services that are told it rather than detecting it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    Chinese,
+    English,
+}
+
+/// How to read one text. The default reads it exactly as 0.2.0 read every sentence:
+/// the request bodies are the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Delivery {
+    pub pace: Pace,
+    /// `None`: the service works it out (0.2.0).
+    pub language: Option<Language>,
+}
+
+/// The `speed` sent for [`Pace::Slow`], where the service takes one.
+const SLOW_SPEED: f64 = 0.75;
+
 /// Speaks with one configured service and voice.
 #[derive(Clone, Debug)]
 pub struct Synthesizer {
@@ -45,11 +73,33 @@ impl Synthesizer {
         })
     }
 
+    /// Whether the service can read slowly. OpenAI's `audio/speech` and SiliconFlow
+    /// document a `speed` field; the others document none that this app can rely on, so
+    /// they read [`Pace::Slow`] at the normal pace.
+    pub fn can_slow_down(&self) -> Result<bool> {
+        Ok(matches!(
+            self.endpoint.provider()?,
+            Provider::Compatible | Provider::Siliconflow
+        ))
+    }
+
     /// Speaks `text`, giving each piece of audio to `audio` as it arrives.
-    pub async fn speak(&self, text: &str, mut audio: impl FnMut(&[u8])) -> Result<()> {
+    pub async fn speak(&self, text: &str, audio: impl FnMut(&[u8])) -> Result<()> {
+        self.speak_as(text, Delivery::default(), audio).await
+    }
+
+    /// Speaks `text` the way `delivery` asks, as far as the service allows (see
+    /// [`can_slow_down`](Self::can_slow_down)).
+    pub async fn speak_as(
+        &self,
+        text: &str,
+        delivery: Delivery,
+        mut audio: impl FnMut(&[u8]),
+    ) -> Result<()> {
         use Provider::*;
         let ep = &self.endpoint;
         let provider = ep.provider()?;
+        let slow = delivery.pace == Pace::Slow && self.can_slow_down()?;
         let voice = self.voice()?;
         let req = if provider == Doubao {
             let mut path = ep.base()?;
@@ -73,13 +123,23 @@ impl Synthesizer {
             let req = ep.post_path(&self.http, provider, path)?;
             match provider {
                 Deepseek => req.json(&json!({"text":text,"format":"pcm","voice_id":voice})),
-                Bailian => req.header("X-DashScope-SSE", "enable").json(&json!({
-                    "model":ep.model,"input":{"text":text,"voice":voice,"language_type":"Auto"}
-                })),
+                Bailian => {
+                    let language = match delivery.language {
+                        None => "Auto",
+                        Some(Language::Chinese) => "Chinese",
+                        Some(Language::English) => "English",
+                    };
+                    req.header("X-DashScope-SSE", "enable").json(&json!({
+                        "model":ep.model,"input":{"text":text,"voice":voice,"language_type":language}
+                    }))
+                }
                 _ => {
                     let mut body = json!({"model":ep.model,"input":text,"voice":voice,"response_format":"pcm"});
                     if provider == Siliconflow {
                         body["sample_rate"] = 24000.into();
+                    }
+                    if slow {
+                        body["speed"] = SLOW_SPEED.into();
                     }
                     req.json(&body)
                 }
