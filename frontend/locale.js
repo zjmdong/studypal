@@ -1,6 +1,9 @@
 "use strict";
 
 const english = {
+  "无法打开对话数据库，本次对话仍可查看。": "Couldn’t open the conversation database. You can still view this session.",
+  "对话存储失败，请重试。": "Couldn’t access the conversation store. Try again.",
+  "对话历史导入失败，下次打开时将重试。": "Couldn’t import chat history. StudyPal will retry at the next launch.",
   软件更新: "Software updates",
   当前版本: "Current version",
   自动检查更新: "Automatically check for updates",

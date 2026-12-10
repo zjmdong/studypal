@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod chat;
 mod cloud;
+mod conversations;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
 mod diagnostics;
@@ -50,6 +51,11 @@ fn main() {
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();
     }
     let builder = tauri::Builder::default();
+    let init_store = |app: &mut tauri::App| {
+        app.manage(conversations::Database::open(app.path().app_data_dir()));
+        Ok(())
+    };
+    let builder = builder.setup(init_store);
     #[cfg(all(debug_assertions, target_os = "macos"))]
     let builder = if std::env::args().nth(1).as_deref() == Some("--test-bundle-update") {
         // No real WebView needed; keep the main runloop for the platform updater.
@@ -85,6 +91,14 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            conversations::stage_legacy_file,
+            conversations::import_legacy_history,
+            conversations::list_conversations,
+            conversations::read_conversation,
+            conversations::save_conversation,
+            conversations::rename_conversation,
+            conversations::delete_conversation,
+            conversations::read_attachment,
             updates::get_update_settings,
             updates::set_update_settings,
             updates::skip_update_version,

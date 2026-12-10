@@ -5,12 +5,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdir, writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
 import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
 import { updateChecks, updateFixtures } from "./updates.mjs";
 import { providerChecks } from "./providers.mjs";
+import { historyChecks } from "./history.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -26,6 +27,7 @@ assert(
     "training",
     "training-zh",
     "workspace",
+    "history",
     "interface",
     "text",
     "devices",
@@ -40,12 +42,16 @@ const socket = createServer().listen(0, "127.0.0.1");
 await once(socket, "listening");
 const port = socket.address().port;
 await new Promise((resolve) => socket.close(resolve));
+await mkdir(dir, { recursive: true });
 const env = {
   ...process.env,
+  STUDYPAL_TEST_DATA_DIR: await mkdtemp(resolve(dir, "test-conversations-")),
   STUDYPAL_UPDATE_ENDPOINT: process.env.STUDYPAL_UPDATE_ENDPOINT || "http://127.0.0.1:1/latest.json,http://127.0.0.1:2/latest.json",
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
+if (lang === "history")
+  env.WEBVIEW2_USER_DATA_FOLDER = resolve(env.STUDYPAL_TEST_DATA_DIR, "webview");
 const mirrors = lang === "updates" ? await updateFixtures(process.env.STUDYPAL_TEST_INSTALLER) : [];
 if (mirrors.length) {
   env.STUDYPAL_UPDATE_ENDPOINT = mirrors.map(m => m.origin + "/latest.json").join(",");
@@ -187,6 +193,8 @@ try {
     await chineseTrainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV);
   } else if (lang === "updates") {
     await updateChecks(evaluate, until, mirrors);
+  } else if (lang === "history") {
+    await historyChecks(evaluate, until);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
   } else if (lang === "providers") {

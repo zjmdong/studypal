@@ -138,10 +138,10 @@ function askName(title, initial, max, apply) {
   field.value = initial;
   field.maxLength = max;
   id("name-cancel").onclick = () => dialog.close();
-  id("name-form").onsubmit = (e) => {
+  id("name-form").onsubmit = async (e) => {
     e.preventDefault();
     const value = field.value.trim();
-    const error = value ? apply(value) : "请输入名称。";
+    const error = value ? await apply(value) : "请输入名称。";
     if (error) {
       id("name-error").textContent = tr(error);
       field.focus();

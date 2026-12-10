@@ -26,27 +26,7 @@ async function fileTransaction(mode, work) {
 }
 function rememberFiles(chat, files) {
   for (const file of files) fileMemory.set(file.id, { ...file, chat });
-  if (files.length)
-    fileTransaction("readwrite", (store) => {
-      for (const file of files) store.put({ ...file, chat });
-    })
-      .then(() => files.forEach((file) => fileMemory.delete(file.id)))
-      .catch(() => toast("附件目前只保存在本次窗口内。"));
   return files.map(({ id, name }) => ({ id, name }));
-}
-async function removeChatFiles(chat) {
-  for (const [id, file] of fileMemory)
-    if (file.chat === chat) fileMemory.delete(id);
-  await fileTransaction("readwrite", (store) => {
-    const cursor = store.index("chat").openCursor(IDBKeyRange.only(chat));
-    cursor.onsuccess = () => {
-      const row = cursor.result;
-      if (row) {
-        row.delete();
-        row.continue();
-      }
-    };
-  });
 }
 function toDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -137,7 +117,7 @@ function viewFile(item) {
 function loadFile(id) {
   return fileMemory.has(id)
     ? Promise.resolve(fileMemory.get(id))
-    : fileTransaction("readonly", (store) => store.get(id));
+    : invoke("read_attachment", { chat: current.id, id });
 }
 function showMessageFiles(node, refs) {
   if (!refs?.length) return;
