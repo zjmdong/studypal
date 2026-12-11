@@ -1,7 +1,7 @@
 //! The live page must not notice the move to the harness: for the same recording,
 //! transcript and streamed answer, the old path (0.2.0's `Cloud::turn` and `reply`) and
 //! the new one send the same events (kinds, payloads, order, end; `ms` only checked to
-//! never go back) and the same chat requests. Both talk to the same local mock service.
+//! never go back) and the same chat requests, to a local mock service.
 //!
 //! The old path's results are kept in `tests/fixtures/live-events-0.2.0.json`, recorded
 //! before the old path was removed.
@@ -153,75 +153,6 @@ fn sink(events: &Arc<Events>, stop: Option<CancellationToken>) -> Notify {
 
 const WAV: &[u8] = b"RIFF fake recording";
 
-/// 0.2.0's session: `Cloud::turn` for spoken questions, `reply` for typed ones, its
-/// `LiveHistory`, and `complete` when the answer came back.
-async fn old_path(case: &Case) -> Result {
-    let server = start(case.script.clone());
-    let cloud = Cloud::new(options(&server.url)).unwrap();
-    let speech = crate::cloud::speech_token(case.speak);
-    let mut history = crate::cloud::LiveHistory::new(pairs());
-    let names = cloud.options().wake_words.clone();
-    let mut turns = Vec::new();
-    for (i, ask) in case.asks.iter().enumerate() {
-        let events = Arc::new(Events::default());
-        let cancel = CancellationToken::new();
-        let last = i + 1 == case.asks.len();
-        let notify = sink(&events, (case.interrupt && last).then(|| cancel.clone()));
-        let event = |kind: &str, data: Value| notify(kind, data);
-        let result = match ask {
-            Ask::Spoken {
-                scene: value,
-                endpoint_ms,
-            } => {
-                let scene = scene(value.clone());
-                history.turn_page(scene.page_id);
-                let prior = history.pairs().to_vec();
-                let input = crate::cloud::Turn {
-                    speech: &speech,
-                    wav: WAV.to_vec(),
-                    scene: &scene,
-                    endpoint_ms: *endpoint_ms,
-                    history: &prior,
-                    names: &names,
-                };
-                tokio::select! {
-                    _ = cancel.cancelled() => Ok(None),
-                    result = cloud.turn(input, event) => result.map(|pair| Some(pair.ok_or("empty"))),
-                }
-            }
-            Ask::Typed {
-                question,
-                scene: value,
-            } => {
-                let scene = scene(value.clone());
-                history.turn_page(scene.page_id);
-                let prior = history.pairs().to_vec();
-                tokio::select! {
-                    _ = cancel.cancelled() => Ok(None),
-                    result = cloud.reply(question, &scene, &prior, &speech, 0, event) => result
-                        .map(|answer| Some(Ok(Previous::with_scene(question.to_string(), answer, &scene)))),
-                }
-            }
-        };
-        let end = match result {
-            Ok(Some(Ok(pair))) => {
-                history.push(pair);
-                notify("complete", json!({}));
-                "complete".to_owned()
-            }
-            Ok(Some(Err(empty))) => empty.to_owned(),
-            Ok(None) => "cancelled".to_owned(),
-            Err(e) => format!("{e:#}"),
-        };
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        turns.push(events.recording(end));
-    }
-    Result {
-        turns,
-        requests: server.chats(),
-    }
-}
-
 /// The new session: `live_turn::spoken` and `typed`, the new `LiveHistory`, and
 /// `complete` once the turn completed.
 async fn new_path(case: &Case) -> Result {
@@ -284,17 +215,6 @@ fn fixture() -> PathBuf {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_live_page_sees_the_same_events_and_requests() {
     let cases = cases();
-    if !fixture().exists() {
-        let mut old = serde_json::Map::new();
-        for case in &cases {
-            old.insert(
-                case.name.into(),
-                serde_json::to_value(old_path(case).await).unwrap(),
-            );
-        }
-        let text = serde_json::to_string_pretty(&old).unwrap() + "\n";
-        std::fs::write(fixture(), text).unwrap();
-    }
     let recorded: serde_json::Map<String, Value> =
         serde_json::from_slice(&std::fs::read(fixture()).unwrap()).unwrap();
     for case in &cases {
@@ -450,4 +370,48 @@ async fn interrupting_stops_the_passage_and_frees_the_voice() {
     assert_eq!(events.len(), heard, "nothing after the interruption");
     let audio = events.iter().filter(|(_, k)| k == "audio").count();
     assert_eq!(audio, 1, "only the piece that triggered the interruption");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_times_count_from_the_end_of_the_question() {
+    // As in 0.2.0: a spoken question's events count from where speech ended
+    // (`endpoint_ms` on), a typed one's from the start of the reply.
+    let script = Script::stream(chunks(&answer(), 9), Some("stop")).hearing("小派，第二步呢？");
+    let cloud = Cloud::new(options(&serve(script))).unwrap();
+    for (endpoint_ms, typed_question) in [(1500, None), (0, Some("第二步呢？"))] {
+        let events = Arc::new(Events::default());
+        let scene = Scene::default();
+        let cancel = CancellationToken::new();
+        let live = Live {
+            cloud: &cloud,
+            conversation: "live-1",
+            scene: &scene,
+            history: &[],
+            voice: None,
+            notify: sink(&events, None),
+            recorder: None,
+            cancel: &cancel,
+        };
+        let outcome = match typed_question {
+            None => super::spoken(live, WAV.to_vec(), endpoint_ms).await,
+            Some(question) => super::typed(live, question).await,
+        };
+        assert!(outcome.unwrap().is_some());
+        let times = events.times();
+        assert!(!times.is_empty());
+        assert!(times.iter().all(|(_, ms)| *ms >= endpoint_ms), "{times:?}");
+        assert!(
+            times.iter().all(|(_, ms)| *ms < endpoint_ms + 2000),
+            "{times:?}"
+        );
+        let kinds: Vec<_> = times.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            kinds[0],
+            if typed_question.is_none() {
+                "transcript"
+            } else {
+                "answer"
+            }
+        );
+    }
 }

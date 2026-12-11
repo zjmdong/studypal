@@ -89,7 +89,7 @@ impl LiveHistory {
 
     /// A copy for a question answered in the background.
     pub fn snapshot(&self) -> Vec<AnsweredTurn> {
-        self.turns.iter().map(copy).collect()
+        self.turns().iter().map(copy).collect()
     }
 }
 

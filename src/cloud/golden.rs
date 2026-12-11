@@ -15,7 +15,11 @@
 
 use super::baseline::{first_difference, preset, wire, Case};
 use super::*;
+use anyhow::Context;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::json;
 use std::path::{Path, PathBuf};
+use studypal_harness::channels::scene::asks_in_chinese;
 
 fn folder() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -273,7 +277,7 @@ fn the_set_covers_what_it_should() {
     assert!(has(&pictures) >= 15, "with pictures");
     assert!(has(&|c| !pictures(c)) >= 10, "without pictures");
     assert!(
-        has(&|c| !super::asks_in_chinese(c["question"].as_str().unwrap())) >= 4,
+        has(&|c| !asks_in_chinese(c["question"].as_str().unwrap())) >= 4,
         "in English"
     );
     assert!(

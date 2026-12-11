@@ -184,7 +184,7 @@ pub async fn start_session(
     }
     let mut config = config.unwrap_or_default();
     let names = crate::sensors::active_wake_words(&zh, &en, &config.custom_wake);
-    config.options.wake_words = names.clone();
+    config.options.wake_words = names;
     let cloud = Cloud::new(std::mem::take(&mut config.options)).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
@@ -299,7 +299,7 @@ pub async fn start_session(
             id,
             child,
             cloud,
-            (names, config.history, speech_token(!config.tts_off), frames),
+            (config.history, speech_token(!config.tts_off), frames),
             rx,
             token,
         )
@@ -411,7 +411,6 @@ async fn run(
     mut child: tokio::process::Child,
     cloud: Cloud,
     context: (
-        Vec<String>,
         Vec<Previous>,
         CancellationToken,
         Channel<InvokeResponseBody>,
@@ -423,7 +422,7 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Outcome)> = JoinSet::new();
-    let (_names, history, mut speech, frames) = context;
+    let (history, mut speech, frames) = context;
     let mut history = LiveHistory::new(history);
     let conversation = format!("live-{id}");
     // The running turn's own token. Ending a turn cancels it before its job is
@@ -560,4 +559,29 @@ async fn run(
         let _ = child.kill().await;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn interrupting_cancels_the_turn_and_gives_a_fresh_token() {
+        // The running turn sees its token cancelled (so read_aloud stops too), its job is
+        // gone, and the next turn gets a new token that the session still owns.
+        let session = CancellationToken::new();
+        let mut token = session.child_token();
+        let running = token.clone();
+        let mut jobs: JoinSet<(u32, Outcome)> = JoinSet::new();
+        jobs.spawn(async {
+            std::future::pending::<()>().await;
+            (1, Ok(None))
+        });
+        let next = interrupt(&mut token, &session, &mut jobs);
+        assert!(running.is_cancelled());
+        assert!(!next.is_cancelled());
+        assert!(matches!(jobs.join_next().await, Some(Err(e)) if e.is_cancelled()));
+        session.cancel();
+        assert!(next.is_cancelled() && token.is_cancelled());
+    }
 }

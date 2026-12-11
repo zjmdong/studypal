@@ -1,11 +1,10 @@
 //! The chat page must not notice the move to the harness: for the same streamed answer,
 //! the events of the old path (0.2.0's `reply`) and the new one are the same: kinds,
 //! captions with their separators, audio, order and the end, with `ms` only checked to
-//! never go back. Both paths talk to the same local mock chat and speech service.
+//! never go back. The new path talks to a local mock chat and speech service.
 //!
-//! The old path's events are kept in `tests/fixtures/text-events-0.2.0.json`, so the
-//! comparison still holds once the old path is removed (H-14b). The file is written
-//! from the old path when it is missing.
+//! The old path's events were recorded in `tests/fixtures/text-events-0.2.0.json` (H-14a)
+//! before the old path was removed (H-14b).
 
 use super::*;
 use crate::test_server::*;
@@ -111,33 +110,6 @@ fn sink(
     }
 }
 
-/// 0.2.0's `ask_text`: `reply` with the last ten pairs, `complete` when it returns.
-async fn old_path(case: &Case) -> Recording {
-    let cloud = Cloud::new(options(&serve(case.script.clone()))).unwrap();
-    let events = Arc::new(Events::default());
-    let cancel = CancellationToken::new();
-    let notify = sink(&events, case.stop_at_first.then(|| cancel.clone()));
-    let speech = crate::cloud::speech_token(case.speak);
-    let pairs = history();
-    let scene = Scene::default();
-    let result = tokio::select! {
-        _ = cancel.cancelled() => Ok(None),
-        result = cloud.reply(QUESTION, &scene, &pairs, &speech, 0, &notify) => {
-            result.map(Some).map_err(|e| format!("{e:#}"))
-        }
-    };
-    let end = match result {
-        Ok(Some(_)) => {
-            notify("complete", json!({}));
-            "complete".to_owned()
-        }
-        Ok(None) => "cancelled".to_owned(),
-        Err(message) => message,
-    };
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    events.recording(end)
-}
-
 /// The new `ask_text`: the harness turn, `complete` once it completed.
 async fn new_path(case: &Case) -> Recording {
     let cloud = Cloud::new(options(&serve(case.script.clone()))).unwrap();
@@ -173,23 +145,8 @@ fn fixture() -> PathBuf {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chat_page_sees_the_same_events() {
     let cases = cases();
-    let mut old = serde_json::Map::new();
-    for case in &cases {
-        old.insert(
-            case.name.into(),
-            serde_json::to_value(old_path(case).await).unwrap(),
-        );
-    }
-    if !fixture().exists() {
-        let text = serde_json::to_string_pretty(&old).unwrap() + "\n";
-        std::fs::write(fixture(), text).unwrap();
-    }
     let recorded: serde_json::Map<String, Value> =
         serde_json::from_slice(&std::fs::read(fixture()).unwrap()).unwrap();
-    assert_eq!(
-        recorded, old,
-        "the old path no longer matches its recording"
-    );
     for case in &cases {
         let expected: Recording = serde_json::from_value(recorded[case.name].clone()).unwrap();
         let actual = new_path(case).await;

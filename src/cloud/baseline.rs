@@ -7,6 +7,7 @@
 //! `STUDYPAL_BLESS_BASELINE=1 cargo test baseline` and review the diff.
 
 use super::*;
+use serde_json::json;
 use std::path::PathBuf;
 use studypal_harness::agent::context::AnsweredTurn;
 use studypal_harness::modules::tutor::{DEFAULT_STYLE, LEGACY_STYLE, STYLES};
@@ -424,10 +425,7 @@ fn read_aloud_is_offered_only_on_deepseek() -> Result<()> {
     let mut tried = 0;
     for (name, input) in cases() {
         let case: Case = serde_json::from_value(input)?;
-        if case.mode != "text" {
-            continue;
-        }
-        // An unset voice fails before sending anything: no network in tests.
+        // Text and live questions alike. An unset voice fails before sending anything: no network in tests.
         let voice = Synthesizer::new(reqwest::Client::new(), SpeechEndpoint::default(), "");
         let actual = turn_wire(&case, Some(Arc::new(SpeechQueue::new(voice))))?;
         let expected = std::fs::read(request_path(&name))?;
@@ -456,6 +454,6 @@ fn read_aloud_is_offered_only_on_deepseek() -> Result<()> {
         }
         tried += 1;
     }
-    assert_eq!(tried, 12);
+    assert_eq!(tried, 23);
     Ok(())
 }
