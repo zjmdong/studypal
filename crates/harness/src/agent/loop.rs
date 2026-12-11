@@ -23,11 +23,16 @@ const WRAP_UP: &str = "请根据已有信息作答，不要再调用工具";
 /// Each model response has its own parser.
 pub type ReplyFactory<'a> = dyn FnMut() -> Box<dyn ReplyProcessor<Item = Line>> + Send + 'a;
 
+/// Hands a finished sentence to the voice. It takes the sentence's place in the speech
+/// queue at once, so a reading queued later (`read_aloud`) follows every sentence
+/// already written, even one still waiting to be spoken.
+pub type SpeakLine<'a> = dyn Fn(Line) + Send + Sync + 'a;
+
 fn emit_lines(state: &RunningTurn<'_>, lines: &mut Vec<Line>) {
     for line in lines.drain(..) {
-        if let Some(sender) = state.speech {
+        if let Some(speak) = state.speech {
             // The speech consumer displays each caption when it reaches that line.
-            let _ = sender.send(line);
+            speak(line);
         } else {
             let Line { display, speech } = line;
             state
@@ -82,7 +87,7 @@ pub struct AgentLoop<'a> {
 }
 
 struct RunningTurn<'a> {
-    speech: Option<&'a tokio::sync::mpsc::UnboundedSender<Line>>,
+    speech: Option<&'a SpeakLine<'a>>,
     turn: Arc<Mutex<Turn>>,
     cancel: CancellationToken,
     usage: Usage,
@@ -158,7 +163,7 @@ impl AgentLoop<'_> {
         mut request: ChatRequest,
         turn: Arc<Mutex<Turn>>,
         cancel: &CancellationToken,
-        speech: Option<&tokio::sync::mpsc::UnboundedSender<Line>>,
+        speech: Option<&SpeakLine<'_>>,
         usage: &mut Usage,
     ) -> Result<(), LlmError> {
         request

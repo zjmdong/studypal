@@ -326,9 +326,9 @@ use studypal_harness::channels::speech::SpeechQueue;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_passage_read_aloud_belongs_to_its_turn() {
-    // The passage is still being read when the answer is done: its audio goes out with
-    // the turn's own number, and the turn returns (so the session sends complete) only
-    // after it.
+    // The passage is still being read when the answer is done: its audio, and the
+    // answer's after it, goes out with the turn's own number, and the turn returns (so
+    // the session sends complete) only after all of it.
     let page = Arc::new(Tagged::default());
     let audio = Script::default().slow_audio(5, Duration::from_millis(40));
     let (result, _) = reading_turn(audio, 7, &page, &CancellationToken::new(), || {}).await;
@@ -337,7 +337,12 @@ async fn a_passage_read_aloud_belongs_to_its_turn() {
     let events = page.0.lock().unwrap().clone();
     assert!(events.iter().all(|(tag, _)| *tag == 7));
     let audio: Vec<_> = events.iter().filter(|(_, k)| k == "audio").collect();
-    assert_eq!(audio.len(), 5, "the whole passage, and only it");
+    // The mock speaks 5 pieces per request.
+    assert_eq!(
+        audio.len(),
+        5 * 5,
+        "the whole passage, then the four sentences"
+    );
     assert_eq!(events.last().unwrap().1, "complete");
 }
 

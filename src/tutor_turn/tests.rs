@@ -167,7 +167,7 @@ async fn the_chat_page_sees_the_same_events() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_passage_read_aloud_finishes_before_complete() {
     // The model calls read_aloud on DeepSeek, then answers. The passage is read once,
-    // the answer after it is only shown, and complete waits for the passage.
+    // the answer after it is read once the passage ends, and complete waits for both.
     let url = serve(Script::stream(Vec::new(), None));
     let speech = Cloud::new(options(&url)).unwrap().speech_queue();
     let call = r#"{"text":"Listen carefully.","pace":"slow"}"#;
@@ -206,7 +206,7 @@ async fn a_passage_read_aloud_finishes_before_complete() {
     assert_eq!(status.map(|a| a.status), Ok(TurnStatus::Completed));
     let requests = fake.requests();
     assert_eq!(requests[0].tools[0].name, "read_aloud");
-    // Only the passage was spoken, before the turn returned.
+    // Everything was spoken before the turn returned.
     let recording = events.recording("complete".into());
     let audio = recording
         .events
@@ -228,5 +228,6 @@ async fn a_passage_read_aloud_finishes_before_complete() {
         .filter(|(k, _)| k == "audio")
         .map(|(_, d)| STANDARD.decode(d["data"].as_str().unwrap()).unwrap().len())
         .sum();
-    assert_eq!(total, 4, "the passage alone");
+    // The mock speaks 4 bytes per request.
+    assert_eq!(total, 4 * 5, "the passage, then each of the four sentences");
 }
