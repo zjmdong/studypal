@@ -237,16 +237,11 @@ pub async fn run(
         })
     };
     let speaking = voice.as_ref().map(|v| v.mute.clone()).unwrap_or_default();
-    // This turn's quiet: once read_aloud is called, the sentence being read is finished
-    // and the rest of the answer is only shown. A new one for every turn.
-    let quiet = CancellationToken::new();
     let mut executor = Executor::new();
     if let Some(Voice { queue: speech, .. }) = &voice {
         let failed: Failure =
             Arc::new(|error: &str| crate::diag!("speech", "read aloud failed: {error}"));
-        let tool = ReadAloud::new(speech.clone(), audio.clone())
-            .quieting(quiet.clone())
-            .on_failure(failed);
+        let tool = ReadAloud::new(speech.clone(), audio.clone()).on_failure(failed);
         executor
             .register(Arc::new(tool))
             .map_err(|e| e.to_string())?;
@@ -283,7 +278,6 @@ pub async fn run(
         speech: voice.as_ref().map(|v| SpeechOutput {
             queue: &v.queue,
             cancel: &speaking,
-            quiet: &quiet,
             wake_words: &options.wake_words,
             audio: &*audio,
         }),

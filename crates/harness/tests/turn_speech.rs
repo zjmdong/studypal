@@ -45,7 +45,6 @@ struct Case {
     log: Arc<Log>,
     turn_cancel: CancellationToken,
     voice_cancel: CancellationToken,
-    quiet: CancellationToken,
     fake: FakeProvider,
 }
 
@@ -55,7 +54,6 @@ impl Case {
             log: Arc::default(),
             turn_cancel: Default::default(),
             voice_cancel: Default::default(),
-            quiet: Default::default(),
             fake: FakeProvider::with([script]),
         }
     }
@@ -94,7 +92,6 @@ impl Case {
         runner.speech = queue.map(|queue| SpeechOutput {
             queue,
             cancel: &self.voice_cancel,
-            quiet: &self.quiet,
             wake_words: &[],
             audio: &on_audio,
         });
@@ -270,15 +267,14 @@ async fn interrupting_the_turn_stops_speech_and_keeps_the_partial_answer() {
 type Heard = Arc<Mutex<Vec<(&'static str, u8)>>>;
 
 /// The model says one sentence, calls read_aloud while that sentence is being read, then
-/// answers. The sentence is read to its end, the passage after it, and the answer after
-/// the call is only shown. With `cut` the same call is given the speech mute instead,
-/// which cuts the sentence off: the two signals must stay apart.
-async fn read_aloud_during_a_sentence(cut: bool) -> (Heard, Vec<String>, Vec<TurnEvent>) {
+/// explains: the sentence is read to its end, then the passage, then the explanation.
+#[tokio::test]
+async fn the_answer_after_read_aloud_is_spoken_once_the_passage_ends() {
     let mut reply = Reply::ok("audio/pcm", vec![vec![1, 2], vec![3, 4], vec![5, 6]]);
     reply.pause = Duration::from_millis(40);
     let server = Server::start(reply).await;
     let queue = Arc::new(local_queue(&server));
-    let (voice, quiet) = (CancellationToken::new(), CancellationToken::new());
+    let voice = CancellationToken::new();
     let heard: Heard = Arc::default();
     let sink = heard.clone();
     let tool = ReadAloud::new(
@@ -287,8 +283,7 @@ async fn read_aloud_during_a_sentence(cut: bool) -> (Heard, Vec<String>, Vec<Tur
             let mut heard = sink.lock().unwrap();
             heard.extend(chunk.iter().map(|b| ("passage", *b)));
         }),
-    )
-    .quieting(if cut { voice.clone() } else { quiet.clone() });
+    );
     let mut executor = Executor::new();
     executor.register(Arc::new(tool)).unwrap();
     let first = r#"{"sentences":[{"display":"First.","speech":"First."}]}"#;
@@ -320,7 +315,6 @@ async fn read_aloud_during_a_sentence(cut: bool) -> (Heard, Vec<String>, Vec<Tur
     runner.speech = Some(SpeechOutput {
         queue: &queue,
         cancel: &voice,
-        quiet: &quiet,
         wake_words: &[],
         audio: &on_audio,
     });
@@ -337,30 +331,24 @@ async fn read_aloud_during_a_sentence(cut: bool) -> (Heard, Vec<String>, Vec<Tur
     assert_eq!(report.status, TurnStatus::Completed);
     assert_eq!(fake.requests()[0].tools[0].name, "read_aloud");
     queue.wait_idle(&never).await;
-    let read = server
+    let all = |who| (1..=6).map(move |b| (who, b));
+    let expected: Vec<_> = all("answer")
+        .chain(all("passage"))
+        .chain(all("answer"))
+        .chain(all("answer"))
+        .collect();
+    assert_eq!(
+        *heard.lock().unwrap(),
+        expected,
+        "the whole first sentence, the passage, then the explanation, never overlapping"
+    );
+    let read: Vec<_> = server
         .seen()
         .iter()
         .map(|s| s.body["input"].as_str().unwrap().to_owned())
         .collect();
-    let events = log.events.lock().unwrap().clone();
-    (heard, read, events)
-}
-
-#[tokio::test]
-async fn read_aloud_finishes_the_sentence_being_read_and_quiets_the_rest() {
-    let (heard, read, events) = read_aloud_during_a_sentence(false).await;
-    let all = |who| (1..=6).map(move |b| (who, b));
-    let expected: Vec<_> = all("answer").chain(all("passage")).collect();
-    assert_eq!(
-        *heard.lock().unwrap(),
-        expected,
-        "the whole first sentence, then the passage"
-    );
-    assert_eq!(
-        read,
-        ["First.", "Passage."],
-        "the answer after the call is not read"
-    );
+    assert_eq!(read, ["First.", "Passage.", "Then.", "Last."]);
+    let events = log.events.lock().unwrap();
     let captions: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
@@ -368,19 +356,6 @@ async fn read_aloud_finishes_the_sentence_being_read_and_quiets_the_rest() {
             _ => None,
         })
         .collect();
-    assert_eq!(captions, ["First.", "Then.", "Last."], "but it is shown");
+    assert_eq!(captions, ["First.", "Then.", "Last."]);
     assert!(!events.iter().any(|e| matches!(e, TurnEvent::Error { .. })));
-}
-
-#[tokio::test]
-async fn the_speech_mute_still_cuts_the_sentence_off() {
-    // The mute is the "stop now" signal: the sentence being read loses its last audio.
-    let (heard, _, _) = read_aloud_during_a_sentence(true).await;
-    let answer = heard
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(who, _)| *who == "answer")
-        .count();
-    assert!(answer < 6, "{answer} bytes of the first sentence");
 }
