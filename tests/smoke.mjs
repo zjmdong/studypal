@@ -371,7 +371,8 @@ try {
       playback = spawn(
         "powershell.exe",
         [
-          "-NoProfile", "-File", resolve(root, "tests/play-fixture.ps1"),
+          // Bypass applies to this one process only, so it runs where scripts are disabled.
+          "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resolve(root, "tests/play-fixture.ps1"),
           resolve(dir, "zh.wav"),
         ],
         { windowsHide: true, stdio: "inherit" },
@@ -402,8 +403,10 @@ try {
           console.log(v.status);
           lastStatus = v.status;
         }
+        // After the answer the status offers a follow-up only when follow-up listening
+        // is on (just "follow" turns it on); otherwise it invites the next question.
         return v.completed === (lang === "follow" ? 2 : 1) &&
-          v.status.includes("追问")
+          (lang === "follow" ? v.status.includes("追问") : v.status === "可以继续输入问题")
           ? v
           : null;
       },

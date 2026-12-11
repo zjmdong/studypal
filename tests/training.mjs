@@ -56,7 +56,8 @@ export async function trainingChecks(evaluate, until, dir, replay, cdp) {
     const result = await cdp("Page.captureScreenshot", {format: "png"});
     await writeFile(resolve(dirname(replay), name + ".png"), Buffer.from(result.data, "base64"));
   };
-  await evaluate("settings.open('voice'); settings.controls.customWake.value='Hello Friend'; settings.controls.preferences.value='draft'");
+  // Typing fires input, which also dims the fixed default words.
+  await evaluate("settings.open('voice'); settings.controls.customWake.value='Hello Friend'; settings.controls.customWake.dispatchEvent(new Event('input')); settings.controls.preferences.value='draft'");
   await fixture("quiet");
   await open();
   assert.equal(await evaluate("id('train-phrase').value"), "Hello Friend");

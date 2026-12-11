@@ -485,7 +485,6 @@ class PreferencesPanel {
     );
     this.wakeProfiles = [...this.current.wakeProfiles];
     this.resolutions = { ...this.current.resolutions };
-    this.training.summary();
     this.draftKeys = {};
     this.editedKeys = new Set();
     this.configs = this.current.configs.map((c) => ({ ...c }));
@@ -498,6 +497,8 @@ class PreferencesPanel {
         ctrl.value = this.current[key];
     }
     if (this.current.nickname === "本地用户") this.controls.nickname.value = "";
+    // After the wake words are in the form, so a saved custom word counts as trained.
+    this.training.summary();
     this.fillVoices(this.current.voice);
     this.showConfig();
     this.rangeLabels();
