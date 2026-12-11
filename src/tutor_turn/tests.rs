@@ -8,182 +8,9 @@
 //! from the old path when it is missing.
 
 use super::*;
-use crate::options::{Endpoint, Services};
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use crate::test_server::*;
 use std::path::PathBuf;
 use std::time::Duration;
-
-const KEY: &str = "fake-test-key";
-
-/// One piece of the chat stream, then a pause.
-#[derive(Clone)]
-struct Piece(String, Duration);
-
-#[derive(Clone)]
-struct Script {
-    pieces: Vec<Piece>,
-    /// How the stream ends: with `finish_reason` (and `[DONE]`), or just closes.
-    finish: Option<&'static str>,
-}
-
-fn content(text: &str) -> String {
-    let chunk =
-        json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}]});
-    format!("data: {chunk}\n\n")
-}
-
-fn chunks(text: &str, size: usize) -> Vec<Piece> {
-    let chars: Vec<char> = text.chars().collect();
-    chars
-        .chunks(size)
-        .map(|c| {
-            Piece(
-                content(&c.iter().collect::<String>()),
-                Duration::from_millis(5),
-            )
-        })
-        .collect()
-}
-
-fn read_request(stream: &mut TcpStream) -> String {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 8192];
-    let head_end = loop {
-        let n = stream.read(&mut buf).unwrap_or(0);
-        if n == 0 {
-            return String::new();
-        }
-        data.extend_from_slice(&buf[..n]);
-        if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            break at;
-        }
-    };
-    let head = String::from_utf8_lossy(&data[..head_end]).to_string();
-    let length: usize = head
-        .lines()
-        .filter_map(|l| l.split_once(':'))
-        .find(|(n, _)| n.trim().eq_ignore_ascii_case("content-length"))
-        .map(|(_, v)| v.trim().parse().unwrap())
-        .unwrap_or(0);
-    let mut body = data.len() - head_end - 4;
-    while body < length {
-        let n = stream.read(&mut buf).unwrap_or(0);
-        if n == 0 {
-            break;
-        }
-        body += n;
-    }
-    head.split(' ').nth(1).unwrap_or_default().to_owned()
-}
-
-fn send(stream: &mut TcpStream, content_type: &str, pieces: &[Piece]) {
-    let head = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n"
-    );
-    if stream.write_all(head.as_bytes()).is_err() {
-        return;
-    }
-    for Piece(data, pause) in pieces {
-        let frame = format!("{:x}\r\n{data}\r\n", data.len());
-        if stream.write_all(frame.as_bytes()).is_err() {
-            return;
-        }
-        let _ = stream.flush();
-        std::thread::sleep(*pause);
-    }
-    let _ = stream.write_all(b"0\r\n\r\n");
-}
-
-/// A local chat (`/chat/completions`) and speech (`/audio/speech`) service.
-fn serve(script: Script) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let Ok(mut stream) = stream else { return };
-            let script = script.clone();
-            std::thread::spawn(move || {
-                let path = read_request(&mut stream);
-                if path.ends_with("/audio/speech") {
-                    // 16-bit PCM, a little at a time.
-                    let audio = "\u{1}\u{2}\u{3}\u{4}".to_owned();
-                    send(&mut stream, "audio/pcm", &[Piece(audio, Duration::ZERO)]);
-                } else {
-                    let mut pieces = script.pieces.clone();
-                    if let Some(finish) = script.finish {
-                        let end = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]});
-                        pieces.push(Piece(format!("data: {end}\n\n"), Duration::ZERO));
-                        pieces.push(Piece("data: [DONE]\n\n".into(), Duration::ZERO));
-                    }
-                    send(&mut stream, "text/event-stream", &pieces);
-                }
-            });
-        }
-    });
-    url
-}
-
-fn options(url: &str) -> Options {
-    let endpoint = |model: &str| Endpoint {
-        provider: None,
-        url: format!("{url}/v1"),
-        model: model.into(),
-        key: KEY.into(),
-    };
-    Options {
-        apis: Services {
-            chat: endpoint("example-chat"),
-            asr: endpoint("example-asr"),
-            tts: endpoint("example-tts"),
-        },
-        wake_words: vec!["小派".into()],
-        ..Default::default()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Recording {
-    /// `[kind, payload without ms]`, consecutive audio joined.
-    events: Vec<(String, Value)>,
-    /// `complete`, `cancelled`, or the error text.
-    end: String,
-}
-
-#[derive(Default)]
-struct Events(Mutex<Vec<(String, Value)>>);
-
-impl Events {
-    fn push(&self, kind: &str, data: Value) {
-        self.0.lock().unwrap().push((kind.to_owned(), data));
-    }
-
-    /// Checks `ms` never goes back, then drops it and joins consecutive audio.
-    fn recording(&self, end: String) -> Recording {
-        let mut last = 0;
-        let mut events: Vec<(String, Value)> = Vec::new();
-        for (kind, mut data) in self.0.lock().unwrap().clone() {
-            if let Some(ms) = data.get("ms").and_then(Value::as_u64) {
-                assert!(ms >= last, "ms went back: {ms} after {last}");
-                last = ms;
-                data.as_object_mut().unwrap().remove("ms");
-            }
-            if kind == "audio" {
-                let bytes = STANDARD.decode(data["data"].as_str().unwrap()).unwrap();
-                if let Some((prev, joined)) = events.last_mut() {
-                    if prev == "audio" {
-                        let mut all = STANDARD.decode(joined["data"].as_str().unwrap()).unwrap();
-                        all.extend(bytes);
-                        joined["data"] = json!(STANDARD.encode(all));
-                        continue;
-                    }
-                }
-            }
-            events.push((kind, data));
-        }
-        Recording { events, end }
-    }
-}
 
 struct Case {
     name: &'static str,
@@ -226,58 +53,43 @@ fn cases() -> Vec<Case> {
     vec![
         Case {
             name: "speech-on",
-            script: Script {
-                pieces: chunks(&answer, 9),
-                finish: Some("stop"),
-            },
+            script: Script::stream(chunks(&answer, 9), Some("stop")),
             speak: true,
             stop_at_first: false,
         },
         Case {
             name: "speech-off",
-            script: Script {
-                pieces: chunks(&answer, 9),
-                finish: Some("stop"),
-            },
+            script: Script::stream(chunks(&answer, 9), Some("stop")),
             speak: false,
             stop_at_first: false,
         },
         Case {
             name: "stopped",
-            script: Script {
-                pieces: stalled,
-                finish: Some("stop"),
-            },
+            script: Script::stream(stalled, Some("stop")),
             speak: false,
             stop_at_first: true,
         },
         Case {
             name: "cut-off",
-            script: Script {
-                pieces: chunks(&first_half, 9),
-                finish: Some("length"),
-            },
+            script: Script::stream(chunks(&first_half, 9), Some("length")),
             speak: false,
             stop_at_first: false,
         },
         Case {
             name: "connection-ended",
-            script: Script {
-                pieces: chunks(&first_half, 9),
-                finish: None,
-            },
+            script: Script::stream(chunks(&first_half, 9), None),
             speak: false,
             stop_at_first: false,
         },
         Case {
             name: "empty-sentence",
-            script: Script {
-                pieces: chunks(
+            script: Script::stream(
+                chunks(
                     r#"{"sentences":[{"display":"好。","speech":"好。"},{"display":"","speech":""}]}"#,
                     9,
                 ),
-                finish: Some("stop"),
-            },
+                Some("stop"),
+            ),
             speak: true,
             stop_at_first: false,
         },
@@ -399,10 +211,7 @@ async fn the_chat_page_sees_the_same_events() {
 async fn a_passage_read_aloud_finishes_before_complete() {
     // The model calls read_aloud on DeepSeek, then answers. The passage is read once,
     // the answer after it is only shown, and complete waits for the passage.
-    let url = serve(Script {
-        pieces: Vec::new(),
-        finish: None,
-    });
+    let url = serve(Script::stream(Vec::new(), None));
     let speech = Cloud::new(options(&url)).unwrap().speech_queue();
     let call = r#"{"text":"Listen carefully.","pace":"slow"}"#;
     let fake = studypal_harness::testing::FakeProvider::with([
@@ -418,19 +227,26 @@ async fn a_passage_read_aloud_finishes_before_complete() {
     let status = run(
         &fake,
         &selection,
-        TextTurn {
+        TutorTurn {
             options: &settings,
+            kind: Kind::Text,
+            conversation: "text",
             question: QUESTION,
             scene: &Scene::default(),
             history: &[],
-            speech: Some(speech),
+            voice: Some(Voice {
+                queue: speech,
+                mute: CancellationToken::new(),
+            }),
+            started: Instant::now(),
+            offset_ms: 0,
         },
         notify,
         None,
         &CancellationToken::new(),
     )
     .await;
-    assert_eq!(status, Ok(TurnStatus::Completed));
+    assert_eq!(status.map(|a| a.status), Ok(TurnStatus::Completed));
     let requests = fake.requests();
     assert_eq!(requests[0].tools[0].name, "read_aloud");
     // Only the passage was spoken, before the turn returned.

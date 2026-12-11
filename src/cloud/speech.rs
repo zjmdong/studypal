@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 // Recognition and synthesis live in the harness (listen and speech channels).
 impl Cloud {
     /// The text of a recording, with the configured recognition service.
-    pub(super) async fn transcribe(&self, wav: Vec<u8>) -> Result<String> {
+    pub(crate) async fn transcribe(&self, wav: Vec<u8>) -> Result<String> {
         self.listen.transcribe(wav).await
     }
 
