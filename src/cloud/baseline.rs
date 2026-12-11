@@ -8,6 +8,8 @@
 
 use super::*;
 use std::path::PathBuf;
+use studypal_harness::modules::tutor::{DEFAULT_STYLE, LEGACY_STYLE, STYLES};
+use studypal_harness::testing::{FakeProvider, Script};
 
 /// Tiny stand-ins for camera frames and photos. They are not real images.
 const PAGE: &str = "data:image/jpeg;base64,cGFnZS0x";
@@ -59,15 +61,45 @@ pub(super) fn wire(case: &Case) -> Result<Vec<u8>> {
             history.turn_page(case.scene.page_id);
             chat_request(&case.options, &case.question, &case.scene, history.pairs())?
         }
-        "text" => chat_request(
-            &case.options,
-            &case.question,
-            &case.scene,
-            text_history(&case.history),
-        )?,
+        "text" => return text_wire(case, None),
         other => anyhow::bail!("unknown mode {other}"),
     };
     Ok(serde_json::to_vec(&body)?)
+}
+
+/// The request a text question sends through the harness (H-14a), from the same input.
+/// With `speech`, the student's audio is on and `read_aloud` may be offered.
+pub(super) fn text_wire(case: &Case, speech: Option<Arc<SpeechQueue>>) -> Result<Vec<u8>> {
+    let selection = crate::tutor_turn::selection(&case.options).map_err(anyhow::Error::msg)?;
+    let fake = FakeProvider::with([Script::answer(
+        r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
+    )]);
+    let input = crate::tutor_turn::TextTurn {
+        options: &case.options,
+        question: &case.question,
+        scene: &case.scene,
+        history: &case.history,
+        speech,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(crate::tutor_turn::run(
+            &fake,
+            &selection,
+            input,
+            Arc::new(|_: &str, _: Value| {}),
+            None,
+            &CancellationToken::new(),
+        ))
+        .ok();
+    let sent = fake.requests();
+    ensure!(
+        sent.len() == 1,
+        "the text turn sent {} requests",
+        sent.len()
+    );
+    Ok(serde_json::to_vec(&sent[0].body(&selection.wire))?)
 }
 
 /// What the settings page sends for a built-in profile.
@@ -122,9 +154,9 @@ fn event(i: usize, scene: Value) -> Value {
 
 /// Every case, by name. The inputs are written next to the requests.
 fn cases() -> Vec<(String, Value)> {
-    let auto = preset(DEFAULT_TUTOR);
+    let auto = preset(DEFAULT_STYLE);
     let mut cases = Vec::new();
-    for (index, (_, prompt)) in TUTORS.iter().enumerate() {
+    for (index, (_, prompt)) in STYLES.iter().enumerate() {
         let name = ["auto", "hints", "mistakes", "answer", "teach", "review"][index];
         cases.push((
             format!("text-style-{name}"),
@@ -134,7 +166,7 @@ fn cases() -> Vec<(String, Value)> {
     }
     cases.push((
         "text-style-legacy".into(),
-        json!({"mode": "text", "options": official(&preset(LEGACY_TUTOR)),
+        json!({"mode": "text", "options": official(&preset(LEGACY_STYLE)),
                "question": "这道题第二步为什么要两边同时除以 3？", "scene": scene(0)}),
     ));
     cases.push((
@@ -361,15 +393,46 @@ fn live_history_rules() {
     assert!(history.pairs().is_empty(), "a new page starts afresh");
 }
 
+/// With the student's audio on, DeepSeek's own API also gets `read_aloud` and keeps JSON
+/// mode; without it the body is the 0.2.0 one. Every other service gets no tools at all.
 #[test]
-fn text_history_keeps_the_last_ten() {
-    let history: Vec<Previous> = (0..12)
-        .map(|i| Previous(i.to_string(), String::new(), Vec::new()))
-        .collect();
-    let kept: Vec<&str> = text_history(&history)
-        .iter()
-        .map(|p| p.0.as_str())
-        .collect();
-    assert_eq!(kept, ["2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]);
-    assert_eq!(text_history(&history[..3]).len(), 3);
+fn read_aloud_is_offered_only_on_deepseek() -> Result<()> {
+    use studypal_harness::channels::endpoint::Endpoint as SpeechEndpoint;
+    let mut tried = 0;
+    for (name, input) in cases() {
+        let case: Case = serde_json::from_value(input)?;
+        if case.mode != "text" {
+            continue;
+        }
+        // An unset voice fails before sending anything: no network in tests.
+        let voice = Synthesizer::new(reqwest::Client::new(), SpeechEndpoint::default(), "");
+        let actual = text_wire(&case, Some(Arc::new(SpeechQueue::new(voice))))?;
+        let expected = std::fs::read(request_path(&name))?;
+        let mut body: Value = serde_json::from_slice(&actual)?;
+        if case.options.apis.chat.official()? {
+            assert_eq!(body["tools"][0]["function"]["name"], "read_aloud", "{name}");
+            assert_eq!(body["tool_choice"], "auto", "{name}");
+            assert_eq!(
+                body["response_format"],
+                json!({"type": "json_object"}),
+                "{name}"
+            );
+            let fields = body.as_object_mut().unwrap();
+            fields.remove("tools");
+            fields.remove("tool_choice");
+            assert!(
+                serde_json::to_vec(&body)? == expected,
+                "{name}: only the tools may be added"
+            );
+        } else {
+            assert!(
+                actual == expected,
+                "{name}: {}",
+                first_difference(&expected, &actual)
+            );
+        }
+        tried += 1;
+    }
+    assert_eq!(tried, 12);
+    Ok(())
 }

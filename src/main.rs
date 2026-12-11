@@ -14,6 +14,7 @@ mod pdf;
 mod scene_source;
 mod sensors;
 mod session;
+mod tutor_turn;
 mod updates;
 use tauri::Manager;
 
