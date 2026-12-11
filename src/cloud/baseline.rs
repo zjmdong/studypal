@@ -7,8 +7,11 @@
 //! `STUDYPAL_BLESS_BASELINE=1 cargo test baseline` and review the diff.
 
 use super::*;
+use serde_json::json;
 use std::path::PathBuf;
+use studypal_harness::agent::context::AnsweredTurn;
 use studypal_harness::modules::tutor::{DEFAULT_STYLE, LEGACY_STYLE, STYLES};
+use studypal_harness::registry::capability::Kind;
 use studypal_harness::testing::{FakeProvider, Script};
 
 /// Tiny stand-ins for camera frames and photos. They are not real images.
@@ -47,39 +50,53 @@ fn folder() -> PathBuf {
 
 /// The request body as the app puts it on the wire.
 pub(super) fn wire(case: &Case) -> Result<Vec<u8>> {
-    let body = match case.mode.as_str() {
+    turn_wire(case, None)
+}
+
+/// The history the turn is given: the chat page's pairs, or a live session's history
+/// after the questions answered in it.
+fn turns(case: &Case) -> Result<(Kind, Vec<AnsweredTurn>)> {
+    Ok(match case.mode.as_str() {
         "live" => {
-            let mut history = LiveHistory::new(case.history.clone());
+            let mut history = crate::live_turn::LiveHistory::new(case.history.clone());
             for event in &case.events {
                 history.turn_page(event.scene.page_id);
-                history.push(Previous::with_scene(
+                history.push(AnsweredTurn::from_scene(
+                    0,
                     event.question.clone(),
                     event.answer.clone(),
                     &event.scene,
                 ));
             }
             history.turn_page(case.scene.page_id);
-            chat_request(&case.options, &case.question, &case.scene, history.pairs())?
+            (Kind::Live, history.snapshot())
         }
-        "text" => return text_wire(case, None),
+        "text" => (Kind::Text, crate::tutor_turn::previous_turns(&case.history)),
         other => anyhow::bail!("unknown mode {other}"),
-    };
-    Ok(serde_json::to_vec(&body)?)
+    })
 }
 
-/// The request a text question sends through the harness (H-14a), from the same input.
-/// With `speech`, the student's audio is on and `read_aloud` may be offered.
-pub(super) fn text_wire(case: &Case, speech: Option<Arc<SpeechQueue>>) -> Result<Vec<u8>> {
+/// The request a question sends through the harness (H-14a text, H-14b live), from the
+/// same input. With `speech`, the student's audio is on and `read_aloud` may be offered.
+pub(super) fn turn_wire(case: &Case, speech: Option<Arc<SpeechQueue>>) -> Result<Vec<u8>> {
     let selection = crate::tutor_turn::selection(&case.options).map_err(anyhow::Error::msg)?;
     let fake = FakeProvider::with([Script::answer(
         r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
     )]);
-    let input = crate::tutor_turn::TextTurn {
+    let (kind, history) = turns(case)?;
+    let input = crate::tutor_turn::TutorTurn {
         options: &case.options,
+        kind,
+        conversation: "baseline",
         question: &case.question,
         scene: &case.scene,
-        history: &case.history,
-        speech,
+        history: &history,
+        voice: speech.map(|queue| crate::tutor_turn::Voice {
+            queue,
+            mute: CancellationToken::new(),
+        }),
+        started: Instant::now(),
+        offset_ms: 0,
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -94,11 +111,7 @@ pub(super) fn text_wire(case: &Case, speech: Option<Arc<SpeechQueue>>) -> Result
         ))
         .ok();
     let sent = fake.requests();
-    ensure!(
-        sent.len() == 1,
-        "the text turn sent {} requests",
-        sent.len()
-    );
+    ensure!(sent.len() == 1, "the turn sent {} requests", sent.len());
     Ok(serde_json::to_vec(&sent[0].body(&selection.wire))?)
 }
 
@@ -349,6 +362,7 @@ fn baseline_requests_match() -> Result<()> {
 
 #[test]
 fn live_history_rules() {
+    use crate::live_turn::LiveHistory;
     let pair = |q: &str, files: usize| {
         Previous(
             q.into(),
@@ -362,22 +376,32 @@ fn live_history_rules() {
                 .collect(),
         )
     };
+    let answered = |q: &str, files: usize| {
+        let Previous(question, answer, attachments) = pair(q, files);
+        AnsweredTurn {
+            seq: 0,
+            page_id: 0,
+            question,
+            answer,
+            attachments,
+        }
+    };
     let questions = |history: &LiveHistory| -> Vec<String> {
-        history.pairs().iter().map(|p| p.0.clone()).collect()
+        history.turns().iter().map(|t| t.question.clone()).collect()
     };
     let mut history = LiveHistory::new((0..7).map(|i| pair(&i.to_string(), 0)).collect());
     assert_eq!(questions(&history), ["2", "3", "4", "5", "6"]);
-    history.push(pair("7", 1));
+    history.push(answered("7", 1));
     assert_eq!(questions(&history), ["3", "4", "5", "6", "7"]);
-    history.push(pair("8", 1));
+    history.push(answered("8", 1));
     assert!(
-        history.pairs()[3].2.is_empty(),
+        history.turns()[3].attachments.is_empty(),
         "older pictures are dropped"
     );
-    assert_eq!(history.pairs()[4].2.len(), 1);
-    history.push(pair("9", 0));
+    assert_eq!(history.turns()[4].attachments.len(), 1);
+    history.push(answered("9", 0));
     assert_eq!(
-        history.pairs()[3].2.len(),
+        history.turns()[3].attachments.len(),
         1,
         "a reply without pictures keeps them"
     );
@@ -385,12 +409,12 @@ fn live_history_rules() {
     history.turn_page(0);
     history.turn_page(4);
     assert_eq!(
-        history.pairs().len(),
+        history.turns().len(),
         5,
         "losing the page is not a new page"
     );
     history.turn_page(5);
-    assert!(history.pairs().is_empty(), "a new page starts afresh");
+    assert!(history.turns().is_empty(), "a new page starts afresh");
 }
 
 /// With the student's audio on, DeepSeek's own API also gets `read_aloud` and keeps JSON
@@ -401,12 +425,9 @@ fn read_aloud_is_offered_only_on_deepseek() -> Result<()> {
     let mut tried = 0;
     for (name, input) in cases() {
         let case: Case = serde_json::from_value(input)?;
-        if case.mode != "text" {
-            continue;
-        }
-        // An unset voice fails before sending anything: no network in tests.
+        // Text and live questions alike. An unset voice fails before sending anything: no network in tests.
         let voice = Synthesizer::new(reqwest::Client::new(), SpeechEndpoint::default(), "");
-        let actual = text_wire(&case, Some(Arc::new(SpeechQueue::new(voice))))?;
+        let actual = turn_wire(&case, Some(Arc::new(SpeechQueue::new(voice))))?;
         let expected = std::fs::read(request_path(&name))?;
         let mut body: Value = serde_json::from_slice(&actual)?;
         if case.options.apis.chat.official()? {
@@ -433,6 +454,6 @@ fn read_aloud_is_offered_only_on_deepseek() -> Result<()> {
         }
         tried += 1;
     }
-    assert_eq!(tried, 12);
+    assert_eq!(tried, 23);
     Ok(())
 }

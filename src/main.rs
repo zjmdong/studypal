@@ -10,10 +10,13 @@ mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
 // The harness reads scenes through it once the turn flow moves there (H-14).
+mod live_turn;
 #[cfg_attr(not(test), allow(dead_code))]
 mod scene_source;
 mod sensors;
 mod session;
+#[cfg(test)]
+mod test_server;
 mod tutor_turn;
 mod updates;
 use tauri::Manager;

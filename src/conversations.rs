@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use studypal_harness::modules;
+use studypal_harness::registry::module::{module_migrations, Module, ModuleRegistry};
 use studypal_harness::store::{
     new_id, now_ms, Migration, Result as DbResult, Store, StoreError, CORE_MIGRATIONS,
 };
@@ -39,6 +41,41 @@ struct HistoryDb {
     store: Store,
     files: PathBuf,
     staging: Arc<TempDir>,
+    /// The modules (H-11) on the same database: their tables are made with the rest, and
+    /// their tools and settings use this same `Store`.
+    #[allow(dead_code)] // Read by modules' settings and events, which come later.
+    modules: Arc<ModuleRegistry>,
+}
+
+/// Why the database could not be opened.
+#[derive(Debug)]
+enum OpenError {
+    /// The database itself, as before: the page says it is unavailable.
+    Store,
+    /// A module could not be registered: a bug in a module, never the student's data.
+    Modules(anyhow::Error),
+}
+
+impl From<StoreError> for OpenError {
+    fn from(_: StoreError) -> Self {
+        Self::Store
+    }
+}
+
+impl From<std::io::Error> for OpenError {
+    fn from(_: std::io::Error) -> Self {
+        Self::Store
+    }
+}
+
+impl OpenError {
+    /// What the page shows. A module failing to register says so, with the reason.
+    fn message(&self) -> String {
+        match self {
+            Self::Store => UNAVAILABLE.to_string(),
+            Self::Modules(error) => format!("功能模块登记失败：{error:#}"),
+        }
+    }
 }
 
 const UNAVAILABLE: &str = "无法打开对话数据库，本次对话仍可查看。";
@@ -52,9 +89,13 @@ impl Database {
             .map(PathBuf::from)
             .map_or(path, Ok);
         let opening = tauri::async_runtime::spawn_blocking(move || {
-            path.ok()
-                .and_then(|p| HistoryDb::open(&p).ok())
-                .ok_or_else(|| UNAVAILABLE.to_string())
+            let path = path.map_err(|_| UNAVAILABLE.to_string())?;
+            HistoryDb::open(&path).map_err(|error| {
+                if let OpenError::Modules(reason) = &error {
+                    crate::diag!("modules", "modules registration failed: {reason:#}");
+                }
+                error.message()
+            })
         });
         Self(
             async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
@@ -220,10 +261,23 @@ fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
 }
 
 impl HistoryDb {
-    fn open(dir: &Path) -> DbResult<Self> {
+    fn open(dir: &Path) -> Result<Self, OpenError> {
+        Self::open_modules(dir, modules::all(), &HashMap::new())
+    }
+
+    /// Opens the database with the core, conversation and modules' tables, and registers
+    /// the modules on the same `Store`; both steps take the same modules and switches.
+    fn open_modules(
+        dir: &Path,
+        modules: Vec<Module>,
+        overrides: &HashMap<String, bool>,
+    ) -> Result<Self, OpenError> {
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(MIGRATION);
+        migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
+        let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
+            .map_err(OpenError::Modules)?;
         let files = dir.join("attachments");
         fs::create_dir_all(&files)?;
         let clean = files.clone();
@@ -235,6 +289,7 @@ impl HistoryDb {
             store,
             files,
             staging: Arc::new(tempfile::tempdir()?),
+            modules: Arc::new(registry),
         })
     }
 

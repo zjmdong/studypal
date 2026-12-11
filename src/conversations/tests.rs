@@ -201,3 +201,29 @@ async fn overlapping_window_appends_and_replayed_stream_updates_keep_both_turns(
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn modules_share_the_conversation_database() {
+    // The tutor module is registered on the same Store, its tables made with the rest.
+    let (_dir, db) = database().await;
+    assert!(db.modules.store.path() == db.store.path());
+    assert!(
+        !db.modules.executor.contains("read_aloud"),
+        "a turn tool, not a fixed one"
+    );
+}
+
+#[test]
+fn a_module_that_cannot_register_says_so() {
+    // A module requiring one that does not exist: the page gets a clear message, not
+    // "database unavailable", and nothing is half-registered.
+    let dir = tempfile::tempdir().unwrap();
+    let mut broken = studypal_harness::modules::tutor::module();
+    broken.requires = &["missing"];
+    let error = HistoryDb::open_modules(dir.path(), vec![broken], &HashMap::new())
+        .err()
+        .expect("registration fails");
+    let message = error.message();
+    assert!(message.starts_with("功能模块登记失败："), "{message}");
+    assert_ne!(message, UNAVAILABLE);
+}

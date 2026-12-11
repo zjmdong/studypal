@@ -1,10 +1,13 @@
-use crate::cloud::{validate_attachments, Attachment, Cloud, LiveHistory, Previous, Scene, Turn};
+use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene};
+use crate::live_turn::{self, Live, LiveHistory, Outcome};
 use crate::options::Options;
+use crate::tutor_turn::{Notify, Voice};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
+use std::sync::Arc;
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
     AppHandle, Emitter, State,
@@ -54,6 +57,21 @@ impl Sessions {
             let _ = old.job.await;
         }
     }
+}
+
+/// The session's speech switch: cancelled while the student's audio is off.
+pub(crate) fn speech_token(enabled: bool) -> CancellationToken {
+    let token = CancellationToken::new();
+    if !enabled {
+        token.cancel();
+    }
+    token
+}
+
+/// Sends a turn's events with its number, the way every live event goes out.
+fn turn_notify(app: &AppHandle, id: u32, turn: u32) -> Notify {
+    let app = app.clone();
+    Arc::new(move |kind: &str, data: Value| notify(&app, id, turn, kind, data))
 }
 
 fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
@@ -166,7 +184,7 @@ pub async fn start_session(
     }
     let mut config = config.unwrap_or_default();
     let names = crate::sensors::active_wake_words(&zh, &en, &config.custom_wake);
-    config.options.wake_words = names.clone();
+    config.options.wake_words = names;
     let cloud = Cloud::new(std::mem::take(&mut config.options)).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
@@ -281,12 +299,7 @@ pub async fn start_session(
             id,
             child,
             cloud,
-            (
-                names,
-                config.history,
-                crate::cloud::speech_token(!config.tts_off),
-                frames,
-            ),
+            (config.history, speech_token(!config.tts_off), frames),
             rx,
             token,
         )
@@ -372,6 +385,19 @@ pub async fn sensor_command(
         .map_err(|_| "采集进程已退出".into())
 }
 
+/// Ends the running turn: cancels its token (stopping a passage read aloud in the
+/// background), drops its job, and gives the next turn a new token.
+fn interrupt(
+    token: &mut CancellationToken,
+    session: &CancellationToken,
+    jobs: &mut JoinSet<(u32, Outcome)>,
+) -> CancellationToken {
+    token.cancel();
+    jobs.abort_all();
+    *token = session.child_token();
+    token.clone()
+}
+
 #[derive(Deserialize)]
 struct Utterance {
     wav: String,
@@ -385,7 +411,6 @@ async fn run(
     mut child: tokio::process::Child,
     cloud: Cloud,
     context: (
-        Vec<String>,
         Vec<Previous>,
         CancellationToken,
         Channel<InvokeResponseBody>,
@@ -396,9 +421,13 @@ async fn run(
     let mut input = child.stdin.take().context("无法控制麦克风")?;
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
-    let mut jobs: JoinSet<(u32, Result<Option<Previous>>)> = JoinSet::new();
-    let (names, history, mut speech, frames) = context;
+    let mut jobs: JoinSet<(u32, Outcome)> = JoinSet::new();
+    let (history, mut speech, frames) = context;
     let mut history = LiveHistory::new(history);
+    let conversation = format!("live-{id}");
+    // The running turn's own token. Ending a turn cancels it before its job is
+    // dropped, so a passage being read aloud in the background stops with it.
+    let mut turn_cancel = cancel.child_token();
     let mut typed_reply = false;
     let mut typed_files = std::collections::VecDeque::new();
     let mut stats_logged = None;
@@ -419,7 +448,7 @@ async fn run(
                     }
                     // The person stopped the answer: drop it and its remaining speech.
                     if command.action == "stop" {
-                        jobs.abort_all();
+                        interrupt(&mut turn_cancel, &cancel, &mut jobs);
                         turn += 1;
                         crate::diag!("chat", "answer stopped by the person");
                         notify(app,id,turn,"stopped",json!({}));
@@ -436,14 +465,14 @@ async fn run(
                     if let Ok((tag, result)) = result {
                         if tag != turn { continue; }
                         match result {
-                            Ok(Some(pair)) => {
-                                history.push(pair);
+                            Ok(Some(answered)) => {
+                                history.push(answered);
                                 notify(app,id,turn,"complete",json!({}));
                             }
                             Ok(None) => {}
-                            Err(e) => {
-                                crate::diag!("chat", "answer failed: {e:#}");
-                                notify(app,id,turn,"error",json!({"message":format!("{e:#}")}))
+                            Err(message) => {
+                                crate::diag!("chat", "answer failed: {message}");
+                                notify(app,id,turn,"error",json!({"message":message}))
                             }
                         }
                     }
@@ -456,12 +485,12 @@ async fn run(
                         "error" => anyhow::bail!("{}",data["message"].as_str().unwrap_or("采集失败")),
                         "listening" => {
                             typed_reply=false;
-                            jobs.abort_all();
+                            interrupt(&mut turn_cancel, &cancel, &mut jobs);
                             turn += 1;
                             notify(app,id,turn,"listening",data);
                         }
                         "typed" => {
-                            jobs.abort_all();
+                            let token = interrupt(&mut turn_cancel, &cancel, &mut jobs);
                             turn+=1;
                             typed_reply=true;
                             let mut scene:Scene=serde_json::from_value(data["scene"].clone())?;
@@ -471,16 +500,19 @@ async fn run(
                             notify(app,id,turn,"listening",json!({"wake":"text"}));
                             notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
                             notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
-                            let (client,prior,handle)=(cloud.clone(),history.pairs().to_vec(),app.clone());
-                            let speech = speech.clone();
-                            let tag=turn;
+                            let (client,prior,handle)=(cloud.clone(),history.snapshot(),app.clone());
+                            let voice = Voice { queue: cloud.speech_queue(), mute: speech.clone() };
+                            let (tag, conversation) = (turn, conversation.clone());
                             jobs.spawn(async move {
-                                let answer=client.reply(&question,&scene,&prior,&speech,0,|kind,data| notify(&handle,id,tag,kind,data)).await;
-                                (tag,answer.map(|a| Some(Previous::with_scene(question, a, &scene))))
+                                let recorder = crate::developer_panel::recorder(&handle, &client.keys());
+                                let live = Live { cloud: &client, conversation: &conversation, scene: &scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag), recorder: recorder.clone(), cancel: &token };
+                                let outcome = live_turn::typed(live, &question).await;
+                                if recorder.is_some() { let _ = handle.emit("developer-turn", ()); }
+                                (tag, outcome)
                             });
                         }
                         "mic_off" if !typed_reply => {
-                            jobs.abort_all();
+                            interrupt(&mut turn_cancel, &cancel, &mut jobs);
                             turn+=1;
                             notify(app,id,turn,"mic_off",data);
                         }
@@ -489,12 +521,15 @@ async fn run(
                             history.turn_page(clip.scene.page_id);
                             notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
                             let wav = STANDARD.decode(&clip.wav)?;
-                            let (client, names, prior, handle) = (cloud.clone(),names.clone(),history.pairs().to_vec(),app.clone());
-                            let speech = speech.clone();
-                            let tag = turn;
+                            let (client, prior, handle) = (cloud.clone(),history.snapshot(),app.clone());
+                            let voice = Voice { queue: cloud.speech_queue(), mute: speech.clone() };
+                            let (tag, conversation, token) = (turn, conversation.clone(), turn_cancel.clone());
                             jobs.spawn(async move {
-                                let input = Turn {wav,scene:&clip.scene,endpoint_ms:clip.endpoint_ms,history:&prior,names:&names,speech:&speech};
-                                (tag, client.turn(input, |kind,data| notify(&handle,id,tag,kind,data)).await)
+                                let recorder = crate::developer_panel::recorder(&handle, &client.keys());
+                                let live = Live { cloud: &client, conversation: &conversation, scene: &clip.scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag), recorder: recorder.clone(), cancel: &token };
+                                let outcome = live_turn::spoken(live, wav, clip.endpoint_ms).await;
+                                if recorder.is_some() { let _ = handle.emit("developer-turn", ()); }
+                                (tag, outcome)
                             });
                         }
                         // Preview frames go to the page as raw JPEG bytes. As base64 text in
@@ -515,7 +550,7 @@ async fn run(
         }
         Ok(())
     }.await;
-    jobs.abort_all();
+    interrupt(&mut turn_cancel, &cancel, &mut jobs);
     drop(input);
     if tokio::time::timeout(std::time::Duration::from_secs(3), child.wait())
         .await
@@ -524,4 +559,29 @@ async fn run(
         let _ = child.kill().await;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn interrupting_cancels_the_turn_and_gives_a_fresh_token() {
+        // The running turn sees its token cancelled (so read_aloud stops too), its job is
+        // gone, and the next turn gets a new token that the session still owns.
+        let session = CancellationToken::new();
+        let mut token = session.child_token();
+        let running = token.clone();
+        let mut jobs: JoinSet<(u32, Outcome)> = JoinSet::new();
+        jobs.spawn(async {
+            std::future::pending::<()>().await;
+            (1, Ok(None))
+        });
+        let next = interrupt(&mut token, &session, &mut jobs);
+        assert!(running.is_cancelled());
+        assert!(!next.is_cancelled());
+        assert!(matches!(jobs.join_next().await, Some(Err(e)) if e.is_cancelled()));
+        session.cancel();
+        assert!(next.is_cancelled() && token.is_cancelled());
+    }
 }

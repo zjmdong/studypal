@@ -1,5 +1,5 @@
-//! Text questions through the harness (H-14a): the tutor capability run by the turn
-//! runner, with its turn events translated back into the events the chat page has
+//! Questions through the harness (H-14a text, H-14b live): the tutor capability run by
+//! the turn runner, with its turn events translated back into the events the page has
 //! always received (harness.md §5, §6.4).
 //!
 //! | Turn event | Frontend event |
@@ -9,8 +9,9 @@
 //! | speech channel audio (answer and `read_aloud`) | `audio` `{data, ms}` |
 //! | `Error` | the error text the command returns |
 //!
-//! `complete` is sent by the command once the turn completed. `ms` counts from the
-//! start of the turn, as 0.2.0 counted from the start of its reply. With speech on, a
+//! `complete` is sent by the caller once the turn completed. `ms` counts as 0.2.0
+//! counted: from the start of the reply for text and typed questions, and from the end
+//! of the spoken question for live ones ([`TutorTurn::started`], `offset_ms`). With speech on, a
 //! caption is sent when its sentence's turn to be spoken comes, so the next caption
 //! waits for the previous sentence's audio (the runner paces them); with speech off,
 //! captions go out at once. Once the model calls `read_aloud`, the sentence being read is
@@ -18,7 +19,7 @@
 //! student hears the passage, not the passage and a spoken answer.
 //! Nothing is sent after the turn was cancelled.
 
-use crate::cloud::{Cloud, Previous, Scene};
+use crate::cloud::{Attachment, Cloud, Previous, Scene};
 use crate::options::Options;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -80,6 +81,7 @@ fn tutor_error(error: &LlmError) -> String {
 struct Bridge {
     notify: Notify,
     clock: Instant,
+    offset: u64,
     cancel: CancellationToken,
     captions: Mutex<Captions>,
     first: OnceLock<u64>,
@@ -89,7 +91,7 @@ struct Bridge {
 
 impl Bridge {
     fn ms(&self) -> u64 {
-        self.clock.elapsed().as_millis() as u64
+        self.offset + self.clock.elapsed().as_millis() as u64
     }
 }
 
@@ -159,30 +161,41 @@ impl Provider for Recorded<'_> {
     }
 }
 
-/// One question from the chat page.
-pub struct TextTurn<'a> {
-    pub options: &'a Options,
-    pub question: &'a str,
-    pub scene: &'a Scene,
-    /// The answered pairs the page sends (already cut to its last 8).
-    pub history: &'a [Previous],
-    /// The voice, when the student's audio is on. `read_aloud` is offered only then.
-    pub speech: Option<Arc<SpeechQueue>>,
+/// The student's voice for a turn.
+#[derive(Clone)]
+pub struct Voice {
+    pub queue: Arc<SpeechQueue>,
+    /// The session's speech switch: muting cuts the sentence being read off and silences
+    /// passages read aloud. A text turn never mutes midway.
+    pub mute: CancellationToken,
 }
 
-/// Runs one text question. `Ok` with how the turn ended, or the error to show.
-pub async fn run(
-    provider: &dyn Provider,
-    selection: &Selection,
-    input: TextTurn<'_>,
-    notify: Notify,
-    recorder: Option<Arc<Recorder>>,
-    cancel: &CancellationToken,
-) -> Result<TurnStatus, String> {
-    let options = input.options;
-    let system = system_prompt(options);
-    let history: Vec<AnsweredTurn> = input
-        .history
+/// One question for the tutor.
+pub struct TutorTurn<'a> {
+    pub options: &'a Options,
+    pub kind: Kind,
+    pub conversation: &'a str,
+    pub question: &'a str,
+    pub scene: &'a Scene,
+    /// What was answered before, already cut as the page or the live session cuts it.
+    pub history: &'a [AnsweredTurn],
+    /// The voice, when the student's audio is on. `read_aloud` is offered only then.
+    pub voice: Option<Voice>,
+    /// Where `ms` counts from, and how many milliseconds had passed by then.
+    pub started: Instant,
+    pub offset_ms: u64,
+}
+
+/// How a turn ended, and its captions joined as the history keeps them.
+#[derive(Debug, PartialEq)]
+pub struct Answered {
+    pub status: TurnStatus,
+    pub answer: String,
+}
+
+/// The chat page's history pairs as answered turns.
+pub fn previous_turns(pairs: &[Previous]) -> Vec<AnsweredTurn> {
+    pairs
         .iter()
         .enumerate()
         .map(|(i, Previous(question, answer, files))| AnsweredTurn {
@@ -192,24 +205,43 @@ pub async fn run(
             answer: answer.clone(),
             attachments: files.clone(),
         })
-        .collect();
-    let clock = Instant::now();
+        .collect()
+}
+
+fn images(attachments: &[Attachment]) -> usize {
+    attachments.iter().map(|a| a.images.len()).sum()
+}
+
+/// Runs one question. `Ok` with how the turn ended, or the error to show.
+pub async fn run(
+    provider: &dyn Provider,
+    selection: &Selection,
+    input: TutorTurn<'_>,
+    notify: Notify,
+    recorder: Option<Arc<Recorder>>,
+    cancel: &CancellationToken,
+) -> Result<Answered, String> {
+    let options = input.options;
+    let system = system_prompt(options);
+    let (clock, offset) = (input.started, input.offset_ms);
+    let ms = move || offset + clock.elapsed().as_millis() as u64;
+    // Speech that is off when the question arrives stays off for the whole answer.
+    let voice = input.voice.filter(|v| !v.mute.is_cancelled());
     let audio: AudioSink = {
         let (notify, cancel) = (notify.clone(), cancel.clone());
+        let mute = voice.as_ref().map(|v| v.mute.clone()).unwrap_or_default();
         Arc::new(move |bytes: &[u8]| {
-            if !cancel.is_cancelled() {
-                let ms = clock.elapsed().as_millis() as u64;
-                notify("audio", json!({"data": STANDARD.encode(bytes), "ms": ms}));
+            if !cancel.is_cancelled() && !mute.is_cancelled() {
+                notify("audio", json!({"data": STANDARD.encode(bytes), "ms": ms()}));
             }
         })
     };
-    // Stops the answer's speech at once; nothing in a text turn mutes it midway.
-    let speaking = CancellationToken::new();
+    let speaking = voice.as_ref().map(|v| v.mute.clone()).unwrap_or_default();
     // This turn's quiet: once read_aloud is called, the sentence being read is finished
-    // and the rest of the answer is only shown.
+    // and the rest of the answer is only shown. A new one for every turn.
     let quiet = CancellationToken::new();
     let mut executor = Executor::new();
-    if let Some(speech) = &input.speech {
+    if let Some(Voice { queue: speech, .. }) = &voice {
         let failed: Failure =
             Arc::new(|error: &str| crate::diag!("speech", "read aloud failed: {error}"));
         let tool = ReadAloud::new(speech.clone(), audio.clone())
@@ -223,6 +255,7 @@ pub async fn run(
     let bridge = Arc::new(Bridge {
         notify,
         clock,
+        offset,
         cancel: cancel.clone(),
         captions: Mutex::new(Captions::new()),
         first: OnceLock::new(),
@@ -247,8 +280,8 @@ pub async fn run(
         results: Arc::new(MemoryResults::default()),
         bus: &bus,
         estimator: &estimator,
-        speech: input.speech.as_deref().map(|queue| SpeechOutput {
-            queue,
+        speech: voice.as_ref().map(|v| SpeechOutput {
+            queue: &v.queue,
             cancel: &speaking,
             quiet: &quiet,
             wake_words: &options.wake_words,
@@ -260,10 +293,10 @@ pub async fn run(
         .run(
             &capability,
             TurnInput {
-                conversation_id: "text",
-                kind: Kind::Text,
+                conversation_id: input.conversation,
+                kind: input.kind,
                 system: &system,
-                history: &history,
+                history: input.history,
                 scene: input.scene,
                 question: input.question,
             },
@@ -275,19 +308,16 @@ pub async fn run(
             recorder.ledger(&report.turn_id, ledger);
         }
     }
-    let photos = input
-        .scene
-        .attachments
-        .iter()
-        .map(|a| a.images.len())
-        .sum::<usize>();
+    let scene = input.scene;
+    let photos = usize::from(scene.page.is_some())
+        + usize::from(scene.roi.is_some())
+        + images(&scene.attachments);
     let answer = bridge
         .captions
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .text()
-        .chars()
-        .count();
+        .to_owned();
     let read_aloud = report
         .messages
         .iter()
@@ -298,19 +328,34 @@ pub async fn run(
         .sum::<usize>();
     match report.status {
         TurnStatus::Completed => {
-            // A passage read aloud in the background is part of this answer.
-            if let Some(speech) = &input.speech {
-                speech.wait_idle(cancel).await;
+            // A passage read aloud in the background is part of this answer: it is sent
+            // with this turn's events, before `complete`. Waiting ends at once when the
+            // turn is cancelled, as a new question or an interruption does.
+            if let Some(voice) = &voice {
+                voice.queue.wait_idle(cancel).await;
+            }
+            if cancel.is_cancelled() {
+                return Ok(Answered {
+                    status: TurnStatus::Cancelled,
+                    answer,
+                });
             }
             crate::diag!(
                 "cloud",
-                "answered: first sentence {} ms, done {} ms, {answer} characters, {photos} images, {read_aloud} read aloud",
+                "answered: first sentence {} ms, done {} ms, {} characters, {photos} images, {read_aloud} read aloud",
                 bridge.first.get().copied().unwrap_or_default(),
-                clock.elapsed().as_millis()
+                clock.elapsed().as_millis(),
+                answer.chars().count()
             );
-            Ok(TurnStatus::Completed)
+            Ok(Answered {
+                status: TurnStatus::Completed,
+                answer,
+            })
         }
-        TurnStatus::Cancelled => Ok(TurnStatus::Cancelled),
+        TurnStatus::Cancelled => Ok(Answered {
+            status: TurnStatus::Cancelled,
+            answer,
+        }),
         TurnStatus::Failed => {
             let message = bridge
                 .error
@@ -328,6 +373,28 @@ pub async fn run(
     }
 }
 
+/// A question with the student's settings: the chat service they chose (with the
+/// project's DeepSeek key on DeepSeek's own address when theirs is empty) and their
+/// voice when it is given.
+pub async fn answer(
+    cloud: &Cloud,
+    input: TutorTurn<'_>,
+    notify: Notify,
+    recorder: Option<Arc<Recorder>>,
+    cancel: &CancellationToken,
+) -> Result<Answered, String> {
+    let selection = selection(input.options)?;
+    let provider = match cloud.chat_provider(selection.wire) {
+        Ok(provider) => provider,
+        Err(e) => {
+            // 0.2.0 checked the address when it sent the question, after "thinking".
+            notify("stage", json!({"text": "正在思考"}));
+            return Err(e.to_string());
+        }
+    };
+    run(&provider, &selection, input, notify, recorder, cancel).await
+}
+
 /// What the chat page asks.
 pub struct TextQuestion<'a> {
     pub question: &'a str,
@@ -337,9 +404,7 @@ pub struct TextQuestion<'a> {
     pub speak: bool,
 }
 
-/// A text question with the student's settings: the chat service they chose (with the
-/// project's DeepSeek key on DeepSeek's own address when theirs is empty) and their
-/// voice when `speak` is on.
+/// A question from the chat page.
 pub async fn answer_text(
     cloud: &Cloud,
     ask: TextQuestion<'_>,
@@ -347,23 +412,25 @@ pub async fn answer_text(
     recorder: Option<Arc<Recorder>>,
     cancel: &CancellationToken,
 ) -> Result<TurnStatus, String> {
-    let selection = selection(cloud.options())?;
-    let provider = match cloud.chat_provider(selection.wire) {
-        Ok(provider) => provider,
-        Err(e) => {
-            // 0.2.0 checked the address when it sent the question, after "thinking".
-            notify("stage", json!({"text": "正在思考"}));
-            return Err(e.to_string());
-        }
-    };
-    let input = TextTurn {
+    let history = previous_turns(ask.history);
+    let input = TutorTurn {
         options: cloud.options(),
+        kind: Kind::Text,
+        conversation: "text",
         question: ask.question,
         scene: ask.scene,
-        history: ask.history,
-        speech: ask.speak.then(|| cloud.speech_queue()),
+        history: &history,
+        voice: ask.speak.then(|| Voice {
+            queue: cloud.speech_queue(),
+            mute: CancellationToken::new(),
+        }),
+        started: Instant::now(),
+        offset_ms: 0,
     };
-    run(&provider, &selection, input, notify, recorder, cancel).await
+    answer(cloud, input, notify, recorder, cancel)
+        .await
+        .map(|answered| answered.status)
 }
+
 #[cfg(test)]
 mod tests;

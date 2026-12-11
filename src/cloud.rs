@@ -4,35 +4,23 @@ mod baseline;
 mod golden;
 mod speech;
 use crate::options::{Endpoint, Options, SpeechProvider};
-use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use eventsource_stream::Eventsource;
-use futures_util::StreamExt;
-use reqwest::{Client, RequestBuilder};
+use anyhow::{ensure, Result};
+use reqwest::Client;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use studypal_harness::channels::endpoint as harness_endpoint;
-use studypal_harness::channels::listen::{self, Transcriber};
-use studypal_harness::channels::output::{Captions, ReplyEnd, ReplyProcessor, Sentences};
-use studypal_harness::channels::speech::{spoken_text, SpeechQueue, Synthesizer};
+use studypal_harness::channels::listen::Transcriber;
+use studypal_harness::channels::speech::{SpeechQueue, Synthesizer};
 use studypal_harness::llm::{ByokConfig, ByokProvider, ConfigError, Wire};
-use tokio::sync::mpsc;
+use studypal_harness::registry::capability::Kind;
 use tokio_util::sync::CancellationToken;
 
-pub fn speech_token(enabled: bool) -> CancellationToken {
-    let token = CancellationToken::new();
-    if !enabled {
-        token.cancel();
-    }
-    token
-}
-
-// The scene of a turn and its attachments now live in the harness (scene channel).
-use studypal_harness::channels::scene::{append_files, asks_in_chinese};
+// The scene of a turn and its attachments live in the harness (scene channel); hearing
+// the question, answering and speaking it too (listen channel, turn runner, speech
+// channel). What is left here is the student's settings turned into those services.
 pub use studypal_harness::channels::scene::{validate_attachments, Attachment, Scene};
-
 /// The third field is optional for clients with legacy text-only histories.
 #[derive(Clone, Deserialize)]
 pub struct Previous(
@@ -41,72 +29,8 @@ pub struct Previous(
     #[serde(default)] pub Vec<Attachment>,
 );
 
-impl Previous {
-    pub fn with_scene(question: String, answer: String, scene: &Scene) -> Self {
-        let mut files = Vec::new();
-        for (name, image) in [("本轮纸面", &scene.page), ("指尖局部", &scene.roi)] {
-            if let Some(url) = image {
-                files.push(Attachment {
-                    name: name.into(),
-                    images: vec![url.clone()],
-                    text: String::new(),
-                });
-            }
-        }
-        files.extend(scene.attachments.iter().cloned());
-        Self(question, answer, files)
-    }
-}
-
-/// Earlier questions a live session sends with each new one.
-pub const LIVE_TURNS: usize = 5;
-/// The history a live session sends: the last few answered questions on the current
-/// page. Only the newest question with pictures keeps them.
-#[derive(Clone, Default)]
-pub struct LiveHistory {
-    pairs: Vec<Previous>,
-    page_id: u64,
-}
-
-impl LiveHistory {
-    pub fn new(mut pairs: Vec<Previous>) -> Self {
-        pairs.drain(..pairs.len().saturating_sub(LIVE_TURNS));
-        Self { pairs, page_id: 0 }
-    }
-
-    /// A question arrived about this page. Turning to another page starts afresh.
-    pub fn turn_page(&mut self, page_id: u64) {
-        if self.page_id != 0 && page_id != 0 && self.page_id != page_id {
-            self.pairs.clear();
-        }
-        self.page_id = page_id;
-    }
-
-    /// A question was answered.
-    pub fn push(&mut self, pair: Previous) {
-        if !pair.2.is_empty() {
-            for old in &mut self.pairs {
-                old.2.clear();
-            }
-        }
-        self.pairs.push(pair);
-        if self.pairs.len() > LIVE_TURNS {
-            self.pairs.remove(0);
-        }
-    }
-
-    pub fn pairs(&self) -> &[Previous] {
-        &self.pairs
-    }
-}
-
-// Hearing the question, cutting the reply into sentences and speaking them live in the
-// harness (listen, output and speech channels).
-pub use studypal_harness::channels::output::Line;
-
 #[derive(Clone)]
 pub struct Cloud {
-    http: Client,
     key: String,
     options: Options,
     listen: Transcriber,
@@ -176,52 +100,6 @@ fn development_key(root: &std::path::Path) -> Option<String> {
         })
 }
 
-/// Room for a long reply: every sentence is written twice, as text and as speech.
-/// Only a ceiling: the model stops when its answer is done. 8192 is the most that
-/// common OpenAI-compatible services accept; one that allows less is retried with
-/// its own default.
-const ANSWER_TOKENS: u32 = 8192;
-/// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
-const ANSWER_TIME: Duration = Duration::from_secs(300);
-
-/// The body of the chat request for one question, exactly as it is sent.
-pub fn chat_request(
-    options: &Options,
-    question: &str,
-    scene: &Scene,
-    history: &[Previous],
-) -> Result<Value> {
-    let mut messages =
-        vec![json!({"role":"system","content":crate::tutor_turn::system_prompt(options)})];
-    let latest_files = history.iter().rposition(|pair| !pair.2.is_empty());
-    for (index, Previous(q, a, files)) in history.iter().enumerate() {
-        if Some(index) == latest_files {
-            let mut content = vec![json!({"type":"text","text":q})];
-            append_files(&mut content, files);
-            messages.push(json!({"role":"user","content":content}));
-        } else {
-            messages.push(json!({"role":"user","content":q}));
-        }
-        let prior = json!({"sentences":[{"display":a,"speech":a}]}).to_string();
-        messages.push(json!({"role":"assistant", "content":prior}));
-    }
-    messages.push(studypal_harness::channels::scene::user_message(
-        question, scene,
-    )?);
-    let ep = &options.apis.chat;
-    let model = if ep.model.is_empty() {
-        "deepseek-flash"
-    } else {
-        &ep.model
-    };
-    let mut body = json!({"model":model,"messages":messages,
-                      "response_format":{"type":"json_object"},"max_tokens":ANSWER_TOKENS,"stream":true});
-    if ep.official()? {
-        body["thinking"] = json!({"type":"disabled"});
-    }
-    Ok(body)
-}
-
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
@@ -245,11 +123,10 @@ impl Cloud {
             speech_endpoint(&options.apis.tts, &key),
             options.voice.clone(),
         );
-        let listen = Transcriber::new(http.clone(), speech_endpoint(&options.apis.asr, &key));
+        let listen = Transcriber::new(http, speech_endpoint(&options.apis.asr, &key));
         Ok(Self {
             key,
             options,
-            http,
             listen,
             speech: Arc::new(SpeechQueue::new(voice)),
         })
@@ -282,90 +159,27 @@ impl Cloud {
         [&self.key, &apis.chat.key, &apis.asr.key, &apis.tts.key]
     }
 
-    fn post(&self) -> Result<RequestBuilder> {
-        self.options.apis.chat.request(&self.http, &self.key)
-    }
-
-    async fn answer(
-        &self,
-        question: &str,
-        scene: &Scene,
-        history: &[Previous],
-        tx: mpsc::Sender<Line>,
-    ) -> Result<()> {
-        let mut body = chat_request(&self.options, question, scene, history)?;
-        let chinese = asks_in_chinese(question);
-        let send =
-            |body: &Value| -> Result<_> { Ok(self.post()?.timeout(ANSWER_TIME).json(body).send()) };
-        let mut res = send(&body)?.await.context("看题答疑连接失败")?;
-        if res.status() == reqwest::StatusCode::BAD_REQUEST {
-            // A service with a lower output limit rejects the ceiling: use its default.
-            let reason = res.text().await.unwrap_or_default();
-            ensure!(reason.contains("token"), "看题答疑返回 HTTP 400");
-            crate::diag!(
-                "cloud",
-                "output limit rejected; retrying with the service default"
-            );
-            body.as_object_mut().map(|b| b.remove("max_tokens"));
-            res = send(&body)?.await.context("看题答疑连接失败")?;
-        }
-        ensure!(
-            res.status().is_success(),
-            "看题答疑返回 HTTP {}",
-            res.status().as_u16()
-        );
-        let mut stream = res.bytes_stream().eventsource();
-        let mut sentences = Sentences::new(chinese);
-        let mut lines = Vec::new();
-        let mut done = false;
-        let mut cut = false;
-        while let Some(event) = stream.next().await {
-            let data = event?.data;
-            if data == "[DONE]" {
-                done = true;
-                break;
-            }
-            let delta: Value = serde_json::from_str(&data)?;
-            ensure!(delta.get("error").is_none(), "看题服务中断了本轮回答");
-            cut |= delta["choices"][0]["finish_reason"] == "length";
-            if let Some(token) = delta["choices"][0]["delta"]["content"].as_str() {
-                let pushed = sentences.push(token, &mut lines);
-                for line in lines.drain(..) {
-                    tx.send(line).await?;
-                }
-                pushed?;
-            }
-        }
-        let count = sentences.count();
-        let finished = sentences.finish(
-            ReplyEnd {
-                complete: done,
-                cut,
-            },
-            &mut lines,
-        );
-        if sentences.cut_off() {
-            crate::diag!(
-                "cloud",
-                "reply cut off at the length limit after {count} sentences"
-            );
-        }
-        for line in lines.drain(..) {
-            tx.send(line).await?;
-        }
-        finished
-    }
-
     pub async fn check(&self, service: &str) -> Result<()> {
         match service {
             "chat" => {
-                let (tx, mut rx) = mpsc::channel(8);
+                // A short question through the tutor, as a text question goes.
                 let scene = Scene::default();
-                let question = self.answer("请简单回应“收到”。", &scene, &[], tx);
-                tokio::try_join!(question, async {
-                    while rx.recv().await.is_some() {}
-                    Ok::<(), anyhow::Error>(())
-                })?;
+                let input = crate::tutor_turn::TutorTurn {
+                    options: &self.options,
+                    kind: Kind::Text,
+                    conversation: "check",
+                    question: "请简单回应“收到”。",
+                    scene: &scene,
+                    history: &[],
+                    voice: None,
+                    started: Instant::now(),
+                    offset_ms: 0,
+                };
+                let ignore: crate::tutor_turn::Notify = Arc::new(|_: &str, _: Value| {});
+                let cancel = CancellationToken::new();
+                crate::tutor_turn::answer(self, input, ignore, None, &cancel)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
             }
             "tts" => self.speak("你好", |_| {}).await?,
             "asr" => {
@@ -379,120 +193,6 @@ impl Cloud {
         }
         Ok(())
     }
-
-    pub async fn turn(
-        &self,
-        input: Turn<'_>,
-        event: impl Fn(&str, Value),
-    ) -> Result<Option<Previous>> {
-        let clock = Instant::now();
-        let elapsed = || input.endpoint_ms + clock.elapsed().as_millis() as u64;
-        event("stage", json!({"text":"正在转写"}));
-        let transcript = self.transcribe(input.wav).await.inspect_err(|e| {
-            crate::diag!(
-                "cloud",
-                "transcription failed after {} ms: {e:#}",
-                clock.elapsed().as_millis()
-            )
-        })?;
-        crate::diag!(
-            "cloud",
-            "transcribed in {} ms ({} characters)",
-            clock.elapsed().as_millis(),
-            transcript.chars().count()
-        );
-        event("transcript", json!({"text": transcript, "ms":elapsed()}));
-        let last_answer = input.history.last().map_or("", |p| p.1.as_str());
-        let Some(question) = listen::question(&transcript, input.names, last_answer) else {
-            crate::diag!("cloud", "nothing to answer (empty or echo)");
-            event("empty", json!({}));
-            return Ok(None);
-        };
-        let answer = self
-            .reply(
-                question,
-                input.scene,
-                input.history,
-                input.speech,
-                input.endpoint_ms + clock.elapsed().as_millis() as u64,
-                event,
-            )
-            .await?;
-        Ok(Some(Previous::with_scene(
-            question.to_owned(),
-            answer,
-            input.scene,
-        )))
-    }
-
-    pub async fn reply(
-        &self,
-        question: &str,
-        scene: &Scene,
-        history: &[Previous],
-        speech: &CancellationToken,
-        offset: u64,
-        event: impl Fn(&str, Value),
-    ) -> Result<String> {
-        let clock = Instant::now();
-        let elapsed = || offset + clock.elapsed().as_millis() as u64;
-        event("stage", json!({"text":"正在思考"}));
-        // Room for every sentence of a long answer: the reply keeps streaming in while
-        // earlier sentences are spoken, instead of pausing the connection until it
-        // times out.
-        let (tx, mut rx) = mpsc::channel::<Line>(1024);
-        let mut captions = Captions::new();
-        let first = std::sync::OnceLock::new();
-        let consume = async {
-            while let Some(line) = rx.recv().await {
-                first.get_or_init(|| clock.elapsed().as_millis());
-                let caption = captions.caption(&line.display);
-                event("answer", json!({"text":caption,"ms":elapsed()}));
-                if speech.is_cancelled() {
-                    continue;
-                }
-                let spoken = spoken_text(&line.display, &line.speech, &self.options.wake_words);
-                // The next caption waits until this sentence's audio is all out, as before.
-                self.speech
-                    .say(&spoken, speech, |bytes| {
-                        event(
-                            "audio",
-                            json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
-                        )
-                    })
-                    .await?;
-            }
-            Ok::<(), anyhow::Error>(())
-        };
-        let result = tokio::try_join!(self.answer(question, scene, history, tx), consume);
-        let answer = captions.into_text();
-        let photos = usize::from(scene.page.is_some()) + scene.attachments.len();
-        match &result {
-            Ok(_) => crate::diag!(
-                "cloud",
-                "answered: first sentence {} ms, done {} ms, {} characters, {photos} images",
-                first.get().copied().unwrap_or_default(),
-                clock.elapsed().as_millis(),
-                answer.chars().count()
-            ),
-            Err(e) => crate::diag!(
-                "cloud",
-                "answer failed after {} ms: {e:#}",
-                clock.elapsed().as_millis()
-            ),
-        }
-        result?;
-        Ok(answer)
-    }
-}
-
-pub struct Turn<'a> {
-    pub speech: &'a CancellationToken,
-    pub wav: Vec<u8>,
-    pub scene: &'a Scene,
-    pub endpoint_ms: u64,
-    pub history: &'a [Previous],
-    pub names: &'a [String],
 }
 
 #[cfg(test)]
