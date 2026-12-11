@@ -31,8 +31,9 @@
 2. 每个 PR 只做一件事，重构和行为变更请分开提交。
 3. 确认可以构建，且相关检查通过：
    ```powershell
-   cargo fmt --check
+   cargo fmt --all --check
    cargo clippy --locked
+   cargo test --locked -p studypal-harness
    .\setup.ps1 -Test
    node tests/smoke.mjs settings   # 以及与你的改动相关的测试
    ```

@@ -19,7 +19,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.2.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.3.0_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -139,6 +139,8 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 
 **Reading aloud.** Answers are spoken while they are still being written. Fractions, roots, powers and subscripts, derivatives, integrals, vectors, units and chemical equations in maths, physics and chemistry are read the way a teacher would say them, in Chinese or English. Voice wake pauses while StudyPal speaks, so its own voice can't wake it; to interrupt, click the stop button.
 
+**Ask for a reading or dictation.** Ask StudyPal to read something to you, e.g. *“Read this sentence, then explain the grammar”* or *“Dictate these words”*. It reads the text, then goes on to speak the explanation. Speech must be on (the speaker button in a live session, or **Read text replies aloud** for typed questions). This currently needs a DeepSeek chat model, and reading slowly works only with SiliconFlow or a custom OpenAI-compatible speech service.
+
 **Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
 
 ## Settings reference
@@ -156,7 +158,15 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 
 - **Camera and microphone are processed on your PC.** Paper detection, hand tracking, wake words and end-of-speech detection all run locally.
 - **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, your attachments, recent conversation turns and your tutor settings to the services *you* configured. Nothing is sent to the StudyPal authors.
-- **Stored locally:** conversations and preferences live in the app's WebView storage (`%LOCALAPPDATA%\com.studypal.tutor` on Windows, or `~/Library/WebKit/com.studypal.tutor` on macOS). API keys are kept in Windows Credential Manager or the macOS Keychain.
+- **Stored locally:** API keys are kept in Windows Credential Manager or the macOS Keychain. Everything else is in these folders:
+
+  | What | Windows | macOS |
+  | --- | --- | --- |
+  | Conversations and attachments | `%APPDATA%\com.studypal.tutor` | `~/Library/Application Support/com.studypal.tutor` |
+  | Preferences | `%LOCALAPPDATA%\com.studypal.tutor` | `~/Library/WebKit/com.studypal.tutor` |
+
+  Conversations are not encrypted: anyone who can use your computer account can read them.
+- **Upgrading from 0.2.0 or earlier:** your conversations are imported automatically the first time you open 0.3.0. The old copy stays in the preferences folder for now so you can go back to 0.2.0, so deleting an imported conversation does not remove it from that copy.
 - Wake-word training recordings are released right after verification.
 
 Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
@@ -178,6 +188,8 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* or *macOS System Settings → Privacy & Security → Camera* |
 | Paper isn't detected | Keep most of the sheet in view and avoid strong glare. With several sheets, point at the one you mean. Otherwise choose **Settings → General → Camera view → Whole picture** |
 | Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
+| Earlier conversations are missing after upgrading to 0.3.0 | Quit and reopen StudyPal to import them again. If they are still missing, do not delete app data; export the diagnostic log and open an issue |
+| StudyPal doesn't read a passage when asked | Turn speech on, and use a DeepSeek chat model |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
 | Small writing is blurry in the page picture | Move the camera closer or pick a higher mode in **Settings → General → Resolution**, and set **Page image** to *Enhanced* |
@@ -192,4 +204,4 @@ To help the developer find the cause, choose **Settings → About → Export dia
 
 Uninstall StudyPal from **Windows Settings → Apps → Installed apps**. Tick *Delete app data* to also remove conversations and settings. Stored keys can be removed in **Credential Manager → Windows Credentials** (entries start with `StudyPal/`).
 
-On macOS, quit StudyPal and move it from Applications to the Trash. Remove individual saved keys from Settings before uninstalling, or use Keychain Access.
+On macOS, quit StudyPal and move it from Applications to the Trash. Remove individual saved keys from Settings before uninstalling, or use Keychain Access. Conversations and settings stay in the folders listed under [Privacy and your data](#privacy-and-your-data); delete those folders to remove them.

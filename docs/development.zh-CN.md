@@ -4,11 +4,12 @@
 
 ## 架构
 
-StudyPal 是基于 [Tauri 2](https://tauri.app/) 的单个 Rust 程序：
+StudyPal 是基于 [Tauri 2](https://tauri.app/) 的 Rust workspace，最终编译成单个程序：
 
 | 部分 | 位置 | 说明 |
 | --- | --- | --- |
-| 窗口、命令、云端客户端 | `src/` | `chat.rs`（文字问答、PDF）、`session.rs`（实时学习）、`cloud.rs`（对话/ASR/TTS 流式调用）、`credentials.rs`（Windows 凭据管理器）、`math_speech.rs`（公式朗读） |
+| 窗口、命令 | `src/` | `chat.rs`（文字问答、PDF）、`session.rs`（实时学习）、`tutor_turn.rs`（通过 harness 处理每次提问）、`conversations.rs`（对话存储和导入）、`cloud.rs`（按设置创建模型服务）、`credentials.rs`（Windows 凭据管理器） |
+| harness 底座 | `crates/harness/` | 上下文、模型调用、工具、语音识别与合成、公式朗读、SQLite 存储和提示词。纯 Rust，不依赖原生库，测试可以在任何平台运行 |
 | 采集进程 | `src/sensors/` | 同一程序以 `--sensors` 启动。Media Foundation 摄像头、WASAPI 麦克风、OpenCV 纸面跟踪、ONNX Runtime 手部模型、sherpa-onnx 唤醒词、WebRTC VAD，通过 stdin/stdout 的 JSON 行与主程序通信 |
 | 界面 | `frontend/` | 由 Tauri 直接加载的原生 JavaScript 和 CSS，无需打包工具。严格 CSP，不加载任何远程资源 |
 | 前端依赖包 | `richtext/` | 用 esbuild 生成 `frontend/vendor/`（markdown-it、KaTeX、Material Web） |
@@ -46,7 +47,8 @@ StudyPal 是基于 [Tauri 2](https://tauri.app/) 的单个 Rust 程序：
 | `.\setup.ps1` | Debug 版本，位于 `target\debug\` |
 | `.\setup.ps1 -Release` | 可独立运行的 Release 目录 `target\release\`（含 DLL 和 `models\`） |
 | `.\setup.ps1 -Package` | NSIS 安装包，位于 `target\release\bundle\nsis\` |
-| `.\setup.ps1 -Test` | 编译并运行 Rust 单元测试 |
+| `.\setup.ps1 -Test` | 编译并运行应用的 Rust 单元测试 |
+| `cargo test -p studypal-harness` | 运行 harness 的测试，不需要模型和 OpenCV |
 | `.\setup.ps1 -Fixtures` | 生成回放测试用的语音和视频素材 |
 
 ## 开发配置
@@ -74,6 +76,8 @@ node tests/smoke.mjs settings
 node tests/smoke.mjs workspace
 node tests/smoke.mjs interface
 node tests/smoke.mjs training
+node tests/smoke.mjs providers
+node tests/smoke.mjs history
 node tests/smoke.mjs lab
 ```
 
@@ -81,15 +85,19 @@ node tests/smoke.mjs lab
 - `replay` 检查双语唤醒、句尾、整页和指尖 ROI。
 - `workspace` 使用本地模拟服务验证 PDF、文字/语音问答、历史记录、设备开关和取消操作。
 - `settings` 使用独立 WebView2 档案验证界面文字、配置持久化和密钥掩码。
-- 设置 `STUDYPAL_TEST_EXE` 可对安装后的程序运行同一套检查。
+- `history` 检查 0.2.0 对话的导入和数据库。
+- 在 Debug 构建中，smoke 测试不会碰你自己的对话、日志和密钥：数据写入 `local-data/tutor-test/` 下的临时目录，密钥只放在内存中。
+- 设置 `STUDYPAL_TEST_EXE` 可以测试另一个 **Debug** 构建。Release 构建不使用测试目录，对安装版运行会写入你真实的对话数据。
 
 部分测试会使用真实硬件或付费接口，请逐个、按需运行：
 
 | 测试 | 使用 |
 | --- | --- |
 | `fps`、`devices` | 真实摄像头和麦克风 |
-| `zh`、`en`、`follow`、`text` | 已配置的 DeepSeek 服务（计费） |
-| `hardware` | 音箱、麦克风、摄像头和云端服务（计费） |
+| `zh`、`en`、`follow`、`text` | DeepSeek，密钥由 `DEEPSEEK_API_KEY` 提供（计费），不使用应用里保存的密钥 |
+| `hardware` | 音箱、麦克风、摄像头和 DeepSeek，密钥由 `DEEPSEEK_API_KEY` 提供（计费） |
+
+每个 PR 都会由 `checks.yml` 检查 harness 的格式、lint 和测试，并扫描是否误提交了密钥。
 
 ## 重建前端依赖包
 
@@ -105,7 +113,7 @@ pnpm build
 
 ## 发布流程
 
-1. 同步修改 `Cargo.toml` 和 `Cargo.lock` 的版本，在 `docs/releases/vX.Y.Z.md` 编写中英文更新说明，通过 PR 合并到 `main`。
+1. 在 `dev` 上同步修改 `Cargo.toml` 和 `Cargo.lock` 的版本，更新 `CHANGELOG.md`，在 `docs/releases/vX.Y.Z.md` 编写中英文更新说明，再把 `dev` 合并到 `main`。
 2. 在 **Actions → Release → Run workflow** 选择分支。勾选 `test_signing` 后，工作流会用内置公钥校验安装包，可在 Actions 产物里检查两份更新清单。普通手动构建和 `main` 构建只输出安装包与校验和。
 3. 准备正式发布时推送对应的 `vX.Y.Z` 标签。工作流先向草稿上传安装包、分离签名、校验和及 GitHub 更新清单，再公开 Release。签名中的版本号必须与清单一致。在 Actions Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。本机运行 `.\setup.ps1 -Package` 时可不提供签名密钥。
 4. 如需启用 R2 镜像，创建 bucket（建议名称 `studypal-downloads`），绑定公开域名 `dl-sp-cf.zjmdo.com`，并生成仅作用于该 bucket 的对象读写凭据。在仓库 Variables 中设置 `R2_ACCOUNT_ID`、`R2_BUCKET`，在 Secrets 中设置 `R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`。标签发布会先将长期缓存的文件上传到 `studypal/vX.Y.Z/`，最后替换禁止缓存的 `studypal/latest.json`。镜像不可用时会在 Actions 中显示警告。手动运行工作流仅上传 Actions 产物。
@@ -120,7 +128,7 @@ R2 清单上传成功后，标签发布流程按主、次、补丁版本号保�
 
 ## 代码风格
 
-- Rust：`cargo fmt` 和 `cargo clippy`。
+- Rust：`cargo fmt --all` 和 `cargo clippy`。harness 须通过 `cargo clippy -p studypal-harness --all-targets -- -D warnings`。
 - JavaScript/CSS：保持现有的原生 ES 风格，不新增运行时依赖或远程资源（CSP 会阻止）。
 - 每个界面文字都需要中文原文，并在 `frontend/locale.js` 中添加英文翻译。
 
