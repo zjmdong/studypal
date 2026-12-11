@@ -166,8 +166,9 @@ You'll need the Rust MSVC toolchain, Visual Studio 2022 C++ Build Tools with the
 ## 🗂️ Project layout
 
 ```text
-src/                 Rust backend (Tauri commands, cloud client, credentials)
+src/                 Rust backend (Tauri commands, conversations, credentials)
 src/sensors/         Native capture process: camera, audio, vision, hands, wake words
+crates/harness/      Modular harness: context, model client, tools, speech, storage
 frontend/            WebView UI (vanilla JS + Material Web), no build step
 richtext/            Source for the bundled Markdown/KaTeX/Material vendor files
 tests/               End-to-end regression suite driving the real app
@@ -189,6 +190,8 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Rich-text replies with headings, highlights and tables, and a stop button
 - [x] Natural spoken formulas for maths, physics and chemistry, and long answers spoken to the end
 - [x] Privacy-safe diagnostic log export
+- [x] Modular harness, with existing features running on it as tools and capabilities
+- [x] Local database for conversations and their context
 - [ ] Continuous handwritten derivations across several lines
 - [ ] Mistake review and memory across study sessions
 - [ ] Real-time emotion and focus recognition

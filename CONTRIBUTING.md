@@ -31,8 +31,9 @@ Follow the [development guide](docs/development.md) to install the toolchain, bu
 2. Keep each PR focused on one change. Separate refactors from behaviour changes.
 3. Make sure it builds and the relevant checks pass:
    ```powershell
-   cargo fmt --check
+   cargo fmt --all --check
    cargo clippy --locked
+   cargo test --locked -p studypal-harness
    .\setup.ps1 -Test
    node tests/smoke.mjs settings   # and any suite related to your change
    ```
