@@ -65,7 +65,9 @@ pub fn preload() {
     let (asked, changed) = &PERMISSIONS_ASKED;
     *asked.lock().unwrap() = true;
     changed.notify_all();
-    let _ = with_keys(|_| Ok(()));
+    if crate::test_mode::data_dir().is_none() {
+        let _ = with_keys(|_| Ok(()));
+    }
 }
 
 fn store(keys: &BTreeMap<String, String>) -> Result<()> {
@@ -81,6 +83,9 @@ fn store(keys: &BTreeMap<String, String>) -> Result<()> {
 
 pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
     let account = account(service, endpoint)?;
+    if crate::test_mode::data_dir().is_some() {
+        return Ok(crate::test_mode::key(&account));
+    }
     with_keys(|keys| {
         if let Some(key) = keys.get(&account) {
             return Ok(Some(key.clone()));
@@ -110,6 +115,10 @@ pub fn save_service_key(service: String, url: String, key: String) -> Result<(),
         },
     )
     .map_err(|e| e.to_string())?;
+    if crate::test_mode::data_dir().is_some() {
+        crate::test_mode::save_key(&account, &key);
+        return Ok(());
+    }
     with_keys(|keys| {
         let mut next = keys.clone();
         if key.is_empty() {

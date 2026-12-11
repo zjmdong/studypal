@@ -105,8 +105,13 @@ macro_rules! diag {
 /// Opens this launch's log and keeps the previous launch's beside it.
 pub fn init(app: &AppHandle) {
     START.get_or_init(Instant::now);
-    let Ok(dir) = app.path().app_log_dir() else {
-        return;
+    // A smoke test logs into its own folder, leaving the installed app's log alone.
+    let dir = match crate::test_mode::data_dir() {
+        Some(test) => test.join("logs"),
+        None => match app.path().app_log_dir() {
+            Ok(dir) => dir,
+            Err(_) => return,
+        },
     };
     let _ = fs::create_dir_all(&dir);
     let _ = fs::rename(dir.join(FILE), dir.join(PREVIOUS));

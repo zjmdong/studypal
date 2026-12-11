@@ -84,10 +84,7 @@ type Cmd<T> = Result<T, String>;
 
 impl Database {
     pub fn open(path: tauri::Result<PathBuf>) -> Self {
-        #[cfg(debug_assertions)]
-        let path = std::env::var_os("STUDYPAL_TEST_DATA_DIR")
-            .map(PathBuf::from)
-            .map_or(path, Ok);
+        let path = crate::test_mode::data_dir().map_or(path, Ok);
         let opening = tauri::async_runtime::spawn_blocking(move || {
             let path = path.map_err(|_| UNAVAILABLE.to_string())?;
             HistoryDb::open(&path).map_err(|error| {

@@ -39,10 +39,7 @@ pub async fn export_developer_turn(app: AppHandle, turn_id: String) -> Result<St
         .record(&turn_id)
         .ok_or("找不到该回合")?;
     let folder = app.path().download_dir().map_err(|_| "找不到下载目录")?;
-    #[cfg(debug_assertions)]
-    let folder = std::env::var_os("STUDYPAL_TEST_DATA_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or(folder);
+    let folder = crate::test_mode::data_dir().unwrap_or(folder);
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         let bytes = serde_json::to_vec_pretty(&record).map_err(|_| "导出失败")?;
