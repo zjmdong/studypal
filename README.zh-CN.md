@@ -166,8 +166,9 @@ cd studypal
 ## 🗂️ 目录结构
 
 ```text
-src/                 Rust 后端（Tauri 命令、云端客户端、凭据管理）
+src/                 Rust 后端（Tauri 命令、对话管理、凭据管理）
 src/sensors/         原生采集进程：摄像头、音频、视觉、手部、唤醒词
+crates/harness/      模块化 harness 底座：上下文、模型调用、工具、语音、存储
 frontend/            WebView 界面（原生 JS + Material Web，无需构建）
 richtext/            打包 Markdown/KaTeX/Material 前端依赖的源码
 tests/               驱动真实应用的端到端回归测试
@@ -189,6 +190,8 @@ setup.ps1            一站式构建、测试和打包脚本
 - [x] 富文本回答（标题、高亮、表格），回答中可随时停止
 - [x] 数理化公式自然朗读，长回答完整读完
 - [x] 不含隐私内容的诊断日志导出
+- [x] 模块化 harness 底座，现有功能全面接入为工具和能力
+- [x] 本地数据库，存储对话与上下文
 - [ ] 跨多行的连续手写推导
 - [ ] 错题回顾和跨次学习记忆
 - [ ] 实时情绪和专注度识别

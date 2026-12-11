@@ -38,7 +38,8 @@ export async function settingsChecks(evaluate, until, cdp) {
   await evaluate("settings.controls.language.value='en';settings.controls.language.onchange()");
   await visible();
   assert.equal(await evaluate("id('app-version').parentElement.textContent.trim()"), "Windows desktop " + version);
-  assert.ok(await evaluate("!id('refresh-devices') && !id('devices-note') && document.querySelectorAll('[data-page=about] .facts > div').length===1"));
+  // About lists the version and the GitHub link.
+  assert.ok(await evaluate("!id('refresh-devices') && !id('devices-note') && document.querySelectorAll('[data-page=about] .facts > div').length===2 && !!document.querySelector('[data-page=about] .facts a[href=\"https://github.com/zjmdong/studypal\"]')"));
   await evaluate("settings.populateDevices()");
   await visible();
   await evaluate("for(const k of ['camera','microphone']) {const s=settings.controls[k]; if(s.options.length>1)s.value=s.options[1].value}");

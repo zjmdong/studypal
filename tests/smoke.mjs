@@ -5,12 +5,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdir, writeFile, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { interfaceChecks } from "./interface.mjs";
 import { trainingChecks, chineseTrainingChecks } from "./training.mjs";
 import { settingsChecks } from "./settings.mjs";
 import { updateChecks, updateFixtures } from "./updates.mjs";
 import { providerChecks } from "./providers.mjs";
+import { developerChecks } from "./developer.mjs";
+import { historyChecks } from "./history.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -26,6 +28,8 @@ assert(
     "training",
     "training-zh",
     "workspace",
+    "developer",
+    "history",
     "interface",
     "text",
     "devices",
@@ -40,19 +44,23 @@ const socket = createServer().listen(0, "127.0.0.1");
 await once(socket, "listening");
 const port = socket.address().port;
 await new Promise((resolve) => socket.close(resolve));
+await mkdir(dir, { recursive: true });
 const env = {
   ...process.env,
+  STUDYPAL_TEST_DATA_DIR: await mkdtemp(resolve(dir, "test-conversations-")),
   STUDYPAL_UPDATE_ENDPOINT: process.env.STUDYPAL_UPDATE_ENDPOINT || "http://127.0.0.1:1/latest.json,http://127.0.0.1:2/latest.json",
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
+if (["history", "developer"].includes(lang))
+  env.WEBVIEW2_USER_DATA_FOLDER = resolve(env.STUDYPAL_TEST_DATA_DIR, "webview");
 const mirrors = lang === "updates" ? await updateFixtures(process.env.STUDYPAL_TEST_INSTALLER) : [];
 if (mirrors.length) {
   env.STUDYPAL_UPDATE_ENDPOINT = mirrors.map(m => m.origin + "/latest.json").join(",");
   env.WEBVIEW2_USER_DATA_FOLDER = await mkdtemp(resolve(dir, "update-webview-"));
 }
 if (["settings", "workspace", "providers", "updates"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
-if (!["hardware", "devices", "text", "fps"].includes(lang))
+if (!["hardware", "devices", "text", "fps", "developer"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
@@ -181,36 +189,38 @@ try {
     await delay(2400);
     assert.equal((await readdir(captures)).length, 1);
     console.log("All five native CV panels and single auto-capture passed.");
+  } else if (lang === "developer") {
+    await developerChecks(evaluate, until, cdp, dir, env.STUDYPAL_TEST_DATA_DIR);
   } else if (lang === "training") {
     await trainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV, cdp);
   } else if (lang === "training-zh") {
     await chineseTrainingChecks(evaluate, until, dir, env.STUDYPAL_TEST_WAV);
   } else if (lang === "updates") {
     await updateChecks(evaluate, until, mirrors);
+  } else if (lang === "history") {
+    await historyChecks(evaluate, until);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
   } else if (lang === "providers") {
     await providerChecks(evaluate, until);
   } else if (lang === "fps") {
+    // The preview is a canvas: count the frames drawn on it. getContext returns the
+    // page's own context, so wrapping its drawImage sees every frame.
     await evaluate(
-      "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",
+      `window.cameraStarted=performance.now(); window.drawn=0;
+      const ctx=id('camera-video').getContext('2d',{willReadFrequently:true}), draw=ctx.drawImage.bind(ctx);
+      ctx.drawImage=(...a)=>{window.drawn++; window.firstFrameMs??=Math.round(performance.now()-cameraStarted); return draw(...a);};
+      id('start-live').click()`,
     );
     await until(
-      () =>
-        evaluate(
-          "!id('camera-video').hidden && id('camera-video').naturalWidth",
-        ),
+      () => evaluate("!id('camera-video').hidden && 'live' in id('camera-video').dataset"),
       35000,
       "Camera unavailable",
     );
     const result = await evaluate(`(async () => {
-      const img=id("camera-video");
-      let count=0;
-      const loaded=()=>count++;
-      img.addEventListener("load",loaded);
-      const start=performance.now();
+      const first=window.drawn, start=performance.now();
       await new Promise(r=>setTimeout(r,6000));
-      img.removeEventListener("load",loaded);
+      const count=window.drawn-first;
       return {fps:count*1000/(performance.now()-start), frames:count, camera:slots.camera.name};
     })()`);
     console.log(
@@ -219,7 +229,9 @@ try {
       "click to first frame (ms)",
       await evaluate("firstFrameMs"),
     );
-    if (result.fps < 15) throw Error("Slow preview: " + result.fps);
+    // The preview is capped at 15 fps (PREVIEW_PERIOD in src/sensors/camera.rs); allow
+    // for timing jitter, so a full-rate preview reads about 15 and never fails.
+    if (result.fps < 13) throw Error("Slow preview: " + result.fps);
     await evaluate("id('end-live').click()");
   } else if (lang === "text") {
     await evaluate(
@@ -333,7 +345,6 @@ try {
       o.wavePeak=Math.max(o.wavePeak||0,...composerMotion.history);
       o.voicedBars=composerMotion.history.filter(v=>v>0.13).length;
     }
-    if(e.kind==="preview")o.preview=true;
     if(e.kind==="audio")o.audioBytes=(o.audioBytes||0)+atob(e.data.data).length;
     if(e.kind==="transcript")o.asrMs=e.data.ms;
     if(e.kind==="scene"){o.page=!!e.data.page;o.roi=!!e.data.roi;}
@@ -343,7 +354,9 @@ try {
     const device = await until(
       async () => {
         const v = await evaluate(
-          "({error:observed.error,cam:document.getElementById('camera-video').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
+          // Preview frames reach the page as raw bytes, not as a "preview" event: a frame
+          // drawn on the preview canvas (it then carries data-live) shows the camera works.
+          "({error:observed.error,cam:document.getElementById('camera-video').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && 'live' in document.getElementById('camera-video').dataset})",
         );
         if (v.error) throw new Error(v.error);
         return v.ready ? v : null;
@@ -358,7 +371,8 @@ try {
       playback = spawn(
         "powershell.exe",
         [
-          "-NoProfile", "-File", resolve(root, "tests/play-fixture.ps1"),
+          // Bypass applies to this one process only, so it runs where scripts are disabled.
+          "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", resolve(root, "tests/play-fixture.ps1"),
           resolve(dir, "zh.wav"),
         ],
         { windowsHide: true, stdio: "inherit" },
@@ -389,8 +403,10 @@ try {
           console.log(v.status);
           lastStatus = v.status;
         }
+        // After the answer the status offers a follow-up only when follow-up listening
+        // is on (just "follow" turns it on); otherwise it invites the next question.
         return v.completed === (lang === "follow" ? 2 : 1) &&
-          v.status.includes("追问")
+          (lang === "follow" ? v.status.includes("追问") : v.status === "可以继续输入问题")
           ? v
           : null;
       },

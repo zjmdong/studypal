@@ -1,6 +1,6 @@
 [package]
 name = "studypal"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "A voice-first AI tutor that looks at the paper you are working on"
 license = "Apache-2.0"
@@ -8,10 +8,18 @@ repository = "https://github.com/zjmdong/studypal"
 publish = false
 default-run = "studypal"
 
+# The app is the root package. The harness is a separate crate with no native
+# dependencies, so its tests run on any machine. Commands run here still build
+# only the app unless they name a package (-p) or pass --workspace.
+[workspace]
+members = [".", "crates/harness"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+studypal-harness = { path = "crates/harness" }
+rusqlite = "0.43"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["macros", "sync", "process", "io-util", "time", "rt-multi-thread"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -23,6 +31,7 @@ uuid = { version = "1", features = ["v4"] }
 futures-util = "0.3"
 eventsource-stream = "0.2"
 anyhow = "1"
+async-trait = "0.1"
 regex = "1"
 open = "5"
 cpal = "0.15"

@@ -1,0 +1,200 @@
+{
+  "connection-ended": {
+    "end": "回答连接提前结束，请重试",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "因为要把 $x$ 的系数化成 1。"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n### 小结"
+        }
+      ]
+    ]
+  },
+  "cut-off": {
+    "end": "complete",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "因为要把 $x$ 的系数化成 1。"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n### 小结"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n回答太长，后面的内容没有说完。需要的话可以让我接着讲。"
+        }
+      ],
+      [
+        "complete",
+        {}
+      ]
+    ]
+  },
+  "empty-sentence": {
+    "end": "模型返回空句",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "好。"
+        }
+      ],
+      [
+        "audio",
+        {
+          "data": "AQIDBA=="
+        }
+      ]
+    ]
+  },
+  "speech-off": {
+    "end": "complete",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "因为要把 $x$ 的系数化成 1。"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n### 小结"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n- 两边同时除以 **3**\n- 得到 $x = 2$"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n小派觉得你已经会了。"
+        }
+      ],
+      [
+        "complete",
+        {}
+      ]
+    ]
+  },
+  "speech-on": {
+    "end": "complete",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "因为要把 $x$ 的系数化成 1。"
+        }
+      ],
+      [
+        "audio",
+        {
+          "data": "AQIDBA=="
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n### 小结"
+        }
+      ],
+      [
+        "audio",
+        {
+          "data": "AQIDBA=="
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n- 两边同时除以 **3**\n- 得到 $x = 2$"
+        }
+      ],
+      [
+        "audio",
+        {
+          "data": "AQIDBA=="
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "\n\n小派觉得你已经会了。"
+        }
+      ],
+      [
+        "audio",
+        {
+          "data": "AQIDBA=="
+        }
+      ],
+      [
+        "complete",
+        {}
+      ]
+    ]
+  },
+  "stopped": {
+    "end": "cancelled",
+    "events": [
+      [
+        "stage",
+        {
+          "text": "正在思考"
+        }
+      ],
+      [
+        "answer",
+        {
+          "text": "因为要把 $x$ 的系数化成 1。"
+        }
+      ]
+    ]
+  }
+}

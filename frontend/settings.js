@@ -138,10 +138,10 @@ function askName(title, initial, max, apply) {
   field.value = initial;
   field.maxLength = max;
   id("name-cancel").onclick = () => dialog.close();
-  id("name-form").onsubmit = (e) => {
+  id("name-form").onsubmit = async (e) => {
     e.preventDefault();
     const value = field.value.trim();
-    const error = value ? apply(value) : "请输入名称。";
+    const error = value ? await apply(value) : "请输入名称。";
     if (error) {
       id("name-error").textContent = tr(error);
       field.focus();
@@ -485,7 +485,6 @@ class PreferencesPanel {
     );
     this.wakeProfiles = [...this.current.wakeProfiles];
     this.resolutions = { ...this.current.resolutions };
-    this.training.summary();
     this.draftKeys = {};
     this.editedKeys = new Set();
     this.configs = this.current.configs.map((c) => ({ ...c }));
@@ -498,6 +497,8 @@ class PreferencesPanel {
         ctrl.value = this.current[key];
     }
     if (this.current.nickname === "本地用户") this.controls.nickname.value = "";
+    // After the wake words are in the form, so a saved custom word counts as trained.
+    this.training.summary();
     this.fillVoices(this.current.voice);
     this.showConfig();
     this.rangeLabels();

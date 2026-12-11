@@ -1,16 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod chat;
 mod cloud;
+mod conversations;
 #[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
+mod developer_panel;
 mod diagnostics;
-mod math_speech;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
-mod reply_json;
+// The harness reads scenes through it once the turn flow moves there (H-14).
+mod live_turn;
+#[cfg_attr(not(test), allow(dead_code))]
+mod scene_source;
 mod sensors;
 mod session;
+mod test_mode;
+#[cfg(test)]
+mod test_server;
+mod tutor_turn;
 mod updates;
 use tauri::Manager;
 
@@ -49,6 +57,11 @@ fn main() {
         context.config_mut().app.windows[0].title = "StudyPal · 桌面视觉实验台".into();
     }
     let builder = tauri::Builder::default();
+    let init_store = |app: &mut tauri::App| {
+        app.manage(conversations::Database::open(app.path().app_data_dir()));
+        Ok(())
+    };
+    let builder = builder.setup(init_store);
     #[cfg(all(debug_assertions, target_os = "macos"))]
     let builder = if std::env::args().nth(1).as_deref() == Some("--test-bundle-update") {
         // No real WebView needed; keep the main runloop for the platform updater.
@@ -75,6 +88,7 @@ fn main() {
         .manage(sensors::lab::Lab::default())
         .manage(session::Sessions::default())
         .manage(sensors::enrollment::Recordings::default())
+        .manage(studypal_harness::agent::devlog::DevLog::default())
         .manage(chat::TextJobs::default())
         .on_page_load(|view, load| {
             if view.label() == "main"
@@ -84,6 +98,14 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            conversations::stage_legacy_file,
+            conversations::import_legacy_history,
+            conversations::list_conversations,
+            conversations::read_conversation,
+            conversations::save_conversation,
+            conversations::rename_conversation,
+            conversations::delete_conversation,
+            conversations::read_attachment,
             updates::get_update_settings,
             updates::set_update_settings,
             updates::skip_update_version,
@@ -112,6 +134,11 @@ fn main() {
             chat::pdf_pages,
             chat::open_chat_link,
             chat::check_service,
+            developer_panel::set_developer_mode,
+            developer_panel::developer_turns,
+            developer_panel::export_developer_turn,
+            #[cfg(debug_assertions)]
+            developer_panel::developer_demo,
             diagnostics::diag_log,
             diagnostics::export_diagnostics
         ])

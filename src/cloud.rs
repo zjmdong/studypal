@@ -1,93 +1,26 @@
+#[cfg(test)]
+mod baseline;
+#[cfg(test)]
+mod golden;
 mod speech;
-use crate::options::{Options, Service};
-use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use eventsource_stream::Eventsource;
-use futures_util::StreamExt;
-use reqwest::{Client, RequestBuilder, Response};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use crate::options::{Endpoint, Options, SpeechProvider};
+use anyhow::{ensure, Result};
+use reqwest::Client;
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use studypal_harness::channels::endpoint as harness_endpoint;
+use studypal_harness::channels::listen::Transcriber;
+use studypal_harness::channels::speech::{SpeechQueue, Synthesizer};
+use studypal_harness::llm::{ByokConfig, ByokProvider, ConfigError, Wire};
+use studypal_harness::registry::capability::Kind;
 use tokio_util::sync::CancellationToken;
 
-pub const DEFAULT_TUTOR: &str = include_str!("tutors/auto.txt");
-/// Built-in tutor profiles. The first chooses among the others' styles by itself.
-pub const TUTORS: [(&str, &str); 6] = [
-    ("小派老师", DEFAULT_TUTOR),
-    ("仅提示", include_str!("tutors/hints.txt")),
-    ("仅找错", include_str!("tutors/mistakes.txt")),
-    ("给答案", include_str!("tutors/answer.txt")),
-    ("教学", include_str!("tutors/teach.txt")),
-    ("复习", include_str!("tutors/review.txt")),
-];
-/// The default prompt before tutor profiles, as stored in older settings.
-pub const LEGACY_TUTOR: &str = include_str!("tutors/legacy.txt");
-
-pub fn speech_token(enabled: bool) -> CancellationToken {
-    let token = CancellationToken::new();
-    if !enabled {
-        token.cancel();
-    }
-    token
-}
-const OUTPUT_FORMAT: &str = r#"回答简洁，通常一至三句，不说空话；只有讲解、对比、总结或复习时才写长一些，也尽量不超过十个短条目。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句或一个块放在一个对象内。display 用 Markdown 排版：关键结论用 **加粗**，最需要记住的一处用 ==高亮==（高亮里不放公式），内容较多时用“### 小标题”分段，并列要点用列表，对比用表格；一张表格或一个列表整体放在同一个 display 中，块与块之间分成不同对象，短回答不要加标题。数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语，不念 Markdown 符号，表格和列表只念出要点。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Attachment {
-    pub name: String,
-    #[serde(default)]
-    pub images: Vec<String>,
-    #[serde(default)]
-    pub text: String,
-}
-
-pub fn validate_attachments(items: &[Attachment]) -> Result<()> {
-    ensure!(items.len() <= 6, "每条消息最多添加 6 个附件");
-    let mut images = 0;
-    let mut size = 0;
-    for item in items {
-        ensure!(
-            item.name.chars().count() <= 255 && item.text.chars().count() <= 40000,
-            "附件名称或文本过长"
-        );
-        ensure!(
-            !item.images.is_empty() || !item.text.trim().is_empty(),
-            "附件为空"
-        );
-        for url in &item.images {
-            ensure!(
-                [
-                    "data:image/jpeg;base64,",
-                    "data:image/png;base64,",
-                    "data:image/webp;base64,"
-                ]
-                .iter()
-                .any(|p| url.starts_with(p)),
-                "图片格式无效"
-            );
-            images += 1;
-            size += url.len();
-        }
-    }
-    ensure!(
-        images <= 12 && size <= 20 * 1024 * 1024,
-        "图片总量过大，请减少附件"
-    );
-    Ok(())
-}
-
-#[derive(Clone, Default, Debug, Deserialize, Serialize)]
-pub struct Scene {
-    #[serde(default)]
-    pub attachments: Vec<Attachment>,
-    pub page: Option<String>,
-    pub roi: Option<String>,
-    pub page_id: u64,
-    #[serde(default)]
-    pub example: bool,
-}
-
+// The scene of a turn and its attachments live in the harness (scene channel); hearing
+// the question, answering and speaking it too (listen channel, turn runner, speech
+// channel). What is left here is the student's settings turned into those services.
+pub use studypal_harness::channels::scene::{validate_attachments, Attachment, Scene};
 /// The third field is optional for clients with legacy text-only histories.
 #[derive(Clone, Deserialize)]
 pub struct Previous(
@@ -96,86 +29,37 @@ pub struct Previous(
     #[serde(default)] pub Vec<Attachment>,
 );
 
-impl Previous {
-    pub fn with_scene(question: String, answer: String, scene: &Scene) -> Self {
-        let mut files = Vec::new();
-        for (name, image) in [("本轮纸面", &scene.page), ("指尖局部", &scene.roi)] {
-            if let Some(url) = image {
-                files.push(Attachment {
-                    name: name.into(),
-                    images: vec![url.clone()],
-                    text: String::new(),
-                });
-            }
-        }
-        files.extend(scene.attachments.iter().cloned());
-        Self(question, answer, files)
-    }
-}
-
-fn append_files(parts: &mut Vec<Value>, files: &[Attachment]) {
-    for item in files {
-        parts.push(json!({"type":"text","text":format!("学生附件《{}》\n{}",item.name,item.text)}));
-        for url in &item.images {
-            parts.push(json!({"type":"image_url","image_url":{"url":url}}));
-        }
-    }
-}
-
-#[derive(Clone, Deserialize)]
-pub struct Line {
-    pub display: String,
-    pub speech: String,
-}
-impl Line {
-    fn tidy(self) -> Self {
-        Self {
-            display: crate::reply_json::tidy(&self.display),
-            speech: crate::reply_json::tidy(&self.speech),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct Answer {
-    sentences: Vec<Line>,
-}
-
 #[derive(Clone)]
 pub struct Cloud {
-    http: Client,
     key: String,
     options: Options,
+    listen: Transcriber,
+    speech: Arc<SpeechQueue>,
 }
 
-pub fn system_instruction(options: &Options) -> String {
-    let prompt = options.system_prompt.trim();
-    let tutor = if prompt.is_empty() {
-        DEFAULT_TUTOR.trim()
+/// A speech service (recognition or synthesis) as the harness takes it: the key to use,
+/// with the project's DeepSeek key standing in for an empty one on DeepSeek's own address.
+fn speech_endpoint(ep: &Endpoint, fallback: &str) -> harness_endpoint::Endpoint {
+    use harness_endpoint::Provider;
+    let provider = ep.provider.map(|p| match p {
+        SpeechProvider::Deepseek => Provider::Deepseek,
+        SpeechProvider::Zhipu => Provider::Zhipu,
+        SpeechProvider::Siliconflow => Provider::Siliconflow,
+        SpeechProvider::Bailian => Provider::Bailian,
+        SpeechProvider::Doubao => Provider::Doubao,
+        SpeechProvider::Compatible => Provider::Compatible,
+    });
+    let key = if ep.key.is_empty() && ep.official().unwrap_or(false) {
+        fallback
     } else {
-        prompt
+        &ep.key
     };
-    let mut result = tutor.to_string();
-    let wake: Vec<_> = options
-        .wake_words
-        .iter()
-        .filter(|w| !w.trim().is_empty())
-        .collect();
-    if !wake.is_empty() {
-        let list = wake
-            .iter()
-            .map(|w| format!("“{w}”"))
-            .collect::<Vec<_>>()
-            .join("、");
-        result.push_str(&format!(
-            "\n\n{list} 是唤醒词，回答的字幕和口播稿里都不要出现，称呼自己时用“我”。"
-        ));
+    harness_endpoint::Endpoint {
+        provider,
+        url: ep.url.clone(),
+        model: ep.model.clone(),
+        key: key.to_owned(),
     }
-    if !options.preferences.trim().is_empty() {
-        result.push_str("\n\n学生的学习偏好\n");
-        result.push_str(options.preferences.trim());
-    }
-    format!("{result}\n\n{OUTPUT_FORMAT}")
 }
 
 fn clean_key(value: &str) -> Option<String> {
@@ -216,27 +100,6 @@ fn development_key(root: &std::path::Path) -> Option<String> {
         })
 }
 
-async fn checked(req: RequestBuilder, stage: &str) -> Result<Response> {
-    let res = req
-        .send()
-        .await
-        .with_context(|| format!("{stage}连接失败"))?;
-    ensure!(
-        res.status().is_success(),
-        "{stage}返回 HTTP {}",
-        res.status().as_u16()
-    );
-    Ok(res)
-}
-
-/// Room for a long reply: every sentence is written twice, as text and as speech.
-/// Only a ceiling: the model stops when its answer is done. 8192 is the most that
-/// common OpenAI-compatible services accept; one that allows less is retried with
-/// its own default.
-const ANSWER_TOKENS: u32 = 8192;
-/// A long streamed reply outlasts the client's usual timeout; a silent stream does not.
-const ANSWER_TIME: Duration = Duration::from_secs(300);
-
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
@@ -248,187 +111,75 @@ impl Cloud {
                 ep.key = crate::credentials::get(name, ep)?.unwrap_or_default();
             }
         }
+        let key = deepseek_key().unwrap_or_default();
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(50))
+            .read_timeout(Duration::from_secs(30))
+            .build()?;
+        let voice = Synthesizer::new(
+            http.clone(),
+            speech_endpoint(&options.apis.tts, &key),
+            options.voice.clone(),
+        );
+        let listen = Transcriber::new(http, speech_endpoint(&options.apis.asr, &key));
         Ok(Self {
-            key: deepseek_key().unwrap_or_default(),
+            key,
             options,
-            http: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(8))
-                .timeout(Duration::from_secs(50))
-                .read_timeout(Duration::from_secs(30))
-                .build()?,
+            listen,
+            speech: Arc::new(SpeechQueue::new(voice)),
         })
     }
 
-    fn post(&self, service: Service) -> Result<RequestBuilder> {
-        let ep = match service {
-            Service::Chat => &self.options.apis.chat,
-            Service::Asr => &self.options.apis.asr,
-            Service::Tts => &self.options.apis.tts,
-        };
-        ep.request(&self.http, &self.key, service)
+    pub fn options(&self) -> &Options {
+        &self.options
     }
 
-    async fn answer(
-        &self,
-        question: &str,
-        scene: &Scene,
-        history: &[Previous],
-        tx: mpsc::Sender<Line>,
-    ) -> Result<()> {
-        let mut messages =
-            vec![json!({"role":"system","content":system_instruction(&self.options)})];
-        let latest_files = history.iter().rposition(|pair| !pair.2.is_empty());
-        for (index, Previous(q, a, files)) in history.iter().enumerate() {
-            if Some(index) == latest_files {
-                let mut content = vec![json!({"type":"text","text":q})];
-                append_files(&mut content, files);
-                messages.push(json!({"role":"user","content":content}));
-            } else {
-                messages.push(json!({"role":"user","content":q}));
-            }
-            let prior = json!({"sentences":[{"display":a,"speech":a}]}).to_string();
-            messages.push(json!({"role":"assistant", "content":prior}));
-        }
-        let context = match (&scene.page, &scene.roi) {
-            _ if scene.example => "正在看应用内示例题面：3(x + 2) = 15，下一行是 3x + 6 = 15。",
-            (_, Some(_)) => "有整页及指尖局部。",
-            (Some(_), _) => "只有整页，当前未定位到指尖。",
-            _ if scene.attachments.iter().any(|file| !file.images.is_empty()) => {
-                "学生附上了题图，请结合图中的标记和学生的问题讲解。"
-            }
-            _ => "当前没有可用纸面图像。",
-        };
-        let chinese = question
-            .chars()
-            .any(|c| ('\u{3400}'..='\u{9fff}').contains(&c));
-        let language = if chinese {
-            "本轮使用中文作答。"
-        } else {
-            "Answer this question in English, including display and speech."
-        };
-        let mut parts = vec![
-            json!({"type":"text","text":format!("{language}\n{context}\n学生问：{question}")}),
-        ];
-        for url in [scene.page.as_ref(), scene.roi.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            parts.push(json!({"type":"image_url","image_url":{"url":url}}));
-        }
-        validate_attachments(&scene.attachments)?;
-        append_files(&mut parts, &scene.attachments);
-        messages.push(json!({"role":"user","content":parts}));
+    /// The voice, shared by everything that speaks with these settings.
+    pub fn speech_queue(&self) -> Arc<SpeechQueue> {
+        self.speech.clone()
+    }
+
+    /// The chat service through the harness (H-06): the student's key, or the project's
+    /// DeepSeek key on DeepSeek's own address when theirs is empty, as 0.2.0 sent it.
+    pub fn chat_provider(&self, wire: Wire) -> Result<ByokProvider, ConfigError> {
         let ep = &self.options.apis.chat;
-        let model = if ep.model.is_empty() {
-            "deepseek-flash"
+        let key = if ep.key.is_empty() && ep.official().unwrap_or(false) {
+            &self.key
         } else {
-            &ep.model
+            &ep.key
         };
-        let mut body = json!({"model":model,"messages":messages,
-                          "response_format":{"type":"json_object"},"max_tokens":ANSWER_TOKENS,"stream":true});
-        if ep.official()? {
-            body["thinking"] = json!({"type":"disabled"});
-        }
-        let send = |body: &Value| -> Result<_> {
-            Ok(self
-                .post(Service::Chat)?
-                .timeout(ANSWER_TIME)
-                .json(body)
-                .send())
-        };
-        let mut res = send(&body)?.await.context("看题答疑连接失败")?;
-        if res.status() == reqwest::StatusCode::BAD_REQUEST {
-            // A service with a lower output limit rejects the ceiling: use its default.
-            let reason = res.text().await.unwrap_or_default();
-            ensure!(reason.contains("token"), "看题答疑返回 HTTP 400");
-            crate::diag!(
-                "cloud",
-                "output limit rejected; retrying with the service default"
-            );
-            body.as_object_mut().map(|b| b.remove("max_tokens"));
-            res = send(&body)?.await.context("看题答疑连接失败")?;
-        }
-        ensure!(
-            res.status().is_success(),
-            "看题答疑返回 HTTP {}",
-            res.status().as_u16()
-        );
-        let mut stream = res.bytes_stream().eventsource();
-        let mut pending = String::new();
-        let mut done = false;
-        let mut count = 0;
-        let mut cut = false;
-        while let Some(event) = stream.next().await {
-            let data = event?.data;
-            if data == "[DONE]" {
-                done = true;
-                break;
-            }
-            let delta: Value = serde_json::from_str(&data)?;
-            ensure!(delta.get("error").is_none(), "看题服务中断了本轮回答");
-            cut |= delta["choices"][0]["finish_reason"] == "length";
-            if let Some(token) = delta["choices"][0]["delta"]["content"].as_str() {
-                pending.push_str(token);
-                if token.contains('}') {
-                    let repaired = crate::reply_json::repair(&pending);
-                    for line in complete_sentences(&repaired).into_iter().skip(count) {
-                        ensure!(
-                            !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
-                            "模型返回空句"
-                        );
-                        tx.send(line).await?;
-                        count += 1;
-                    }
-                }
-            }
-        }
-        ensure!(done, "回答连接提前结束，请重试");
-        let parsed = serde_json::from_str::<Answer>(&crate::reply_json::repair(&pending));
-        if cut && parsed.is_err() {
-            // The reply hit the length limit mid-sentence: keep what was shown and say so.
-            crate::diag!(
-                "cloud",
-                "reply cut off at the length limit after {count} sentences"
-            );
-            ensure!(
-                count > 0,
-                "回答太长，超出了单次回答的长度上限，请把问题拆开问"
-            );
-            let notice = if chinese {
-                "回答太长，后面的内容没有说完。需要的话可以让我接着讲。"
-            } else {
-                "The answer was too long and got cut off. Ask me to continue if you need the rest."
-            };
-            let line = Line {
-                display: notice.into(),
-                speech: notice.into(),
-            };
-            tx.send(line).await?;
-            return Ok(());
-        }
-        let answer = parsed.context("模型未返回完整的字幕与朗读稿")?;
-        ensure!(!answer.sentences.is_empty(), "模型返回了空回答");
-        for line in answer.sentences.into_iter().skip(count).map(Line::tidy) {
-            ensure!(
-                !line.speech.trim().is_empty() && !line.display.trim().is_empty(),
-                "模型返回空句"
-            );
-            tx.send(line).await?;
-        }
-        Ok(())
+        ByokProvider::new(ByokConfig::new(ep.url.clone(), key.as_str(), wire))
+    }
+
+    /// Every key these settings use, for the developer panel to redact.
+    pub fn keys(&self) -> [&str; 4] {
+        let apis = &self.options.apis;
+        [&self.key, &apis.chat.key, &apis.asr.key, &apis.tts.key]
     }
 
     pub async fn check(&self, service: &str) -> Result<()> {
         match service {
             "chat" => {
-                let (tx, mut rx) = mpsc::channel(8);
+                // A short question through the tutor, as a text question goes.
                 let scene = Scene::default();
-                let question = self.answer("请简单回应“收到”。", &scene, &[], tx);
-                tokio::try_join!(question, async {
-                    while rx.recv().await.is_some() {}
-                    Ok::<(), anyhow::Error>(())
-                })?;
+                let input = crate::tutor_turn::TutorTurn {
+                    options: &self.options,
+                    kind: Kind::Text,
+                    conversation: "check",
+                    question: "请简单回应“收到”。",
+                    scene: &scene,
+                    history: &[],
+                    voice: None,
+                    started: Instant::now(),
+                    offset_ms: 0,
+                };
+                let ignore: crate::tutor_turn::Notify = Arc::new(|_: &str, _: Value| {});
+                let cancel = CancellationToken::new();
+                crate::tutor_turn::answer(self, input, ignore, None, &cancel)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
             }
             "tts" => self.speak("你好", |_| {}).await?,
             "asr" => {
@@ -442,297 +193,45 @@ impl Cloud {
         }
         Ok(())
     }
-
-    pub async fn turn(
-        &self,
-        input: Turn<'_>,
-        event: impl Fn(&str, Value),
-    ) -> Result<Option<Previous>> {
-        let clock = Instant::now();
-        let elapsed = || input.endpoint_ms + clock.elapsed().as_millis() as u64;
-        event("stage", json!({"text":"正在转写"}));
-        let transcript = self.transcribe(input.wav).await.inspect_err(|e| {
-            crate::diag!(
-                "cloud",
-                "transcription failed after {} ms: {e:#}",
-                clock.elapsed().as_millis()
-            )
-        })?;
-        crate::diag!(
-            "cloud",
-            "transcribed in {} ms ({} characters)",
-            clock.elapsed().as_millis(),
-            transcript.chars().count()
-        );
-        event("transcript", json!({"text": transcript, "ms":elapsed()}));
-        let question = strip_wake(&transcript, input.names);
-        let last_answer = input.history.last().map_or("", |p| p.1.as_str());
-        if question.is_empty() || echoes(question, last_answer) {
-            crate::diag!("cloud", "nothing to answer (empty or echo)");
-            event("empty", json!({}));
-            return Ok(None);
-        }
-        let answer = self
-            .reply(
-                question,
-                input.scene,
-                input.history,
-                input.speech,
-                input.endpoint_ms + clock.elapsed().as_millis() as u64,
-                event,
-            )
-            .await?;
-        Ok(Some(Previous::with_scene(
-            question.to_owned(),
-            answer,
-            input.scene,
-        )))
-    }
-
-    pub async fn reply(
-        &self,
-        question: &str,
-        scene: &Scene,
-        history: &[Previous],
-        speech: &CancellationToken,
-        offset: u64,
-        event: impl Fn(&str, Value),
-    ) -> Result<String> {
-        let clock = Instant::now();
-        let elapsed = || offset + clock.elapsed().as_millis() as u64;
-        event("stage", json!({"text":"正在思考"}));
-        // Room for every sentence of a long answer: the reply keeps streaming in while
-        // earlier sentences are spoken, instead of pausing the connection until it
-        // times out.
-        let (tx, mut rx) = mpsc::channel::<Line>(1024);
-        let mut answer = String::new();
-        let first = std::sync::OnceLock::new();
-        let mut after_block = false;
-        let consume = async {
-            while let Some(line) = rx.recv().await {
-                first.get_or_init(|| clock.elapsed().as_millis());
-                let block = is_block(&line.display);
-                let separator = if answer.is_empty() {
-                    ""
-                } else if block || after_block {
-                    "\n\n"
-                } else if answer.ends_with(['.', '!', '?'])
-                    && line.display.starts_with(|c: char| c.is_ascii_alphabetic())
-                {
-                    " "
-                } else {
-                    ""
-                };
-                after_block = block;
-                let caption = format!("{separator}{}", line.display);
-                event("answer", json!({"text":caption,"ms":elapsed()}));
-                answer.push_str(&caption);
-                if speech.is_cancelled() {
-                    continue;
-                }
-                let spoken = unsay_wake_words(
-                    &crate::math_speech::render(&line.display, &line.speech),
-                    &self.options.wake_words,
-                );
-                let tts = self.speak(&spoken, |bytes| {
-                    event(
-                        "audio",
-                        json!({"data":STANDARD.encode(bytes),"ms":elapsed()}),
-                    )
-                });
-                tokio::select! {
-                    biased;
-                    _ = speech.cancelled() => {}
-                    result = tts => result?,
-                }
-            }
-            Ok::<(), anyhow::Error>(())
-        };
-        let result = tokio::try_join!(self.answer(question, scene, history, tx), consume);
-        let photos = usize::from(scene.page.is_some()) + scene.attachments.len();
-        match &result {
-            Ok(_) => crate::diag!(
-                "cloud",
-                "answered: first sentence {} ms, done {} ms, {} characters, {photos} images",
-                first.get().copied().unwrap_or_default(),
-                clock.elapsed().as_millis(),
-                answer.chars().count()
-            ),
-            Err(e) => crate::diag!(
-                "cloud",
-                "answer failed after {} ms: {e:#}",
-                clock.elapsed().as_millis()
-            ),
-        }
-        result?;
-        Ok(answer)
-    }
-}
-
-/// Whether a caption is a Markdown block (heading, list, table, quote or display
-/// formula) that needs blank lines around it instead of running on after the last one.
-fn is_block(display: &str) -> bool {
-    let text = display.trim_start();
-    let numbered = text.find(['.', ')']).is_some_and(|at| {
-        at > 0
-            && at <= 3
-            && text[..at].chars().all(|c| c.is_ascii_digit())
-            && text[at + 1..].starts_with(' ')
-    });
-    numbered
-        || text.contains('\n')
-        || ["#", "|", "- ", "* ", "+ ", "> ", "$$", "\\["]
-            .iter()
-            .any(|p| text.starts_with(p))
-}
-
-pub struct Turn<'a> {
-    pub speech: &'a CancellationToken,
-    pub wav: Vec<u8>,
-    pub scene: &'a Scene,
-    pub endpoint_ms: u64,
-    pub history: &'a [Previous],
-    pub names: &'a [String],
-}
-
-fn complete_sentences(partial: &str) -> Vec<Line> {
-    let mut lines = Vec::new();
-    let Some((_, suffix)) = partial.split_once("\"sentences\"") else {
-        return lines;
-    };
-    let Some(mut remaining) = suffix
-        .trim_start()
-        .strip_prefix(':')
-        .and_then(|s| s.trim_start().strip_prefix('['))
-    else {
-        return lines;
-    };
-    loop {
-        let mut stream = serde_json::Deserializer::from_str(remaining).into_iter::<Line>();
-        let Some(Ok(line)) = stream.next() else {
-            break;
-        };
-        lines.push(line.tidy());
-        let Some(next) = remaining[stream.byte_offset()..]
-            .trim_start()
-            .strip_prefix(',')
-        else {
-            break;
-        };
-        remaining = next;
-    }
-    lines
-}
-
-fn letters(text: &str) -> Vec<char> {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// Whether a transcript is StudyPal's own previous reply picked up by the microphone.
-fn echoes(question: &str, answer: &str) -> bool {
-    let (q, a) = (letters(question), letters(answer));
-    if q.len() < 6 || a.is_empty() {
-        return false;
-    }
-    let pairs: std::collections::HashSet<_> = a.windows(2).collect();
-    let found = q.windows(2).filter(|w| pairs.contains(w)).count();
-    // Transcription changes some words ("3" heard as "三"), so most, not all, must match.
-    found * 10 >= (q.len() - 1) * 6
-}
-
-/// Keeps wake words out of the voice: "小派觉得" is read as "我觉得".
-fn unsay_wake_words(text: &str, words: &[String]) -> String {
-    let mut out = text.to_owned();
-    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
-        let pattern = regex::RegexBuilder::new(&regex::escape(word))
-            .case_insensitive(true)
-            .build();
-        let Ok(pattern) = pattern else { continue };
-        out = pattern
-            .replace_all(&out, |c: &regex::Captures<'_>| {
-                let start = c.get(0).unwrap().start();
-                let before = out[..start].chars().last();
-                match before {
-                    Some('是' | '叫') => "你的学习伙伴".to_owned(),
-                    _ if word.is_ascii() => String::new(),
-                    _ => "我".to_owned(),
-                }
-            })
-            .into_owned();
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn strip_wake<'a>(text: &'a str, names: &[String]) -> &'a str {
-    let trim = |c: char| c.is_whitespace() || "，。！？、,.!?：:".contains(c);
-    let mut q = text.trim_matches(trim);
-    if let Some(name) = names
-        .iter()
-        .filter(|s| !s.is_empty())
-        .filter(|name| {
-            q.get(..name.len())
-                .is_some_and(|s| s.eq_ignore_ascii_case(name))
-                && !(name.is_ascii()
-                    && q.as_bytes()
-                        .get(name.len())
-                        .is_some_and(u8::is_ascii_alphabetic))
-        })
-        .max_by_key(|s| s.len())
-    {
-        q = q[name.len()..].trim_matches(trim);
-    }
-    // A question can also end with the name: "这一步怎么来的，小派？"
-    if let Some(name) = names
-        .iter()
-        .filter(|s| !s.is_empty() && q.len() > s.len())
-        .filter(|name| {
-            let cut = q.len() - name.len();
-            q.is_char_boundary(cut)
-                && q[cut..].eq_ignore_ascii_case(name)
-                && !(name.is_ascii() && q.as_bytes()[cut - 1].is_ascii_alphabetic())
-        })
-        .max_by_key(|s| s.len())
-    {
-        q = q[..q.len() - name.len()].trim_matches(trim);
-    }
-    q
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn markdown_blocks_get_their_own_paragraph() {
-        for block in [
-            "### 思路",
-            "| 量 | 值 |\n|---|---|",
-            "- 先通分",
-            "1. 移项",
-            "$$x=1$$",
-            "> 注意",
-        ] {
-            assert!(is_block(block), "{block}");
-        }
-        for line in [
-            "**结论**：对。",
-            "2x+1=5，所以 x=2。",
-            "10.5 是对的。",
-            "*斜体*",
-        ] {
-            assert!(!is_block(line), "{line}");
-        }
-    }
-
-    #[test]
-    fn tutor_profiles_share_the_basics() {
-        let base = TUTORS[0].1.lines().next().unwrap();
-        for (name, prompt) in TUTORS {
-            assert!(prompt.starts_with(base), "{name}");
-        }
-        assert_ne!(LEGACY_TUTOR.trim(), DEFAULT_TUTOR.trim());
+    fn the_project_key_only_goes_to_deepseek_speech() {
+        use harness_endpoint::Provider;
+        let local = Endpoint {
+            url: "http://localhost:5432/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(speech_endpoint(&local, "private").key, "");
+        let official = Endpoint {
+            url: "https://api.deepseek.com/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(speech_endpoint(&official, "private").key, "private");
+        let own = Endpoint {
+            provider: Some(SpeechProvider::Doubao),
+            url: "https://api.deepseek.com".into(),
+            model: "m".into(),
+            key: "own".into(),
+        };
+        let ep = speech_endpoint(&own, "private");
+        assert_eq!(
+            (
+                ep.provider,
+                ep.url.as_str(),
+                ep.model.as_str(),
+                ep.key.as_str()
+            ),
+            (
+                Some(Provider::Doubao),
+                "https://api.deepseek.com",
+                "m",
+                "own"
+            )
+        );
     }
 
     #[tokio::test]
@@ -753,7 +252,7 @@ mod tests {
                 "这是链式法则。",
             ),
         ] {
-            let line = crate::math_speech::render(display, speech);
+            let line = studypal_harness::channels::speech::math::render(display, speech);
             let mut pcm = Vec::new();
             client
                 .speak(&line, |chunk| pcm.extend_from_slice(chunk))
@@ -782,49 +281,5 @@ mod tests {
             }
         }
         Ok(())
-    }
-    #[test]
-    fn own_voice_is_not_a_question() {
-        let answer = "小派觉得这一步要先移项，把 3 移到右边。";
-        assert!(echoes("小派觉得这一步要先移项", answer));
-        assert!(echoes("这一步要先移像，把三移到右边", answer));
-        assert!(!echoes("为什么要先移项呢，我没听懂", answer));
-        assert!(!echoes("移项", answer));
-        let words = ["小派".to_owned(), "Hey Pal".to_owned()];
-        assert_eq!(unsay_wake_words("小派觉得可以", &words), "我觉得可以");
-        assert_eq!(unsay_wake_words("我是小派。", &words), "我是你的学习伙伴。");
-        assert_eq!(unsay_wake_words("Hey pal here, look", &words), "here, look");
-    }
-    #[test]
-    fn remove_wake_at_either_end() {
-        let names = ["小派", "Hey Pal", "小派同学", "Hi"].map(str::to_owned);
-        assert_eq!(strip_wake("小派同学，这一步？", &names), "这一步");
-        assert_eq!(strip_wake("History?", &names), "History");
-        assert_eq!(strip_wake("Hey pal, why?", &names), "why");
-        assert_eq!(strip_wake("小派！", &names), "");
-        assert_eq!(strip_wake("为什么？", &names), "为什么");
-        assert_eq!(
-            strip_wake("这一步怎么来的，小派？", &names),
-            "这一步怎么来的"
-        );
-        assert_eq!(
-            strip_wake("Why is this true, hey pal?", &names),
-            "Why is this true"
-        );
-        assert_eq!(strip_wake("Is it Yeti", &names), "Is it Yeti");
-        assert_eq!(strip_wake("小派讲的小派", &names), "讲的");
-    }
-    #[test]
-    fn stream_only_complete_sentences() {
-        let partial =
-            r#"{"sentences":[{"display":"区间 [0,1]","speech":"从零到一"}, {"display":"下一句","#;
-        let lines = complete_sentences(partial);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].display, "区间 [0,1]");
-        assert_eq!(
-            complete_sentences(&format!(r#"{partial}"speech":"下一句"}}]}}"#)).len(),
-            2
-        );
-        assert!(complete_sentences(r#"{"sentences":[{"display":"a"}]}"#).is_empty());
     }
 }

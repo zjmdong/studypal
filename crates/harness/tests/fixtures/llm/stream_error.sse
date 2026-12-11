@@ -1,0 +1,8 @@
+data: {"id":"fake-6","choices":[{"index":0,"delta":{"role":"assistant","content":"先"},"finish_reason":null}]}
+
+data: {"error":{"code":"upstream_unavailable","message":"the upstream model stopped responding","retry_after":2}}
+
+data: {"id":"fake-6","choices":[{"index":0,"delta":{"content":"不会被读到"},"finish_reason":null}]}
+
+data: [DONE]
+

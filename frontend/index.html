@@ -7,11 +7,13 @@
     <title>StudyPal</title>
     <link href="assets/mark.svg" rel="icon" type="image/svg+xml" />
     <link href="tokens.css" rel="stylesheet" />
+    <link href="developer.css" rel="stylesheet" />
     <link href="style.css" rel="stylesheet" />
     <link href="vendor/reader.css" rel="stylesheet" />
     <script defer src="vendor/material.js"></script>
     <script defer src="vendor/reader.js"></script>
     <script defer src="attachments.js"></script>
+    <script defer src="conversations.js"></script>
     <script defer src="examples.js"></script>
     <script defer src="icons.js"></script>
     <script defer src="audio.js"></script>
@@ -21,6 +23,7 @@
     <script defer src="composer.js"></script>
     <script defer src="panes.js"></script>
     <script defer src="updates.js"></script>
+    <script defer src="developer.js"></script>
     <script defer src="boot.js"></script>
   </head>
   <body>
@@ -45,6 +48,7 @@
           />
           <img alt="StudyPal" class="dark-logo" src="assets/logo-reverse.svg" />
         </div>
+        <md-text-button id="developer-entry" hidden>开发者面板</md-text-button>
       </header>
 
       <md-navigation-drawer-modal
@@ -911,5 +915,14 @@
         <md-text-button id="close-timing">关闭</md-text-button>
       </div>
     </md-dialog>
+    <dialog id="developer-panel" aria-labelledby="dev-title">
+      <header><h2 id="dev-title">开发者面板</h2><div class="dev-actions">
+        <button id="dev-demo" type="button" hidden>运行演示回合</button>
+        <button id="dev-close" type="button">关闭</button>
+      </div></header>
+      <div class="dev-body">
+        <nav id="dev-list" aria-label="回合记录"></nav><div id="dev-detail"></div>
+      </div>
+    </dialog>
   </body>
 </html>

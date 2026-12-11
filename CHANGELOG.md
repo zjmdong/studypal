@@ -4,6 +4,24 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- A modular harness that manages context, model calls, tools, speech and storage, ready for new features.
+- A local database for conversations, their context and attachments, replacing browser storage and its size limit. Earlier conversations are imported once, the first time this version starts; a failed import is reported and tried again at the next launch.
+- Reading aloud on request. With speech on, ask StudyPal to read a passage or dictate words. It reads the text, then goes on to speak any explanation. Available with DeepSeek chat models; reading slowly works with SiliconFlow and custom OpenAI-compatible speech services.
+
+### Changed
+
+- The underlying architecture is rebuilt. Existing features now run on the harness as its tools and capabilities; the interface stays the same.
+- The browser copy of earlier conversations is kept for now, so you can go back to 0.2.0. Deleting an imported conversation does not remove it from that copy.
+- Chat models on Alibaba Cloud Bailian are asked to answer without thinking first.
+
+### Fixed
+
+- After a restart, Settings shows a trained custom wake word as trained, and the default wake words as greyed out.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
@@ -126,7 +144,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/zjmdong/studypal/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/zjmdong/studypal/compare/v0.1.13...v0.2.0
 [0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/zjmdong/studypal/compare/v0.1.11...v0.1.12

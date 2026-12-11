@@ -1,0 +1,3 @@
+data: {"id":"fake-5","choices":[{"index":0,"delta":{"role":"assistant","content":"很长的回答"},"finish_reason":null}]}
+
+data: {"id":"fake-5","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}

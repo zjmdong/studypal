@@ -1,0 +1,229 @@
+use super::*;
+use serde_json::json;
+
+async fn database() -> (TempDir, HistoryDb) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let db = tokio::task::spawn_blocking(move || HistoryDb::open(&path))
+        .await
+        .unwrap()
+        .unwrap();
+    (dir, db)
+}
+
+fn chat(id: &str, messages: Value) -> Value {
+    json!({"id":id,"title":"synthetic","updated":42,"messages":messages})
+}
+
+fn stage(db: &HistoryDb, chat: &str, id: &str, images: &[&str]) -> Staged {
+    let token = new_id();
+    let file = FileData {
+        id: id.into(),
+        name: "fixture.pdf".into(),
+        text: "page 1\r\npage 2".into(),
+        images: images.iter().map(|i| i.to_string()).collect(),
+    };
+    fs::write(
+        file_path(db.staging.path(), &token).unwrap(),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    Staged {
+        chat: chat.into(),
+        id: id.into(),
+        token,
+    }
+}
+
+#[tokio::test]
+async fn imports_once_preserving_messages_and_exact_attachment_bytes() {
+    let (_dir, db) = database().await;
+    let messages = json!([{"role":"event","text":"started"},{"role":"user","text":"why?","attachments":[{"id":"old-photo","name":"fixture.pdf"}]},
+        {"role":"event","text":"event"},{"role":"assistant","text":"answer","timing":{"total":125},"custom":{"flag":true}}]);
+    let source = vec![
+        chat("old/chat", messages.clone()),
+        chat("empty", json!([])),
+        Value::Null,
+        chat("damaged", json!([false,{"role":"user","text":"intact"}])),
+    ];
+    let urls = ["data:image/png;base64,YQ==", "data:image/webp;base64,Yg=="];
+    let result = db
+        .import(
+            source.clone(),
+            vec![stage(&db, "old/chat", "old-photo", &urls)],
+        )
+        .await
+        .unwrap();
+    assert_eq!((result.imported, result.skipped), (3, 2));
+    assert_eq!(db.import(source.clone(), vec![]).await.unwrap().imported, 0);
+    db.store
+        .read(|c| {
+            let actual: Vec<_> = read_rows(c, "old/chat")?
+                .into_iter()
+                .map(|r| r.message)
+                .collect();
+            assert_eq!(Value::Array(actual), messages);
+            let file = load_file(c, &db.files, "old/chat", "old-photo")?.unwrap();
+            assert_eq!(file.images, urls);
+            assert_eq!(
+                (file.name.as_str(), file.text.as_str()),
+                ("fixture.pdf", "page 1\r\npage 2")
+            );
+            assert!(load_file(c, &db.files, "empty", "old-photo")?.is_none());
+            assert_eq!(read_rows(c, "damaged")?.len(), 1);
+            for (table, count) in [
+                ("projects", 1),
+                ("conversations", 3),
+                ("turns", 3),
+                ("attachments", 1),
+                ("model_messages", 0),
+            ] {
+                assert_eq!(
+                    c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                        .get::<_, i32>(0))?,
+                    count
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    let root = db.store.path().parent().unwrap().to_owned();
+    drop(db);
+    let again = tokio::task::spawn_blocking(move || HistoryDb::open(&root))
+        .await
+        .unwrap()
+        .unwrap();
+    again.delete("old/chat".into()).await.unwrap();
+    assert_eq!(fs::read_dir(&again.files).unwrap().count(), 0);
+    assert_eq!(again.import(source, vec![]).await.unwrap().imported, 0);
+}
+
+#[tokio::test]
+async fn failed_import_rolls_back_rows_marker_changelog_and_files_then_retries() {
+    let (_dir, db) = database().await;
+    db.store.write(|tx|{tx.execute_batch("CREATE TRIGGER fail_import BEFORE INSERT ON conversations WHEN NEW.client_id='second' BEGIN SELECT RAISE(ABORT,'fixture'); END;")?;Ok(())}).await.unwrap();
+    let source = vec![
+        chat(
+            "first",
+            json!([{"role":"user","text":"test","attachments":[{"id":"f","name":"f"}]}]),
+        ),
+        chat("second", json!([])),
+    ];
+    let count = || {
+        db.store
+            .read(
+                |c| Ok(c.query_row("SELECT count(*) FROM changelog", [], |r| r.get::<_, i64>(0))?),
+            )
+            .unwrap()
+    };
+    let before = count();
+    assert!(db
+        .import(
+            source.clone(),
+            vec![stage(&db, "first", "f", &["data:image/png;base64,YQ=="])]
+        )
+        .await
+        .is_err());
+    assert_eq!(count(), before);
+    assert_eq!(fs::read_dir(&db.files).unwrap().count(), 0);
+    db.store
+        .write(|tx| {
+            assert_eq!(
+                tx.query_row("SELECT count(*) FROM conversations", [], |r| r
+                    .get::<_, i64>(0))?,
+                0
+            );
+            assert_eq!(
+                tx.query_row(
+                    "SELECT count(*) FROM settings_kv WHERE key='desktop.history_imported'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            tx.execute_batch("DROP TRIGGER fail_import")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        db.import(
+            source,
+            vec![stage(&db, "first", "f", &["data:image/png;base64,YQ=="])]
+        )
+        .await
+        .unwrap()
+        .imported,
+        2
+    );
+}
+
+#[tokio::test]
+async fn overlapping_window_appends_and_replayed_stream_updates_keep_both_turns() {
+    let (_dir, db) = database().await;
+    let save = |id: &str, anchor: &str, role: &str, text: &str, create: bool| Save {
+        id: "chat".into(),
+        title: "old".into(),
+        updated: 1,
+        named: false,
+        live: false,
+        create,
+        changes: vec![Change {
+            id: id.into(),
+            anchor: anchor.into(),
+            message: json!({"role":role,"text":text}),
+        }],
+        files: vec![],
+    };
+    db.save(save("q1", "q1", "user", "one", true))
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        db.save(save("q2", "q2", "user", "two", false)),
+        db.save(save("r1", "q1", "assistant", "part", false))
+    );
+    a.unwrap();
+    b.unwrap();
+    db.save(save("r1", "q1", "assistant", "complete", false))
+        .await
+        .unwrap();
+    let rows = db.read(|c| read_rows(c, "chat")).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows
+        .iter()
+        .any(|r| r.anchor == "q1" && r.message["text"] == "complete"));
+    assert!(rows
+        .iter()
+        .any(|r| r.anchor == "q2" && r.message["text"] == "two"));
+    db.delete("chat".into()).await.unwrap();
+    assert!(db
+        .save(save("r1", "q1", "assistant", "late", false))
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn modules_share_the_conversation_database() {
+    // The tutor module is registered on the same Store, its tables made with the rest.
+    let (_dir, db) = database().await;
+    assert!(db.modules.store.path() == db.store.path());
+    assert!(
+        !db.modules.executor.contains("read_aloud"),
+        "a turn tool, not a fixed one"
+    );
+}
+
+#[test]
+fn a_module_that_cannot_register_says_so() {
+    // A module requiring one that does not exist: the page gets a clear message, not
+    // "database unavailable", and nothing is half-registered.
+    let dir = tempfile::tempdir().unwrap();
+    let mut broken = studypal_harness::modules::tutor::module();
+    broken.requires = &["missing"];
+    let error = HistoryDb::open_modules(dir.path(), vec![broken], &HashMap::new())
+        .err()
+        .expect("registration fails");
+    let message = error.message();
+    assert!(message.starts_with("功能模块登记失败："), "{message}");
+    assert_ne!(message, UNAVAILABLE);
+}

@@ -5,7 +5,9 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::path::Path;
-use tauri::{ipc::Channel, State};
+use std::sync::Arc;
+use studypal_harness::agent::events::TurnStatus;
+use tauri::{ipc::Channel, AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -51,6 +53,7 @@ pub struct Question {
 }
 #[tauri::command]
 pub async fn ask_text(
+    app: AppHandle,
     state: State<'_, TextJobs>,
     request: Question,
     events: Channel<Value>,
@@ -70,20 +73,31 @@ pub async fn ask_text(
         attachments: request.attachments,
         ..Default::default()
     };
-    let history = &request.history[request.history.len().saturating_sub(10)..];
-    let speech = crate::cloud::speech_token(request.speak);
-    let result = tokio::select! {
-        _=token.cancelled()=>Ok(()),
-        result=client.reply(&request.question,&scene,history,&speech,0,|kind,data|{let _=events.send(json!({"kind":kind,"data":data}));})=>result.map(|_|()).map_err(|e|format!("{e:#}")),
+    let recorder = crate::developer_panel::recorder(&app, &client.keys());
+    let sender = events.clone();
+    let notify: crate::tutor_turn::Notify = Arc::new(move |kind: &str, data: Value| {
+        let _ = sender.send(json!({"kind": kind, "data": data}));
+    });
+    let ask = crate::tutor_turn::TextQuestion {
+        question: &request.question,
+        scene: &scene,
+        history: &request.history,
+        speak: request.speak,
     };
+    let result =
+        crate::tutor_turn::answer_text(&client, ask, notify, recorder.clone(), &token).await;
+    if recorder.is_some() {
+        // The ledgers are added after the turn's own notice.
+        let _ = app.emit("developer-turn", ());
+    }
     let mut lock = state.0.lock().await;
     if lock.as_ref().is_some_and(|(id, _)| *id == request.id) {
-        if result.is_ok() {
+        if result == Ok(TurnStatus::Completed) {
             let _ = events.send(json!({"kind":"complete","data":{}}));
         }
         lock.take();
     }
-    result
+    result.map(drop)
 }
 #[tauri::command]
 pub async fn preview_voice(options: Options, language: Option<String>) -> Result<String, String> {
@@ -113,18 +127,12 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
 /// that settings replace with the automatic one.
 #[tauri::command]
 pub fn tutor_profiles() -> Value {
-    // A Windows checkout may give the files CRLF line breaks; the settings field uses LF.
-    let text = |prompt: &str| prompt.trim().replace("\r\n", "\n");
-    let profiles: Vec<_> = crate::cloud::TUTORS
-        .iter()
-        .map(|(name, prompt)| json!({"name": name, "prompt": text(prompt)}))
-        .collect();
-    json!({"profiles": profiles, "legacy": [text(crate::cloud::LEGACY_TUTOR)]})
+    studypal_harness::modules::tutor::profiles()
 }
 
 #[tauri::command]
 pub fn preview_instruction(options: Options) -> String {
-    crate::cloud::system_instruction(&options)
+    crate::tutor_turn::system_prompt(&options)
 }
 
 #[tauri::command]

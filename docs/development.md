@@ -4,11 +4,12 @@
 
 ## Architecture
 
-StudyPal is a single Rust binary built with [Tauri 2](https://tauri.app/):
+StudyPal is a Rust workspace built with [Tauri 2](https://tauri.app/). It produces a single binary:
 
 | Part | Location | Notes |
 | --- | --- | --- |
-| Window, commands, cloud client | `src/` | `chat.rs` (text Q&A, PDFs), `session.rs` (live sessions), `cloud.rs` (chat/ASR/TTS streaming), `credentials.rs` (Windows Credential Manager), `math_speech.rs` (speakable math) |
+| Window, commands | `src/` | `chat.rs` (text Q&A, PDFs), `session.rs` (live sessions), `tutor_turn.rs` (runs each question through the harness), `conversations.rs` (conversation storage and import), `cloud.rs` (turns settings into model services), `credentials.rs` (Windows Credential Manager) |
+| Harness | `crates/harness/` | Context, model client, tools, speech recognition and synthesis, speakable math, SQLite storage and prompts. Pure Rust with no native libraries, so its tests run anywhere |
 | Capture process | `src/sensors/` | The same binary started with `--sensors`. Media Foundation camera, WASAPI microphone, OpenCV paper tracking, ONNX Runtime hand models, sherpa-onnx wake words, WebRTC VAD. Talks to the app over JSON lines on stdin/stdout |
 | UI | `frontend/` | Plain JavaScript and CSS served directly by Tauri — no bundler. Strict CSP, no remote resources |
 | Vendor bundle | `richtext/` | Builds `frontend/vendor/` (markdown-it, KaTeX, Material Web) with esbuild |
@@ -46,7 +47,8 @@ Models and the native build cache live in `local-data/`, which is git-ignored. L
 | `.\setup.ps1` | Debug build in `target\debug\` |
 | `.\setup.ps1 -Release` | Self-contained release folder in `target\release\` (DLLs + `models\`) |
 | `.\setup.ps1 -Package` | NSIS installer in `target\release\bundle\nsis\` |
-| `.\setup.ps1 -Test` | Build and run the Rust unit tests |
+| `.\setup.ps1 -Test` | Build and run the app's Rust unit tests |
+| `cargo test -p studypal-harness` | Run the harness tests; needs no models or OpenCV |
 | `.\setup.ps1 -Fixtures` | Generate speech and video fixtures for the replay tests |
 
 ## Configuration for development
@@ -74,6 +76,8 @@ node tests/smoke.mjs settings
 node tests/smoke.mjs workspace
 node tests/smoke.mjs interface
 node tests/smoke.mjs training
+node tests/smoke.mjs providers
+node tests/smoke.mjs history
 node tests/smoke.mjs lab
 ```
 
@@ -81,15 +85,19 @@ node tests/smoke.mjs lab
 - `replay` checks bilingual wake words, end-of-speech, the full page and the fingertip ROI.
 - `workspace` uses a local mock service to cover PDFs, text/voice Q&A, history, device toggles and cancellation.
 - `settings` uses an isolated WebView2 profile to check labels, persistence and key masking.
-- Set `STUDYPAL_TEST_EXE` to run the same checks against an installed build.
+- `history` checks the import of 0.2.0 conversations and the database.
+- In debug builds, smoke tests keep conversations, logs and keys away from your own: data goes to a throwaway folder under `local-data/tutor-test/` and keys live in memory only.
+- Set `STUDYPAL_TEST_EXE` to test another **debug** build. Release builds ignore the test folder, so running against an installed app would write to your real conversations.
 
 Some suites touch real hardware or paid APIs — run them one at a time and only when you mean to:
 
 | Suite | Uses |
 | --- | --- |
 | `fps`, `devices` | The real camera and microphone |
-| `zh`, `en`, `follow`, `text` | The configured DeepSeek service (billed) |
-| `hardware` | Speakers, microphone, camera and the cloud service (billed) |
+| `zh`, `en`, `follow`, `text` | DeepSeek, with the key in `DEEPSEEK_API_KEY` (billed); keys saved in the app are not used |
+| `hardware` | Speakers, microphone, camera and DeepSeek, with the key in `DEEPSEEK_API_KEY` (billed) |
+
+`checks.yml` runs the harness's format, lint and tests and a secret scan on every pull request.
 
 ## Rebuilding the vendor bundle
 
@@ -105,7 +113,7 @@ This regenerates `frontend/vendor/*` and `LICENSES.txt`. Commit the result toget
 
 ## Releasing
 
-1. Update the version in `Cargo.toml` and `Cargo.lock`. Write bilingual notes in `docs/releases/vX.Y.Z.md` and merge the reviewed PR into `main`.
+1. On `dev`, update the version in `Cargo.toml` and `Cargo.lock`, update `CHANGELOG.md` and write bilingual notes in `docs/releases/vX.Y.Z.md`. Then merge `dev` into `main`.
 2. To check the release pipeline, run **Actions → Release → Run workflow** on the branch. Turn on `test_signing` to verify the installer signature against the embedded public key and inspect the two source manifests in the Actions artifact. Ordinary main and manual builds produce the installer and checksum only.
 3. When ready to publish, push the matching `vX.Y.Z` tag. The workflow stages the installer, detached signature, checksum and GitHub manifest in a draft before publishing the release. The signed version must match the manifest. Configure `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` as Actions secrets. Locally, `.\setup.ps1 -Package` also works without a signing key.
 4. To enable the optional R2 mirror, create a bucket (suggested name `studypal-downloads`), connect `dl-sp-cf.zjmdo.com` as its public domain, and create an object read/write token scoped to that bucket. Set repository variables `R2_ACCOUNT_ID` and `R2_BUCKET` and secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Tag publishing uploads immutable assets to `studypal/vX.Y.Z/` before replacing `studypal/latest.json` with no-cache. An unavailable mirror produces a workflow warning. Manual workflows never write to the bucket.
@@ -120,7 +128,7 @@ For the dual-source smoke test, use a debug 0.1.10 client built with a disposabl
 
 ## Code style
 
-- Rust: `cargo fmt` and `cargo clippy`.
+- Rust: `cargo fmt --all` and `cargo clippy`. The harness must pass `cargo clippy -p studypal-harness --all-targets -- -D warnings`.
 - JavaScript/CSS: keep the existing plain-ES style; no new runtime dependencies or remote resources (the CSP forbids them).
 - Every user-facing string needs a Chinese source and an English entry in `frontend/locale.js`.
 

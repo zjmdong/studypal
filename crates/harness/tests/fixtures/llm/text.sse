@@ -1,0 +1,10 @@
+data: {"id":"fake-1","object":"chat.completion.chunk","created":1765000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"fake-1","object":"chat.completion.chunk","created":1765000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"{\"sentences\":[{\"display\":\"先看"},"finish_reason":null}]}
+
+data: {"id":"fake-1","object":"chat.completion.chunk","created":1765000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"左边。\",\"speech\":\"先看左边。\"}]}"},"finish_reason":null}]}
+
+data: {"id":"fake-1","object":"chat.completion.chunk","created":1765000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":5210,"completion_tokens":38,"total_tokens":5248,"prompt_tokens_details":{"cached_tokens":4096},"prompt_cache_hit_tokens":4096,"prompt_cache_miss_tokens":1114}}
+
+data: [DONE]
+

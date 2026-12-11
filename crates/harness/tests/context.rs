@@ -1,0 +1,257 @@
+#[path = "common/turn.rs"]
+mod turn;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use serde_json::Value;
+use std::path::Path;
+use studypal_harness::agent::context::*;
+use studypal_harness::channels::scene::{Attachment, Scene};
+use studypal_harness::llm::{catalog::*, tokens::TokenEstimator, *};
+use studypal_harness::{
+    agent::events::{EventBus, TurnStatus},
+    registry::capability::Kind,
+    registry::executor::Executor,
+    testing::{FakeProvider, Script},
+};
+
+#[derive(Deserialize)]
+struct Pair(String, String, #[serde(default)] Vec<Attachment>);
+#[derive(Deserialize)]
+struct Earlier {
+    question: String,
+    answer: String,
+    scene: Scene,
+}
+#[derive(Deserialize)]
+struct Input {
+    mode: String,
+    options: Value,
+    scene: Scene,
+    question: String,
+    #[serde(default)]
+    history: Vec<Pair>,
+    #[serde(default)]
+    events: Vec<Earlier>,
+}
+
+fn resolve_images(input: &mut Value, dir: &Path) {
+    match input {
+        Value::String(path) if path.starts_with("images/") => {
+            *path = format!(
+                "data:image/jpeg;base64,{}",
+                STANDARD.encode(std::fs::read(dir.join(&*path)).unwrap())
+            );
+        }
+        Value::Array(v) => v.iter_mut().for_each(|i| resolve_images(i, dir)),
+        Value::Object(v) => v.values_mut().for_each(|i| resolve_images(i, dir)),
+        _ => {}
+    }
+}
+
+async fn check_cases(folder: &str, count: usize, check_runner: bool) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests")
+        .join(folder);
+    let mut tested = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let Some(case) = name.strip_suffix(".input.json") else {
+            continue;
+        };
+        let mut input = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        resolve_images(&mut input, &dir);
+        let input: Input = serde_json::from_value(input).unwrap();
+        let expected = std::fs::read(dir.join(format!("{case}.request.json"))).unwrap();
+        // The caller supplies the complete tutor prompt. All other inputs, including
+        // the historical images and selection, come from the input side of the fixture.
+        let recorded: Value = serde_json::from_slice(&expected).unwrap();
+        let system = recorded["messages"][0]["content"].as_str().unwrap();
+        let endpoint = &input.options["apis"]["chat"];
+        let settings = ChatSettings {
+            url: endpoint["url"].as_str().unwrap_or_default().into(),
+            model: endpoint["model"].as_str().unwrap_or_default().into(),
+        };
+        let purpose = if input.mode == "live" {
+            Purpose::Live
+        } else {
+            Purpose::Chat
+        };
+        let selection = select_for_settings(&settings, purpose, ModelNeed::default()).unwrap();
+        let mut history: Vec<_> = input
+            .history
+            .into_iter()
+            .enumerate()
+            .map(|(i, Pair(question, answer, attachments))| AnsweredTurn {
+                seq: i as u64 + 1,
+                page_id: 0,
+                question,
+                answer,
+                attachments,
+            })
+            .collect();
+        for e in input.events {
+            history.push(AnsweredTurn::from_scene(
+                history.len() as u64 + 1,
+                e.question,
+                e.answer,
+                &e.scene,
+            ));
+        }
+        let est = TokenEstimator::default();
+        let out = Context {
+            system,
+            extras: &ExtraBlocks::default(),
+            history: &history,
+            scene: &input.scene,
+            question: &input.question,
+            purpose,
+            max_context: 32_000,
+        }
+        .assemble(&selection, &est)
+        .unwrap();
+        assert_eq!(out.ledger.trimmed, 0, "{case}");
+        assert!(
+            out.ledger.total() <= u64::from(out.ledger.available),
+            "{case}"
+        );
+        assert_eq!(
+            out.ledger.total(),
+            out.request
+                .messages
+                .iter()
+                .map(|m| est.message(m))
+                .sum::<u64>(),
+            "{case}"
+        );
+        let actual = serde_json::to_vec(&out.request.body(&out.wire)).unwrap();
+        assert!(
+            expected == actual,
+            "{case}: first mismatch at byte {:?}",
+            expected.iter().zip(&actual).position(|(a, b)| a != b)
+        );
+        if check_runner {
+            let fake = FakeProvider::with([Script::answer(turn::ANSWER)]);
+            let cap = turn::capability();
+            let bus = EventBus::default();
+            let executor = Executor::new();
+            let runner = turn::runner(&fake, &selection, &executor, &bus, &est);
+            let mut request = turn::input(&input.scene);
+            request.history = &history;
+            request.system = system;
+            request.kind = if purpose == Purpose::Live {
+                Kind::Live
+            } else {
+                Kind::Text
+            };
+            request.question = &input.question;
+            let report = runner.run(&cap, request, Default::default()).await;
+            assert_eq!(report.status, TurnStatus::Completed, "{case}");
+            let requests = fake.requests();
+            assert_eq!(requests.len(), 1, "{case}");
+            let bytes = serde_json::to_vec(&requests[0].body(&selection.wire)).unwrap();
+            assert!(bytes == expected, "{case}: runner changed the request");
+        }
+        tested += 1;
+    }
+    assert_eq!(tested, count);
+}
+
+#[tokio::test]
+async fn all_23_baselines_match_without_budget_trimming() {
+    check_cases("fixtures/baseline-0.2.0", 23, true).await
+}
+#[tokio::test]
+async fn all_30_golden_cases_match_without_budget_trimming() {
+    check_cases("golden", 30, false).await
+}
+
+#[test]
+fn estimates_and_response_usage_calibration() {
+    let mut est = TokenEstimator::new(100);
+    assert_eq!(
+        (est.text(""), est.text("hello"), est.text("学生abcd")),
+        (0, 2, 3)
+    );
+    let img = Part::Image("synthetic".repeat(500));
+    assert_eq!(est.part(&img), 100);
+    est.calibrate(
+        100,
+        Usage {
+            input_tokens: 200,
+            cached_tokens: 50,
+            output_tokens: 10,
+        },
+    );
+    assert_eq!((est.text("学生abcd"), est.part(&img)), (6, 200));
+    est.calibrate(0, Usage::default());
+    assert_eq!(est.part(&img), 200);
+}
+
+#[test]
+fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
+    let scene = Scene::default();
+    let entries = |id: &str| {
+        vec![Entry {
+            id: id.into(),
+            text: "字".repeat(80),
+        }]
+    };
+    let extras = ExtraBlocks {
+        profile: entries("profile"),
+        recall: entries("memory"),
+        checkpoint: entries("checkpoint"),
+    };
+    let history: Vec<_> = (1..=3)
+        .map(|seq| AnsweredTurn {
+            seq,
+            page_id: 0,
+            question: "问题".into(),
+            answer: "答".into(),
+            attachments: vec![],
+        })
+        .collect();
+    let mut selection = select_for_settings(
+        &ChatSettings::default(),
+        Purpose::Live,
+        ModelNeed::default(),
+    )
+    .unwrap();
+    selection.model.context_window = 30_000;
+    let mut ctx = Context {
+        system: "提示词",
+        extras: &extras,
+        history: &history,
+        scene: &scene,
+        question: "学生问题",
+        purpose: Purpose::Live,
+        max_context: 40_000,
+    };
+    let est = TokenEstimator::default();
+    let all = ctx.assemble(&selection, &est).unwrap();
+    assert_eq!(all.ledger.available, 30_000 - 1500 - 8192);
+    let total = all.ledger.total();
+    for (short, trimmed, turns) in [(1, 1, 3), (81, 2, 3), (161, 3, 2)] {
+        // floor(0.95 * window) - 8192 = target.
+        ctx.max_context = ((8192 + total - short) * 20).div_ceil(19) as u32;
+        let out = ctx.assemble(&selection, &est).unwrap();
+        assert_eq!(out.ledger.trimmed, trimmed);
+        assert_eq!(
+            out.ledger.turns,
+            if turns == 3 {
+                vec![1, 2, 3]
+            } else {
+                vec![2, 3]
+            }
+        );
+        assert!(out.ledger.blocks[2].entries.is_empty());
+        assert_eq!(out.ledger.blocks[1].entries.is_empty(), trimmed >= 2);
+        assert_eq!(out.ledger.blocks[3].entries, ["checkpoint"]);
+    }
+    ctx.max_context = 1;
+    let out = ctx.assemble(&selection, &est).unwrap();
+    assert!(out.ledger.turns.is_empty());
+    assert_eq!(out.request.messages.first(), all.request.messages.first());
+    assert_eq!(out.request.messages.last(), all.request.messages.last());
+    assert!(out.ledger.total() > u64::from(out.ledger.available));
+}

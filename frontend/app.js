@@ -160,6 +160,7 @@ async function pairs() {
   );
 }
 const chats = new Map(),
+  deferredRefresh = new Set(),
   scheme = window.matchMedia("(prefers-color-scheme: dark)");
 const makeId = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -167,31 +168,18 @@ const makeId = () =>
 function makeChat() {
   return { id: makeId(), title: "新对话", updated: Date.now(), messages: [] };
 }
-function validChat(c) {
-  return (
-    c &&
-    typeof c.id === "string" &&
-    typeof c.title === "string" &&
-    Number.isFinite(c.updated) &&
-    Array.isArray(c.messages) &&
-    c.messages.every(
-      (m) =>
-        m &&
-        ["user", "assistant", "event"].includes(m.role) &&
-        typeof m.text === "string",
-    )
-  );
-}
 function storedChats() {
-  const list = loadLocal("history", []);
-  return Array.isArray(list) ? list.filter(validChat) : [];
+  return [...chats.values()];
 }
-function refreshHistory() {
-  for (const item of storedChats())
-    if (!chats.has(item.id) || chats.get(item.id).updated < item.updated)
-      chats.set(item.id, item);
+async function refreshHistory() {
+  const list = await invoke("list_conversations");
+  const active = current;
+  chats.clear();
+  for (const item of list) chats.set(item.id, item);
+  if (chatWrites.has(active) && !chatWrites.get(active).saved)
+    chats.set(active.id, active);
+  if (id("sidebar").opened) renderHistory();
 }
-refreshHistory();
 let current = makeChat();
 function toast(message) {
   id("toast").textContent = uiError(message);
@@ -202,10 +190,7 @@ function toast(message) {
 function persist() {
   current.updated = Date.now();
   chats.set(current.id, current);
-  refreshHistory();
-  const items = [...chats.values()].sort((a, b) => b.updated - a.updated);
-  if (!storeLocal("history", items))
-    toast("本机存储不可用，本次对话仍可查看。");
+  saveChat(current, live).catch(err => toast(String(err)));
   if (id("sidebar").opened) renderHistory();
 }
 function applyPrefs() {
@@ -527,7 +512,7 @@ function closeSidebar(focus = true) {
   if (focus) id("menu").focus();
 }
 function openSidebar() {
-  refreshHistory();
+  historyWork(refreshHistory).catch(err => toast(String(err)));
   renderHistory();
   const drawer = id("sidebar");
   drawer.inert = false;
@@ -540,7 +525,7 @@ function openSidebar() {
 }
 function chatTitle(chat) {
   return !chat.named &&
-    !chat.messages.some((m) => m.role === "user") &&
+    !(chat.messages?.some((m) => m.role === "user") ?? chat.hasUser) &&
     ["新对话", "纸上学习"].includes(chat.title)
     ? tr(chat.title)
     : chat.title;
@@ -601,25 +586,15 @@ function renderHistory() {
     const rename = menuItem(tr("重命名"), "pen");
     rename.onclick = () => {
       dismissHistoryMenus();
-      askName("重命名对话", chatTitle(item), 80, (name) => {
-        const list = storedChats(),
-          entry = list.find((c) => c.id === item.id);
-        if (!entry) return "找不到这条对话。";
-        entry.title = name;
-        entry.named = true;
-        entry.updated = Date.now();
-        if (!storeLocal("history", list)) return "保存失败，请重试。";
-        Object.assign(item, {
-          title: name,
-          named: true,
-          updated: entry.updated,
-        });
-        if (current.id === item.id)
-          Object.assign(current, {
-            title: name,
-            named: true,
-            updated: entry.updated,
-          });
+      askName("重命名对话", chatTitle(item), 80, async (name) => {
+        const updated = Date.now();
+        try {
+          await historyWork(() => invoke("rename_conversation", { id: item.id, title: name, updated }));
+        } catch { return "保存失败，请重试。"; }
+        const rename = { title: name, named: true, updated };
+        Object.assign(item, rename);
+        if (chats.has(item.id)) Object.assign(chats.get(item.id), rename);
+        if (current.id === item.id) Object.assign(current, rename);
         renderHistory();
         layout();
       });
@@ -636,12 +611,14 @@ function dismissHistoryMenus() {
   for (const menu of document.querySelectorAll(".history-actions"))
     menu.open = false;
 }
-function deleteChat(chatId) {
-  const remaining = storedChats().filter((chat) => chat.id !== chatId);
-  if (!storeLocal("history", remaining)) {
-    toast("删除失败，请重试。");
-    return;
-  }
+async function deleteChat(chatId) {
+  try {
+    await historyWork(() => invoke("delete_conversation", { id: chatId }));
+  } catch { toast("删除失败，请重试。"); return; }
+  forgetChat(chatId);
+  id("new-chat").focus();
+}
+function forgetChat(chatId) {
   if (current.id === chatId) {
     endStudy(false);
     cancelText();
@@ -653,16 +630,24 @@ function deleteChat(chatId) {
     renderMessages();
   }
   chats.delete(chatId);
-  removeChatFiles(chatId).catch(() => toast("附件清理失败"));
+  for (const [id, file] of fileMemory) if (file.chat === chatId) fileMemory.delete(id);
   renderHistory();
-  id("new-chat").focus();
 }
-function switchChat(nextId) {
+let navigation = 0;
+async function switchChat(nextId) {
+  const visit = ++navigation;
   if (nextId !== current.id) {
+    let next = makeChat();
+    if (nextId) {
+      try { next = await historyWork(() => readChat(chats.get(nextId))); }
+      catch (err) { toast(String(err)); return; }
+      if (visit !== navigation || !chats.has(nextId)) return;
+    }
+    deferredRefresh.delete(current.id);
     endStudy();
     cancelText();
     status("");
-    current = nextId ? chats.get(nextId) : makeChat();
+    current = next;
     id("prompt").value = "";
     clearDraft();
   }
@@ -775,6 +760,8 @@ function renderMessages() {
   scrollToEnd();
 }
 function layout() {
+  if (!pending && deferredRefresh.delete(current.id))
+    refreshPeerChat(current.id).catch(err => toast(String(err)));
   const thread = current.messages.length > 0;
   id("app").classList.toggle("in-live", live);
   id("app").classList.toggle("with-messages", thread);
@@ -1251,27 +1238,51 @@ window.addEventListener("pagehide", () => {
   endStudy();
   cancelText();
 });
-window.addEventListener("storage", (e) => {
-  if (e.key === "studypal.desktop.history") {
-    const savedChat = storedChats().find((chat) => chat.id === current.id);
-    if (savedChat?.named) {
-      current.title = savedChat.title;
-      current.named = true;
-      layout();
-    } else if (chats.has(current.id) && !savedChat) {
-      endStudy(false);
-      cancelText();
-      current = makeChat();
-      id("prompt").value = "";
-      clearDraft();
-      layout();
+async function conversationChanged({ payload }) {
+  if (payload.source === window.__TAURI__.window.getCurrentWindow().label) return;
+  if (payload.action === "delete") {
+    deferredRefresh.delete(payload.id);
+    await historyWork(() => forgetChat(payload.id));
+    return;
+  }
+  await refreshPeerChat(payload.id, payload.action);
+}
+function refreshPeerChat(chatId, action = "save") {
+  return historyWork(async () => {
+    await refreshHistory();
+    const active = current, summary = chats.get(chatId);
+    if (active.id !== chatId || !summary) return;
+    active.title = summary.title;
+    active.named = summary.named;
+    if (action === "save") {
+      // Keep the active question and its streamed answer together while a peer appends.
+      if (pending) { deferredRefresh.add(chatId); return; }
+      const fresh = await readChat(summary);
+      if (current !== active) return;
+      if (pending) { deferredRefresh.add(chatId); return; }
+      // Keep object identity for streaming replies and locally pending changes.
+      const local = new Map(active.messages.map(m => [messageKeys.get(m)?.id, m]));
+      const dirty = chatWrites.get(active)?.dirty;
+      const merged = fresh.messages.map(m => {
+        const key = messageKeys.get(m), previous = local.get(key.id);
+        local.delete(key.id);
+        return previous && (dirty?.has(key.id) || previous === pending?.message ||
+          messageKeys.get(previous).json === key.json) ? previous : m;
+      });
+      active.messages = merged.concat([...local.values()]);
+      if (chatWrites.has(active)) chatWrites.get(active).count = active.messages.length;
       renderMessages();
     }
-    chats.clear();
-    refreshHistory();
-    renderHistory();
-  }
-});
+    layout();
+  });
+}
+historyWork(async () => {
+  await listen("conversation-changed", e => conversationChanged(e).catch(err => toast(String(err))));
+  try { await importHistory(); }
+  catch (err) { toast(err instanceof Error ? "对话历史导入失败，下次打开时将重试。" : String(err)); }
+  await refreshHistory();
+  renderHistory();
+}).catch(err => toast(String(err)));
 window.addEventListener("studypal-language", () => {
   const log = id("messages"),
     fromBottom = log.scrollHeight - log.scrollTop;
