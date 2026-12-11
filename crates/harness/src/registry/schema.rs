@@ -32,17 +32,23 @@ impl std::fmt::Debug for ArgsValidator {
     }
 }
 
+pub(super) fn validate_tool_name(name: &str) -> Result<(), SpecError> {
+    if name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        Ok(())
+    } else {
+        Err(SpecError::BadName(name.to_owned()))
+    }
+}
+
 impl ArgsValidator {
     /// Checks the spec and compiles its schema (draft 2020-12).
     pub fn new(spec: &ToolSpec) -> Result<ArgsValidator, SpecError> {
         let name = spec.name;
-        let good_name = name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-        if !good_name {
-            return Err(SpecError::BadName(name.to_owned()));
-        }
+        validate_tool_name(name)?;
         if spec.parameters.get("type") != Some(&json!("object")) {
             return Err(SpecError::NotAnObject(name.to_owned()));
         }

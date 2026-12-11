@@ -3,14 +3,18 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path, sync::Arc};
 use studypal_harness::{
     registry::{module::*, tool::*},
-    store::{Migration, Store},
+    store::{Migration, Store, CORE_MIGRATIONS},
 };
 #[allow(dead_code)]
 #[path = "common/turn.rs"]
 mod turn;
 
 fn open_at(path: &Path, modules: Vec<Module>) -> anyhow::Result<ModuleRegistry> {
-    ModuleRegistry::open_with(path, modules, &HashMap::new())
+    let overrides = HashMap::new();
+    let mut migrations = CORE_MIGRATIONS.to_vec();
+    migrations.extend(module_migrations(&modules, &overrides)?);
+    let store = Store::open_with(path, &migrations)?;
+    ModuleRegistry::with_store(store, modules, &overrides)
 }
 
 fn fails(modules: Vec<Module>, words: &[&str]) {
@@ -91,10 +95,128 @@ fn startup_resolves_dependencies_and_runs_each_migration_once() {
 }
 
 #[test]
+fn application_and_registry_share_one_store_per_startup() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("shared.db");
+    let overrides = HashMap::from([("unused".into(), false)]);
+    for _ in 0..2 {
+        let mut first = base();
+        first.migrations = &[Migration {
+            id: "base/0001",
+            sql: "INSERT INTO app_items VALUES (1);",
+            logged: &[],
+        }];
+        let mut second = child();
+        second.migrations = &[Migration {
+            id: "child/0001",
+            sql: "INSERT INTO app_items SELECT id + 1 FROM app_items;",
+            logged: &[],
+        }];
+        let mut unused = Module::new("unused", "Unused");
+        unused.migrations = &[Migration {
+            id: "unused/0001",
+            sql: "INSERT INTO app_items VALUES (3);",
+            logged: &[],
+        }];
+        let modules = vec![second, unused, first];
+        let planned = module_migrations(&modules, &overrides)?;
+        assert_eq!(
+            planned.iter().map(|m| m.id).collect::<Vec<_>>(),
+            ["base/0001", "child/0001"]
+        );
+        let mut migrations = CORE_MIGRATIONS.to_vec();
+        migrations.push(Migration {
+            id: "app/0001",
+            sql: "CREATE TABLE app_items(id INTEGER PRIMARY KEY);",
+            logged: &[],
+        });
+        migrations.extend(planned);
+        let store = Store::open_with(&path, &migrations)?;
+        let writer = store.write_blocking(|_| Ok(std::thread::current().id()))?;
+        let registry = ModuleRegistry::with_store(store.clone(), modules, &overrides)?;
+        assert_eq!(
+            registry
+                .store
+                .write_blocking(|_| Ok(std::thread::current().id()))?,
+            writer
+        );
+        assert!(registry.context("unused").is_none());
+        let ids = store.read(|c| {
+            let mut stmt = c.prepare("SELECT id FROM app_items ORDER BY id")?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })?;
+        assert_eq!(ids, [1, 2]);
+    }
+    Ok(())
+}
+
+#[test]
 fn duplicate_tool_names_both_modules() {
     let mut other = Module::new("other", "Other");
     other.tools.push(tool());
     fails(vec![base(), other], &["base", "other", "echo", "重复"]);
+}
+
+#[test]
+fn capability_can_reference_a_turn_tool_without_registering_an_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut provider = base();
+    provider.turn_tools = &["read_aloud"];
+    let mut consumer = child();
+    consumer.capabilities[0].tools = &["echo", "read_aloud"];
+    let registry = open_at(&dir.path().join("test.db"), vec![consumer, provider]).unwrap();
+    assert_eq!(
+        registry.capability("example").unwrap().tools,
+        ["echo", "read_aloud"]
+    );
+    assert_eq!(registry.executor.names().collect::<Vec<_>>(), ["echo"]);
+}
+
+#[test]
+fn turn_tool_conflicts_with_registered_tool_in_either_order() {
+    let provider = || {
+        let mut m = Module::new("speech", "Speech");
+        m.turn_tools = &["echo"];
+        m
+    };
+    for modules in [vec![base(), provider()], vec![provider(), base()]] {
+        fails(modules, &["base", "speech", "echo", "重复"]);
+    }
+    let mut m = base();
+    m.turn_tools = &["echo"];
+    fails(vec![m], &["base", "echo", "重复"]);
+}
+
+#[test]
+fn two_modules_cannot_declare_the_same_turn_tool() {
+    let mut a = Module::new("audio", "Audio");
+    let mut b = Module::new("tutor", "Tutor");
+    a.turn_tools = &["read_aloud"];
+    b.turn_tools = &["read_aloud"];
+    fails(vec![a, b], &["audio", "tutor", "read_aloud", "重复"]);
+}
+
+#[test]
+fn disabled_module_cannot_supply_a_turn_tool_to_a_capability() {
+    let mut provider = Module::new("speech", "Speech");
+    provider.default_on = false;
+    provider.turn_tools = &["read_aloud"];
+    let mut consumer = child();
+    consumer.capabilities[0].tools = &["read_aloud"];
+    fails(
+        vec![base(), consumer, provider],
+        &["child", "example", "read_aloud", "不存在"],
+    );
+}
+
+#[test]
+fn turn_tool_names_follow_the_same_rules_as_registered_tools() {
+    let mut m = Module::new("speech", "Speech");
+    m.turn_tools = &["Read-Aloud"];
+    fails(vec![m], &["speech", "Read-Aloud"]);
 }
 
 #[test]
@@ -160,9 +282,8 @@ fn disabled_module_registers_nothing_and_an_enabled_dependent_is_rejected() {
         .unwrap();
     assert_eq!(count, 0);
     let off = HashMap::from([("base".into(), false)]);
-    let err = ModuleRegistry::open_with(&path, vec![child(), base()], &off)
-        .err()
-        .unwrap()
+    let err = module_migrations(&[child(), base()], &off)
+        .unwrap_err()
         .to_string();
     assert!(err.contains("child") && err.contains("base") && err.contains("关闭"));
 }

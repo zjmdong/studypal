@@ -1,11 +1,13 @@
 //! Module startup and the hooks available to active modules.
-use super::{capability::CapabilityManifest, executor::Executor, tool::Tool};
+use super::{
+    capability::CapabilityManifest, executor::Executor, schema::validate_tool_name, tool::Tool,
+};
 use crate::store::{Migration, Store, CORE_MIGRATIONS};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 
 pub struct Module {
@@ -15,6 +17,8 @@ pub struct Module {
     pub requires: &'static [&'static str],
     pub migrations: &'static [Migration],
     pub tools: Vec<Arc<dyn Tool>>,
+    /// Tool implementations supplied by the caller for each turn (e.g. its speech queue).
+    pub turn_tools: &'static [&'static str],
     pub capabilities: Vec<CapabilityManifest>,
     pub settings: Vec<SettingSpec>,
     pub on_event: Option<fn(&DomainEvent, &ModuleContext<'_>) -> Result<()>>,
@@ -30,6 +34,7 @@ impl Module {
             requires: &[],
             migrations: &[],
             tools: vec![],
+            turn_tools: &[],
             capabilities: vec![],
             settings: vec![],
             on_event: None,
@@ -141,20 +146,26 @@ pub struct ModuleRegistry {
     pub store: Store,
 }
 
-impl ModuleRegistry {
-    /// Synchronous startup, before accepting turns. Overrides take precedence over default_on.
-    pub fn open(path: impl AsRef<Path>, overrides: &HashMap<String, bool>) -> Result<Self> {
-        Self::open_with(path, crate::modules::all(), overrides)
-    }
+/// Collect enabled modules' migrations in dependency order. Pass the declarations from
+/// [`crate::modules::all`] and append the result to the core and application migrations
+/// before opening the store. Use the same modules and overrides with [`ModuleRegistry::with_store`].
+pub fn module_migrations(
+    modules: &[Module],
+    overrides: &HashMap<String, bool>,
+) -> Result<Vec<Migration>> {
+    let (_, migrations) = plan_modules(modules, overrides)?;
+    Ok(migrations)
+}
 
-    pub fn open_with(
-        path: impl AsRef<Path>,
+impl ModuleRegistry {
+    /// Register modules against the application's already migrated store. A cloned
+    /// [`Store`] shares the application's writer thread and connection pool.
+    pub fn with_store(
+        store: Store,
         modules: Vec<Module>,
         overrides: &HashMap<String, bool>,
     ) -> Result<Self> {
-        let active = active_modules(modules, overrides)?;
-        let migrations = collect_migrations(&active)?;
-        let store = Store::open_with(path, &migrations)?;
+        let (active, _) = plan_modules(modules, overrides)?;
         let executor = register(&active)?;
         Ok(Self {
             active,
@@ -216,11 +227,16 @@ impl ModuleRegistry {
     }
 }
 
-fn active_modules(modules: Vec<Module>, overrides: &HashMap<String, bool>) -> Result<Vec<Module>> {
+// The migration pass borrows the declarations. The registry takes ownership of the same
+// declarations, including tool instances and pipelines that cannot be cloned.
+fn plan_modules<T: Borrow<Module>>(
+    modules: impl IntoIterator<Item = T>,
+    overrides: &HashMap<String, bool>,
+) -> Result<(Vec<T>, Vec<Migration>)> {
     let mut pending = HashMap::new();
     let mut ids = Vec::new();
     for module in modules {
-        let id = module.id;
+        let id = module.borrow().id;
         ensure!(!id.is_empty() && !id.contains('/'), "模块 id {id:?} 无效");
         ensure!(pending.insert(id, module).is_none(), "模块 {id} 重复注册");
         ids.push(id);
@@ -238,16 +254,17 @@ fn active_modules(modules: Vec<Module>, overrides: &HashMap<String, bool>) -> Re
             &mut active,
         )?;
     }
-    Ok(active)
+    let migrations = collect_migrations(active.iter().map(Borrow::borrow))?;
+    Ok((active, migrations))
 }
 
-fn visit(
+fn visit<T: Borrow<Module>>(
     id: &'static str,
-    pending: &mut HashMap<&str, Module>,
+    pending: &mut HashMap<&str, T>,
     overrides: &HashMap<String, bool>,
     visiting: &mut Vec<&'static str>,
     enabled: &mut HashMap<&'static str, bool>,
-    active: &mut Vec<Module>,
+    active: &mut Vec<T>,
 ) -> Result<bool> {
     if let Some(&on) = enabled.get(id) {
         return Ok(on);
@@ -258,9 +275,10 @@ fn visit(
     let module = pending
         .remove(id)
         .with_context(|| format!("模块 {} 缺少依赖 {id}", visiting.last().unwrap_or(&id)))?;
-    let on = overrides.get(id).copied().unwrap_or(module.default_on);
+    let declaration = module.borrow();
+    let on = overrides.get(id).copied().unwrap_or(declaration.default_on);
     visiting.push(id);
-    for dep in module.requires {
+    for dep in declaration.requires {
         let dep_on = visit(dep, pending, overrides, visiting, enabled, active)?;
         ensure!(!on || dep_on, "模块 {id} 依赖的模块 {dep} 已关闭");
     }
@@ -272,9 +290,9 @@ fn visit(
     Ok(on)
 }
 
-fn collect_migrations(modules: &[Module]) -> Result<Vec<Migration>> {
-    let mut migrations = CORE_MIGRATIONS.to_vec();
-    let mut ids: HashSet<_> = migrations.iter().map(|m| m.id).collect();
+fn collect_migrations<'a>(modules: impl Iterator<Item = &'a Module>) -> Result<Vec<Migration>> {
+    let mut migrations = Vec::new();
+    let mut ids: HashSet<_> = CORE_MIGRATIONS.iter().map(|m| m.id).collect();
     for module in modules {
         for m in module.migrations {
             ensure!(
@@ -297,11 +315,20 @@ fn register(modules: &[Module]) -> Result<Executor> {
     let mut tools = HashMap::new();
     let mut capabilities = HashMap::new();
     for m in modules {
-        for tool in &m.tools {
-            let name = tool.spec().name;
+        let mut claim_tool = |name: &'static str| -> Result<()> {
             if let Some(owner) = tools.insert(name, m.id) {
                 bail!("模块 {} 和 {owner} 重复注册工具 {name}", m.id);
             }
+            Ok(())
+        };
+        for &name in m.turn_tools {
+            claim_tool(name)?;
+            validate_tool_name(name)
+                .with_context(|| format!("模块 {} 声明的回合工具名 {name:?} 无效", m.id))?;
+        }
+        for tool in &m.tools {
+            let name = tool.spec().name;
+            claim_tool(name)?;
             executor
                 .register(tool.clone())
                 .with_context(|| format!("模块 {} 注册工具 {name} 失败", m.id))?;
@@ -331,7 +358,7 @@ fn register(modules: &[Module]) -> Result<Executor> {
         for cap in &m.capabilities {
             for name in cap.tools {
                 ensure!(
-                    executor.contains(name),
+                    tools.contains_key(name),
                     "模块 {} 的能力 {} 引用了不存在的工具 {name}",
                     m.id,
                     cap.id
