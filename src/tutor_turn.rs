@@ -13,8 +13,9 @@
 //! start of the turn, as 0.2.0 counted from the start of its reply. With speech on, a
 //! caption is sent when its sentence's turn to be spoken comes, so the next caption
 //! waits for the previous sentence's audio (the runner paces them); with speech off,
-//! captions go out at once. Once the model calls `read_aloud`, the rest of the answer is
-//! only shown: the student hears the passage, not the passage and a spoken answer.
+//! captions go out at once. Once the model calls `read_aloud`, the sentence being read is
+//! finished, then the passage is read, and the rest of the answer is only shown: the
+//! student hears the passage, not the passage and a spoken answer.
 //! Nothing is sent after the turn was cancelled.
 
 use crate::cloud::{Cloud, Previous, Scene};
@@ -39,7 +40,7 @@ use studypal_harness::llm::{
 use studypal_harness::modules::tutor;
 use studypal_harness::registry::capability::Kind;
 use studypal_harness::registry::executor::Executor;
-use studypal_harness::registry::read_aloud::{AudioSink, ReadAloud};
+use studypal_harness::registry::read_aloud::{AudioSink, Failure, ReadAloud};
 use studypal_harness::registry::tool::MemoryResults;
 use studypal_harness::runtime::turn::{SpeechOutput, TurnInput, TurnRunner};
 use tokio_util::sync::CancellationToken;
@@ -202,11 +203,18 @@ pub async fn run(
             }
         })
     };
-    // This turn's mute: once read_aloud is called, the rest of the answer is only shown.
+    // Stops the answer's speech at once; nothing in a text turn mutes it midway.
     let speaking = CancellationToken::new();
+    // This turn's quiet: once read_aloud is called, the sentence being read is finished
+    // and the rest of the answer is only shown.
+    let quiet = CancellationToken::new();
     let mut executor = Executor::new();
     if let Some(speech) = &input.speech {
-        let tool = ReadAloud::new(speech.clone(), audio.clone()).quieting(speaking.clone());
+        let failed: Failure =
+            Arc::new(|error: &str| crate::diag!("speech", "read aloud failed: {error}"));
+        let tool = ReadAloud::new(speech.clone(), audio.clone())
+            .quieting(quiet.clone())
+            .on_failure(failed);
         executor
             .register(Arc::new(tool))
             .map_err(|e| e.to_string())?;
@@ -242,6 +250,7 @@ pub async fn run(
         speech: input.speech.as_deref().map(|queue| SpeechOutput {
             queue,
             cancel: &speaking,
+            quiet: &quiet,
             wake_words: &options.wake_words,
             audio: &*audio,
         }),

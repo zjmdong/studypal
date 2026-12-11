@@ -4,8 +4,11 @@
 //! Answers are spoken anyway by the speech channel; this tool is only for what the
 //! student asked to hear. The text joins the speech queue after the sentences already
 //! queued, so it never interrupts the answer, and stops when the turn is cancelled.
-//! Once it is called, the rest of the answer is only shown ([`ReadAloud::quieting`]):
-//! what the student hears is the text, read once, not the text and a spoken answer. The
+//! Once it is called, the answer stops being spoken from its next sentence on
+//! ([`ReadAloud::quieting`]): the sentence being read is finished, then the text is
+//! read, and later sentences are only shown. The student hears the text once, not the
+//! text and a spoken answer. A reading that fails in the background is reported to
+//! [`ReadAloud::on_failure`], without the text. The
 //! tool is offered only where JSON mode and tools work in one request
 //! ([`offered`]); elsewhere the request stays as 0.2.0 sent it.
 
@@ -53,14 +56,28 @@ pub struct ReadAloud {
     speech: Arc<SpeechQueue>,
     audio: AudioSink,
     quiet: Option<CancellationToken>,
+    failed: Option<Failure>,
 }
 
+/// Told why a background reading failed (the error, never the text read).
+pub type Failure = Arc<dyn Fn(&str) + Send + Sync>;
+
 impl ReadAloud {
-    /// Once the tool is called, `answer` is cancelled: give it the turn's speech mute
-    /// (`SpeechOutput::cancel`), so the sentences after the call are shown, not spoken.
-    /// It must belong to this turn only, such as a child of a session-wide mute.
+    /// Once the tool is called, `answer` is cancelled: give it the turn's
+    /// `SpeechOutput::quiet`, so the sentence being read is finished and later ones are
+    /// shown, not spoken. Never give it `SpeechOutput::cancel`, which cuts the sentence
+    /// being read off; session mutes and barge-in stay on `cancel`. It must belong to
+    /// this turn only: a new token per turn, also in live sessions.
     pub fn quieting(mut self, answer: CancellationToken) -> ReadAloud {
         self.quiet = Some(answer);
+        self
+    }
+
+    /// Where a failed background reading is reported, for the diagnostics log: the
+    /// answer may already be quiet, so the student would otherwise hear nothing and no
+    /// one would know why. A cancelled reading is not a failure.
+    pub fn on_failure(mut self, failed: Failure) -> ReadAloud {
+        self.failed = Some(failed);
         self
     }
 
@@ -94,6 +111,7 @@ impl ReadAloud {
             speech,
             audio,
             quiet: None,
+            failed: None,
         }
     }
 }
@@ -138,11 +156,15 @@ impl Tool for ReadAloud {
             quiet.cancel();
         }
         let (speech, audio, cancel) = (self.speech.clone(), self.audio.clone(), ctx.cancel.clone());
+        let failed = self.failed.clone();
         let spoken = text.clone();
         tokio::spawn(async move {
-            let _ = speech
+            let result = speech
                 .say_at(ticket, &spoken, delivery, &cancel, |chunk| audio(chunk))
                 .await;
+            if let (Err(error), Some(failed)) = (result, failed) {
+                failed(&error.to_string());
+            }
         });
         let count = text.chars().filter(|c| !c.is_whitespace()).count();
         let mut content = format!("已排队朗读 {count} 字");

@@ -479,3 +479,40 @@ async fn calling_it_quiets_the_rest_of_the_answer() {
     speech.wait_idle(&never).await;
     assert_eq!(server.seen().len(), 1);
 }
+
+#[tokio::test]
+async fn a_failed_reading_is_reported_without_its_text() {
+    let mut reply = Reply::ok("text/plain", vec![b"fixture response body".to_vec()]);
+    reply.status = 401;
+    let server = Server::start(reply).await;
+    let speech = Arc::new(SpeechQueue::new(Synthesizer::new(
+        reqwest::Client::new(),
+        endpoint(&server, None, "", "tts-1"),
+        "",
+    )));
+    let reports: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = reports.clone();
+    let tool = ReadAloud::new(speech.clone(), Arc::new(|_| {})).on_failure(Arc::new(
+        move |error: &str| sink.lock().unwrap().push(error.to_owned()),
+    ));
+    let mut executor = Executor::new();
+    executor.register(Arc::new(tool)).unwrap();
+    let never = CancellationToken::new();
+    let result = call(&executor, &never, json!({"text": "secret passage"})).await;
+    assert!(result.error.is_none(), "the call itself was queued");
+    speech.wait_idle(&never).await;
+    {
+        let reports = reports.lock().unwrap();
+        assert_eq!(*reports, ["语音合成返回 HTTP 401"]);
+        assert!(!reports[0].contains("secret"));
+    }
+    // A cancelled reading is not a failure.
+    let stop = CancellationToken::new();
+    stop.cancel();
+    let tool = ReadAloud::new(speech.clone(), Arc::new(|_| {}))
+        .on_failure(Arc::new(|error: &str| panic!("reported {error}")));
+    let mut executor = Executor::new();
+    executor.register(Arc::new(tool)).unwrap();
+    call(&executor, &stop, json!({"text": "never read"})).await;
+    speech.wait_idle(&never).await;
+}

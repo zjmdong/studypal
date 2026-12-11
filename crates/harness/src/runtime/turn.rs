@@ -33,8 +33,14 @@ pub struct TurnInput<'a> {
 
 pub struct SpeechOutput<'a> {
     pub queue: &'a SpeechQueue,
-    /// Muting speech interrupts audio while the turn continues to produce captions.
+    /// Muting speech interrupts audio at once (the sentence being read is cut off) while
+    /// the turn continues to produce captions. Session mutes and barge-in use this.
     pub cancel: &'a CancellationToken,
+    /// Stops speaking from the next sentence on: the sentence being read is finished,
+    /// later ones are only shown. Checked before each sentence starts, never passed to
+    /// the voice. `read_aloud` sets it, so the student hears its passage, not the passage
+    /// and a spoken answer. It must belong to this turn only.
+    pub quiet: &'a CancellationToken,
     pub wake_words: &'a [String],
     pub audio: &'a (dyn Fn(&[u8]) + Send + Sync),
 }
@@ -243,7 +249,7 @@ impl TurnRunner<'_> {
                     if cancel.is_cancelled() {
                         break;
                     }
-                    let text = (!speech.cancel.is_cancelled())
+                    let text = (!speech.cancel.is_cancelled() && !speech.quiet.is_cancelled())
                         .then(|| spoken_text(&display, &script, speech.wake_words));
                     turn.lock().unwrap().emit(TurnEvent::Sentence {
                         display,
