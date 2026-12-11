@@ -17,21 +17,9 @@ use studypal_harness::channels::endpoint as harness_endpoint;
 use studypal_harness::channels::listen::{self, Transcriber};
 use studypal_harness::channels::output::{Captions, ReplyEnd, ReplyProcessor, Sentences};
 use studypal_harness::channels::speech::{spoken_text, SpeechQueue, Synthesizer};
+use studypal_harness::llm::{ByokConfig, ByokProvider, ConfigError, Wire};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-
-pub const DEFAULT_TUTOR: &str = include_str!("tutors/auto.txt");
-/// Built-in tutor profiles. The first chooses among the others' styles by itself.
-pub const TUTORS: [(&str, &str); 6] = [
-    ("小派老师", DEFAULT_TUTOR),
-    ("仅提示", include_str!("tutors/hints.txt")),
-    ("仅找错", include_str!("tutors/mistakes.txt")),
-    ("给答案", include_str!("tutors/answer.txt")),
-    ("教学", include_str!("tutors/teach.txt")),
-    ("复习", include_str!("tutors/review.txt")),
-];
-/// The default prompt before tutor profiles, as stored in older settings.
-pub const LEGACY_TUTOR: &str = include_str!("tutors/legacy.txt");
 
 pub fn speech_token(enabled: bool) -> CancellationToken {
     let token = CancellationToken::new();
@@ -40,7 +28,6 @@ pub fn speech_token(enabled: bool) -> CancellationToken {
     }
     token
 }
-const OUTPUT_FORMAT: &str = r#"回答简洁，通常一至三句，不说空话；只有讲解、对比、总结或复习时才写长一些，也尽量不超过十个短条目。输出单个 JSON 对象，格式为 {"sentences":[{"display":"一句字幕","speech":"这句的口播稿"}]}。每个完整短句或一个块放在一个对象内。display 用 Markdown 排版：关键结论用 **加粗**，最需要记住的一处用 ==高亮==（高亮里不放公式），内容较多时用“### 小标题”分段，并列要点用列表，对比用表格；一张表格或一个列表整体放在同一个 display 中，块与块之间分成不同对象，短回答不要加标题。数学和物理公式用 $...$ 或 $$...$$ 的 LaTeX，化学反应用 $\ce{...}$；在 JSON 字符串中正确转义反斜杠，speech 是相同内容的课堂口语，不念 Markdown 符号，表格和列表只念出要点。sin²(2x) 念“sin方2x”，8sin²(2x) 念“八倍sin方2x”，sin(x²) 念“sin括号x方”，cos(4x) 念“cos 4x”。保留数学含义和必要括号，不把公式展开念成定义。每个公式中的等号、乘除和导数都要写入口播稿。"#;
 
 // The scene of a turn and its attachments now live in the harness (scene channel).
 use studypal_harness::channels::scene::{append_files, asks_in_chinese};
@@ -73,14 +60,6 @@ impl Previous {
 
 /// Earlier questions a live session sends with each new one.
 pub const LIVE_TURNS: usize = 5;
-/// Earlier questions a text chat sends with each new one.
-pub const TEXT_TURNS: usize = 10;
-
-/// The part of a text chat's history sent with the next question.
-pub fn text_history(history: &[Previous]) -> &[Previous] {
-    &history[history.len().saturating_sub(TEXT_TURNS)..]
-}
-
 /// The history a live session sends: the last few answered questions on the current
 /// page. Only the newest question with pictures keeps them.
 #[derive(Clone, Default)]
@@ -159,36 +138,6 @@ fn speech_endpoint(ep: &Endpoint, fallback: &str) -> harness_endpoint::Endpoint 
     }
 }
 
-pub fn system_instruction(options: &Options) -> String {
-    let prompt = options.system_prompt.trim();
-    let tutor = if prompt.is_empty() {
-        DEFAULT_TUTOR.trim()
-    } else {
-        prompt
-    };
-    let mut result = tutor.to_string();
-    let wake: Vec<_> = options
-        .wake_words
-        .iter()
-        .filter(|w| !w.trim().is_empty())
-        .collect();
-    if !wake.is_empty() {
-        let list = wake
-            .iter()
-            .map(|w| format!("“{w}”"))
-            .collect::<Vec<_>>()
-            .join("、");
-        result.push_str(&format!(
-            "\n\n{list} 是唤醒词，回答的字幕和口播稿里都不要出现，称呼自己时用“我”。"
-        ));
-    }
-    if !options.preferences.trim().is_empty() {
-        result.push_str("\n\n学生的学习偏好\n");
-        result.push_str(options.preferences.trim());
-    }
-    format!("{result}\n\n{OUTPUT_FORMAT}")
-}
-
 fn clean_key(value: &str) -> Option<String> {
     let key = value
         .trim()
@@ -242,7 +191,8 @@ pub fn chat_request(
     scene: &Scene,
     history: &[Previous],
 ) -> Result<Value> {
-    let mut messages = vec![json!({"role":"system","content":system_instruction(options)})];
+    let mut messages =
+        vec![json!({"role":"system","content":crate::tutor_turn::system_prompt(options)})];
     let latest_files = history.iter().rposition(|pair| !pair.2.is_empty());
     for (index, Previous(q, a, files)) in history.iter().enumerate() {
         if Some(index) == latest_files {
@@ -303,6 +253,33 @@ impl Cloud {
             listen,
             speech: Arc::new(SpeechQueue::new(voice)),
         })
+    }
+
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// The voice, shared by everything that speaks with these settings.
+    pub fn speech_queue(&self) -> Arc<SpeechQueue> {
+        self.speech.clone()
+    }
+
+    /// The chat service through the harness (H-06): the student's key, or the project's
+    /// DeepSeek key on DeepSeek's own address when theirs is empty, as 0.2.0 sent it.
+    pub fn chat_provider(&self, wire: Wire) -> Result<ByokProvider, ConfigError> {
+        let ep = &self.options.apis.chat;
+        let key = if ep.key.is_empty() && ep.official().unwrap_or(false) {
+            &self.key
+        } else {
+            &ep.key
+        };
+        ByokProvider::new(ByokConfig::new(ep.url.clone(), key.as_str(), wire))
+    }
+
+    /// Every key these settings use, for the developer panel to redact.
+    pub fn keys(&self) -> [&str; 4] {
+        let apis = &self.options.apis;
+        [&self.key, &apis.chat.key, &apis.asr.key, &apis.tts.key]
     }
 
     fn post(&self) -> Result<RequestBuilder> {
@@ -555,15 +532,6 @@ mod tests {
                 "own"
             )
         );
-    }
-
-    #[test]
-    fn tutor_profiles_share_the_basics() {
-        let base = TUTORS[0].1.lines().next().unwrap();
-        for (name, prompt) in TUTORS {
-            assert!(prompt.starts_with(base), "{name}");
-        }
-        assert_ne!(LEGACY_TUTOR.trim(), DEFAULT_TUTOR.trim());
     }
 
     #[tokio::test]

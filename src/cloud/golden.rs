@@ -37,7 +37,7 @@ fn style(name: &str) -> String {
         .iter()
         .position(|s| *s == name)
         .expect("a built-in style");
-    preset(TUTORS[index].1)
+    preset(studypal_harness::modules::tutor::STYLES[index].1)
 }
 
 fn img(name: &str) -> String {

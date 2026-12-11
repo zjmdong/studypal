@@ -154,6 +154,17 @@ impl SpeechQueue {
         }
     }
 
+    /// Waits until everything queued so far has been spoken (or given up), without
+    /// speaking anything itself. Returns at once when `cancel` fires.
+    pub async fn wait_idle(&self, cancel: &CancellationToken) {
+        let ticket = self.ticket();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {}
+            () = self.line.turn(ticket.number) => {}
+        }
+    }
+
     /// Queues `text` and speaks it when its turn comes, giving each piece of audio to
     /// `audio`. Returns when the audio has all been given out, or as soon as `cancel`
     /// fires; after that `audio` is not called again.

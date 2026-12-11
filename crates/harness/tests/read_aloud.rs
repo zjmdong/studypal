@@ -411,7 +411,71 @@ fn the_description_says_when_not_to_use_it() {
     use studypal_harness::registry::tool::{Permission, Tool};
     let spec = tool.spec();
     assert_eq!(spec.permission, Permission::Read);
-    for words in ["朗读", "听写", "跟读", "不要用它朗读你的回答"] {
+    for words in [
+        "朗读",
+        "听写",
+        "跟读",
+        "必须调用它才会真的读出来",
+        "不要用它朗读你的回答",
+        "不要再写要读的原文",
+        "只显示、不再朗读",
+        "全部放进 text",
+    ] {
         assert!(spec.description.contains(words), "{words}");
     }
+}
+
+#[tokio::test]
+async fn waiting_for_the_queue_to_be_idle() {
+    let server = Server::start(Reply {
+        pause: Duration::from_millis(100),
+        ..pcm()
+    })
+    .await;
+    let (speech, executor, _) = setup(endpoint(&server, None, "", "tts-1"));
+    let never = CancellationToken::new();
+    call(&executor, &never, json!({"text": "one passage"})).await;
+    let started = Instant::now();
+    speech.wait_idle(&never).await;
+    assert!(
+        started.elapsed() >= Duration::from_millis(250),
+        "waited for the reading"
+    );
+    assert_eq!(server.seen().len(), 1, "waiting speaks nothing itself");
+    // Idle already: returns at once. Cancelled: returns at once even while busy.
+    let started = Instant::now();
+    speech.wait_idle(&never).await;
+    call(&executor, &never, json!({"text": "another"})).await;
+    let stop = CancellationToken::new();
+    stop.cancel();
+    speech.wait_idle(&stop).await;
+    assert!(started.elapsed() < Duration::from_millis(100));
+    drained(&speech).await;
+}
+
+#[tokio::test]
+async fn calling_it_quiets_the_rest_of_the_answer() {
+    let server = Server::start(pcm()).await;
+    let speech = Arc::new(SpeechQueue::new(Synthesizer::new(
+        reqwest::Client::new(),
+        endpoint(&server, None, "", "tts-1"),
+        "",
+    )));
+    let answer = CancellationToken::new();
+    let tool = ReadAloud::new(speech.clone(), Arc::new(|_| {})).quieting(answer.clone());
+    let mut executor = Executor::new();
+    executor.register(Arc::new(tool)).unwrap();
+    let never = CancellationToken::new();
+    // A rejected call reads nothing and leaves the answer spoken.
+    let rejected = call(&executor, &never, json!({"text": " "})).await;
+    assert!(rejected.error.is_some());
+    assert!(!answer.is_cancelled());
+    call(&executor, &never, json!({"text": "apple"})).await;
+    assert!(
+        answer.is_cancelled(),
+        "the answer is only shown from now on"
+    );
+    // The passage itself still reads: it does not follow the answer's mute.
+    speech.wait_idle(&never).await;
+    assert_eq!(server.seen().len(), 1);
 }
