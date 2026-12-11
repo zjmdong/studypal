@@ -8,17 +8,22 @@ use windows_sys::Win32::{
     },
 };
 
-fn target(service: &str, endpoint: &Endpoint) -> Result<Vec<u16>> {
+fn name(service: &str, endpoint: &Endpoint) -> Result<String> {
     ensure!(matches!(service, "chat" | "asr" | "tts"), "未知服务");
     let origin = endpoint.base()?.origin().ascii_serialization();
-    Ok(format!("StudyPal/{service}/{origin}")
-        .encode_utf16()
-        .chain([0])
-        .collect())
+    Ok(format!("StudyPal/{service}/{origin}"))
+}
+
+fn target(name: &str) -> Vec<u16> {
+    name.encode_utf16().chain([0]).collect()
 }
 
 pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
-    let target = target(service, endpoint)?;
+    let name = name(service, endpoint)?;
+    if crate::test_mode::data_dir().is_some() {
+        return Ok(crate::test_mode::key(&name));
+    }
+    let target = target(&name);
     let mut ptr = std::ptr::null_mut();
     if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) } == 0 {
         let err = std::io::Error::last_os_error();
@@ -43,7 +48,7 @@ pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
 
 #[tauri::command]
 pub fn save_service_key(service: String, url: String, key: String) -> Result<(), String> {
-    let mut target = target(
+    let name = name(
         &service,
         &Endpoint {
             url,
@@ -51,6 +56,11 @@ pub fn save_service_key(service: String, url: String, key: String) -> Result<(),
         },
     )
     .map_err(|e| e.to_string())?;
+    if crate::test_mode::data_dir().is_some() {
+        crate::test_mode::save_key(&name, &key);
+        return Ok(());
+    }
+    let mut target = target(&name);
     let ok = if key.is_empty() {
         unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) }
     } else {

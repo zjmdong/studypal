@@ -204,25 +204,23 @@ try {
   } else if (lang === "providers") {
     await providerChecks(evaluate, until);
   } else if (lang === "fps") {
+    // The preview is a canvas: count the frames drawn on it. getContext returns the
+    // page's own context, so wrapping its drawImage sees every frame.
     await evaluate(
-      "window.cameraStarted=performance.now(); id('camera-video').addEventListener('load',()=>{window.firstFrameMs=Math.round(performance.now()-cameraStarted)}, {once:true}); id('start-live').click()",
+      `window.cameraStarted=performance.now(); window.drawn=0;
+      const ctx=id('camera-video').getContext('2d',{willReadFrequently:true}), draw=ctx.drawImage.bind(ctx);
+      ctx.drawImage=(...a)=>{window.drawn++; window.firstFrameMs??=Math.round(performance.now()-cameraStarted); return draw(...a);};
+      id('start-live').click()`,
     );
     await until(
-      () =>
-        evaluate(
-          "!id('camera-video').hidden && id('camera-video').naturalWidth",
-        ),
+      () => evaluate("!id('camera-video').hidden && 'live' in id('camera-video').dataset"),
       35000,
       "Camera unavailable",
     );
     const result = await evaluate(`(async () => {
-      const img=id("camera-video");
-      let count=0;
-      const loaded=()=>count++;
-      img.addEventListener("load",loaded);
-      const start=performance.now();
+      const first=window.drawn, start=performance.now();
       await new Promise(r=>setTimeout(r,6000));
-      img.removeEventListener("load",loaded);
+      const count=window.drawn-first;
       return {fps:count*1000/(performance.now()-start), frames:count, camera:slots.camera.name};
     })()`);
     console.log(
@@ -231,7 +229,9 @@ try {
       "click to first frame (ms)",
       await evaluate("firstFrameMs"),
     );
-    if (result.fps < 15) throw Error("Slow preview: " + result.fps);
+    // The preview is capped at 15 fps (PREVIEW_PERIOD in src/sensors/camera.rs); allow
+    // for timing jitter, so a full-rate preview reads about 15 and never fails.
+    if (result.fps < 13) throw Error("Slow preview: " + result.fps);
     await evaluate("id('end-live').click()");
   } else if (lang === "text") {
     await evaluate(
@@ -345,7 +345,6 @@ try {
       o.wavePeak=Math.max(o.wavePeak||0,...composerMotion.history);
       o.voicedBars=composerMotion.history.filter(v=>v>0.13).length;
     }
-    if(e.kind==="preview")o.preview=true;
     if(e.kind==="audio")o.audioBytes=(o.audioBytes||0)+atob(e.data.data).length;
     if(e.kind==="transcript")o.asrMs=e.data.ms;
     if(e.kind==="scene"){o.page=!!e.data.page;o.roi=!!e.data.roi;}
@@ -355,7 +354,9 @@ try {
     const device = await until(
       async () => {
         const v = await evaluate(
-          "({error:observed.error,cam:document.getElementById('camera-video').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && observed.preview})",
+          // Preview frames reach the page as raw bytes, not as a "preview" event: a frame
+          // drawn on the preview canvas (it then carries data-live) shows the camera works.
+          "({error:observed.error,cam:document.getElementById('camera-video').title,microphone:document.getElementById('mic-state').textContent,ready:!document.getElementById('live-note').disabled && 'live' in document.getElementById('camera-video').dataset})",
         );
         if (v.error) throw new Error(v.error);
         return v.ready ? v : null;

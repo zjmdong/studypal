@@ -15,6 +15,7 @@ mod live_turn;
 mod scene_source;
 mod sensors;
 mod session;
+mod test_mode;
 #[cfg(test)]
 mod test_server;
 mod tutor_turn;
