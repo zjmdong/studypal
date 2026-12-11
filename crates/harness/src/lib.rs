@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod channels;
 pub mod llm;
+pub mod modules;
 pub mod registry;
 pub mod runtime;
 pub mod store;
