@@ -1,12 +1,12 @@
 use crate::agent::{
     context::{AnsweredTurn, Context, ExtraBlocks, Ledger},
     events::{EventBus, Turn, TurnEvent, TurnStatus},
-    r#loop::{append_messages, finish_turn, AgentLoop, History},
+    r#loop::{append_messages, finish_turn, AgentLoop, History, SpeakLine},
 };
 use crate::channels::{
     output::{Line, ReplyEnd, ReplyProcessor, Sentences},
     scene::{asks_in_chinese, Scene},
-    speech::{spoken_text, SpeechQueue},
+    speech::{spoken_text, Delivery, SpeechQueue, Ticket},
 };
 use crate::llm::{
     catalog::Selection, tokens::TokenEstimator, ErrorCode, LlmError, Message, Provider, Usage,
@@ -106,7 +106,8 @@ pub struct TurnSteps<'a> {
     capability: &'a CapabilityManifest,
     turn: Arc<Mutex<Turn>>,
     cancel: &'a CancellationToken,
-    speech: Option<mpsc::UnboundedSender<Line>>,
+    /// Queues each sentence for the voice, taking its place in the speech queue at once.
+    speech: Option<Box<SpeakLine<'a>>>,
     messages: Messages,
     ledgers: Vec<Ledger>,
     usage: Usage,
@@ -187,7 +188,7 @@ impl TurnSteps<'_> {
             built.request,
             self.turn.clone(),
             self.cancel,
-            self.speech.as_ref(),
+            self.speech.as_deref(),
             &mut self.usage,
         )
         .await
@@ -210,14 +211,27 @@ impl TurnRunner<'_> {
             .speech
             .as_ref()
             .filter(|s| cap.speak && !s.cancel.is_cancelled());
-        let (sender, receiver) = speech.map(|_| mpsc::unbounded_channel()).unzip();
+        // Each sentence carries the place in the speech queue it took when it was written.
+        // A place not spoken (muted, interrupted, failed, or still in the channel when
+        // the turn ends) is given up when its ticket is dropped, so later speech never
+        // waits for it.
+        let (sender, receiver) = speech
+            .map(|_| mpsc::unbounded_channel::<(Line, Ticket)>())
+            .unzip();
+        let speak_line = speech.zip(sender).map(|(output, sender)| {
+            let queue = output.queue;
+            Box::new(move |line: Line| {
+                // A send after the voice has stopped drops the line and frees its place.
+                let _ = sender.send((line, queue.ticket()));
+            }) as Box<SpeakLine<'_>>
+        });
         let mut steps = TurnSteps {
             runner: self,
             input: &input,
             capability: cap,
             turn: turn.clone(),
             cancel: &cancel,
-            speech: sender,
+            speech: speak_line,
             messages: Messages::default(),
             ledgers: Vec::new(),
             usage: Usage::default(),
@@ -236,10 +250,13 @@ impl TurnRunner<'_> {
         };
         let speak = async {
             if let (Some(speech), Some(mut lines)) = (speech, receiver) {
-                while let Some(Line {
-                    display,
-                    speech: script,
-                }) = lines.recv().await
+                while let Some((
+                    Line {
+                        display,
+                        speech: script,
+                    },
+                    ticket,
+                )) = lines.recv().await
                 {
                     if cancel.is_cancelled() {
                         break;
@@ -250,13 +267,15 @@ impl TurnRunner<'_> {
                         display,
                         speech: script,
                     });
-                    if let Some(text) = text {
-                        tokio::select! {
-                            biased;
-                            _ = cancel.cancelled() => break,
-                            result = speech.queue.say(&text, speech.cancel, speech.audio) => {
-                                result.map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
-                            }
+                    let Some(text) = text else {
+                        drop(ticket); // Muted: give the place up now.
+                        continue;
+                    };
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        result = speech.queue.say_at(ticket, &text, Delivery::default(), speech.cancel, speech.audio) => {
+                            result.map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
                         }
                     }
                 }

@@ -266,10 +266,10 @@ async fn interrupting_the_turn_stops_speech_and_keeps_the_partial_answer() {
 /// What was heard, in order: who said it and each byte of audio.
 type Heard = Arc<Mutex<Vec<(&'static str, u8)>>>;
 
-/// The model says one sentence, calls read_aloud while that sentence is being read, then
-/// explains: the sentence is read to its end, then the passage, then the explanation.
-#[tokio::test]
-async fn the_answer_after_read_aloud_is_spoken_once_the_passage_ends() {
+/// The model writes `first` (all in one piece), calls read_aloud while the first
+/// sentence is being read, then explains with "Then." and "Last.". Returns what was
+/// heard, the texts sent to the voice in order, and the captions.
+async fn read_aloud_after(first: &[&str]) -> (Vec<(&'static str, u8)>, Vec<String>, Vec<String>) {
     let mut reply = Reply::ok("audio/pcm", vec![vec![1, 2], vec![3, 4], vec![5, 6]]);
     reply.pause = Duration::from_millis(40);
     let server = Server::start(reply).await;
@@ -286,12 +286,17 @@ async fn the_answer_after_read_aloud_is_spoken_once_the_passage_ends() {
     );
     let mut executor = Executor::new();
     executor.register(Arc::new(tool)).unwrap();
-    let first = r#"{"sentences":[{"display":"First.","speech":"First."}]}"#;
+    let sentences: Vec<_> = first
+        .iter()
+        .map(|s| serde_json::json!({"display": s, "speech": s}))
+        .collect();
+    let first = serde_json::json!({ "sentences": sentences }).to_string();
     let rest = r#"{"sentences":[{"display":"Then.","speech":"Then."},{"display":"Last.","speech":"Last."}]}"#;
     let fake = FakeProvider::with([
-        // The call's tokens stream in after the sentence, as a model sends them.
+        // The call's tokens stream in after the sentences, as a model sends them, while
+        // the first sentence is still being read and any others wait for the voice.
         Script::new()
-            .text(first)
+            .text(&first)
             .delay(Duration::from_millis(20))
             .tool_call(0, "call-1", "read_aloud", &[r#"{"text":"Passage."}"#])
             .done(FinishReason::ToolCalls),
@@ -331,31 +336,98 @@ async fn the_answer_after_read_aloud_is_spoken_once_the_passage_ends() {
     assert_eq!(report.status, TurnStatus::Completed);
     assert_eq!(fake.requests()[0].tools[0].name, "read_aloud");
     queue.wait_idle(&never).await;
-    let all = |who| (1..=6).map(move |b| (who, b));
+    let read = server
+        .seen()
+        .iter()
+        .map(|s| s.body["input"].as_str().unwrap().to_owned())
+        .collect();
+    let events = log.events.lock().unwrap();
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Error { .. })));
+    let captions = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::Sentence { display, .. } => Some(display.clone()),
+            _ => None,
+        })
+        .collect();
+    let heard = heard.lock().unwrap().clone();
+    (heard, read, captions)
+}
+
+fn all(who: &'static str) -> impl Iterator<Item = (&'static str, u8)> {
+    (1..=6).map(move |b| (who, b))
+}
+
+#[tokio::test]
+async fn the_answer_after_read_aloud_is_spoken_once_the_passage_ends() {
+    let (heard, read, captions) = read_aloud_after(&["First."]).await;
     let expected: Vec<_> = all("answer")
         .chain(all("passage"))
         .chain(all("answer"))
         .chain(all("answer"))
         .collect();
     assert_eq!(
-        *heard.lock().unwrap(),
-        expected,
+        heard, expected,
         "the whole first sentence, the passage, then the explanation, never overlapping"
     );
-    let read: Vec<_> = server
-        .seen()
-        .iter()
-        .map(|s| s.body["input"].as_str().unwrap().to_owned())
-        .collect();
     assert_eq!(read, ["First.", "Passage.", "Then.", "Last."]);
-    let events = log.events.lock().unwrap();
-    let captions: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            TurnEvent::Sentence { display, .. } => Some(display.as_str()),
-            _ => None,
-        })
-        .collect();
     assert_eq!(captions, ["First.", "Then.", "Last."]);
-    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Error { .. })));
+}
+
+#[tokio::test]
+async fn read_aloud_waits_for_sentences_written_before_the_call() {
+    // "Second." is still waiting for the voice when read_aloud is called: it was
+    // written first, so it is read first.
+    let (heard, read, captions) = read_aloud_after(&["First.", "Second."]).await;
+    assert_eq!(read, ["First.", "Second.", "Passage.", "Then.", "Last."]);
+    let expected: Vec<_> = all("answer")
+        .chain(all("answer"))
+        .chain(all("passage"))
+        .chain(all("answer"))
+        .chain(all("answer"))
+        .collect();
+    assert_eq!(heard, expected);
+    assert_eq!(captions, ["First.", "Second.", "Then.", "Last."]);
+}
+
+/// Sentences hold their places in the speech queue from the moment they are written.
+/// When the voice is muted or the turn interrupted with sentences still waiting, those
+/// places are given up, so speech queued afterwards is never held up behind them.
+#[tokio::test]
+async fn muting_or_interrupting_with_sentences_waiting_never_blocks_later_speech() {
+    for interrupt in [false, true] {
+        let mut reply = Reply::ok("audio/pcm", vec![vec![1, 2]]);
+        reply.pause = Duration::from_millis(25);
+        reply.endless = true;
+        let server = Server::start(reply).await;
+        let queue = local_queue(&server);
+        // Both sentences arrive at once: "Second." waits while "First." is read.
+        let case = Case::new(Script::answer(turn::ANSWER));
+        let report = case
+            .run(true, Some(&queue), || {
+                if interrupt {
+                    case.turn_cancel.cancel()
+                } else {
+                    case.voice_cancel.cancel()
+                }
+            })
+            .await;
+        let expected = if interrupt {
+            TurnStatus::Cancelled
+        } else {
+            TurnStatus::Completed
+        };
+        assert_eq!(report.status, expected, "interrupt: {interrupt}");
+        assert_eq!(
+            server.seen().len(),
+            1,
+            "only the first sentence reached the voice"
+        );
+        let never = CancellationToken::new();
+        tokio::time::timeout(Duration::from_secs(1), queue.wait_idle(&never))
+            .await
+            .unwrap_or_else(|_| {
+                panic!("a waiting place was never given up (interrupt: {interrupt})")
+            });
+    }
 }
