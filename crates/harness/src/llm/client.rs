@@ -2,7 +2,8 @@
 //!
 //! It sends [`ChatRequest::body`] to `<base>/chat/completions` and streams the reply.
 //! It retries what is worth retrying before any output has arrived, drops `max_tokens`
-//! once if the service rejects it (as 0.2.0 did), and keeps to an overall deadline.
+//! once if the service rejects it (as 0.2.0 did), and limits both time without
+//! model output and the whole request.
 //! It sends no `X-StudyPal-*` headers: those belong to StudyPal Cloud.
 
 use super::error::{rejects_output_limit, ErrorCode, LlmError};
@@ -158,6 +159,8 @@ pub struct ByokConfig {
     pub wire: Wire,
     /// The whole request, from sending to the last event.
     pub timeout: Duration,
+    /// From sending to the first content delta, then between content deltas.
+    pub progress_timeout: Duration,
     pub retry: RetryPolicy,
     /// What [`Provider::catalog`] returns: the provider presets, filled by the caller.
     pub catalog: Catalog,
@@ -170,6 +173,7 @@ impl ByokConfig {
             key: key.into(),
             wire,
             timeout: ANSWER_TIME,
+            progress_timeout: Duration::from_secs(45),
             retry: RetryPolicy::default(),
             catalog: Catalog::default(),
         }
@@ -179,7 +183,7 @@ impl ByokConfig {
 /// How long a request took.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timing {
-    /// From sending to the first text or tool call.
+    /// From sending to the first text, reasoning or tool call.
     pub first_token: Option<Duration>,
     /// From sending to the end of the stream, or to the error.
     pub total: Option<Duration>,
@@ -223,7 +227,6 @@ impl ByokProvider {
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8))
-            .read_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| ConfigError::Client(e.to_string()))?;
         Ok(Self { http, url, config })
@@ -257,7 +260,9 @@ impl ByokProvider {
             request,
             cancel,
             started_at: now,
-            deadline: now + timeout,
+            overall_deadline: now + timeout,
+            progress_timeout: self.config.progress_timeout,
+            last_progress: None,
             timing: timing.clone(),
             retries: 0,
             drop_limit: false,
@@ -305,7 +310,9 @@ struct Session {
     request: ChatRequest,
     cancel: CancellationToken,
     started_at: Instant,
-    deadline: Instant,
+    overall_deadline: Instant,
+    progress_timeout: Duration,
+    last_progress: Option<Instant>,
     timing: TimingHandle,
     retries: u32,
     /// The service rejected `max_tokens`: send without it.
@@ -338,7 +345,33 @@ fn from_reqwest(error: reqwest::Error) -> LlmError {
     }
 }
 
+/// Check parsed content, not byte arrivals. Preserve whitespace in the stream
+/// (it can be part of a string) but don't let it extend the wait on its own.
+fn is_progress(event: &StreamEvent) -> bool {
+    let visible = |s: &str| !s.trim().is_empty();
+    match event {
+        StreamEvent::Reasoning(text) | StreamEvent::Text(text) => visible(text),
+        StreamEvent::ToolCallDelta {
+            id,
+            name,
+            args_fragment,
+            ..
+        } => {
+            id.as_deref().is_some_and(visible)
+                || name.as_deref().is_some_and(visible)
+                || visible(args_fragment)
+        }
+        StreamEvent::Usage(_) | StreamEvent::Done { .. } => false,
+    }
+}
+
 impl Session {
+    /// Retries, HTTP headers and SSE keep-alives share the same wait budget.
+    fn deadline(&self) -> Instant {
+        self.overall_deadline
+            .min(self.last_progress.unwrap_or(self.started_at) + self.progress_timeout)
+    }
+
     /// Connect, retrying while the errors allow.
     async fn open(&mut self) -> Result<(), LlmError> {
         loop {
@@ -363,11 +396,11 @@ impl Session {
             .saturating_mul(1 << self.retries.min(16))
             .min(self.policy.max_delay);
         let delay = error.retry_after.unwrap_or(backoff);
-        if delay > self.policy.max_retry_after || Instant::now() + delay >= self.deadline {
+        if delay > self.policy.max_retry_after || Instant::now() + delay >= self.overall_deadline {
             return Err(error);
         }
         self.retries += 1;
-        guard(&self.cancel, self.deadline, tokio::time::sleep(delay)).await
+        guard(&self.cancel, self.deadline(), tokio::time::sleep(delay)).await
     }
 
     /// One HTTP request, plus the one resend without `max_tokens`.
@@ -379,7 +412,11 @@ impl Session {
             }
             let body = serde_json::to_vec(&request.body(&self.wire))
                 .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
-            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            // reqwest's per-request timeout remains a hard cap. A rolling
+            // deadline here would cut off answers still making progress.
+            let remaining = self
+                .overall_deadline
+                .saturating_duration_since(Instant::now());
             let mut http = self
                 .http
                 .post(self.url.clone())
@@ -390,7 +427,7 @@ impl Session {
                 http = http.bearer_auth(self.key.expose());
             }
             self.timing.update(|t| t.attempts += 1);
-            let response = guard(&self.cancel, self.deadline, http.send())
+            let response = guard(&self.cancel, self.deadline(), http.send())
                 .await?
                 .map_err(from_reqwest)?;
             let status = response.status();
@@ -402,7 +439,7 @@ impl Session {
                 .get(RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
-            let body = guard(&self.cancel, self.deadline, response.bytes())
+            let body = guard(&self.cancel, self.deadline(), response.bytes())
                 .await?
                 .unwrap_or_default();
             let text = String::from_utf8_lossy(&body);
@@ -432,23 +469,21 @@ impl Session {
                     return Some(Err(self.failed(e)));
                 }
             }
+            let deadline = self.deadline();
             let inner = self.inner.as_mut()?;
-            let item = match guard(&self.cancel, self.deadline, inner.next()).await {
+            let item = match guard(&self.cancel, deadline, inner.next()).await {
                 Ok(item) => item,
                 Err(e) => return Some(Err(self.failed(e))),
             };
             match item {
                 Some(Ok(event)) => {
-                    let elapsed = self.started_at.elapsed();
-                    if !self.output
-                        && matches!(
-                            event,
-                            StreamEvent::Reasoning(_)
-                                | StreamEvent::Text(_)
-                                | StreamEvent::ToolCallDelta { .. }
-                        )
-                    {
-                        self.timing.update(|t| t.first_token = Some(elapsed));
+                    let now = Instant::now();
+                    let elapsed = now - self.started_at;
+                    if is_progress(&event) {
+                        if self.last_progress.is_none() {
+                            self.timing.update(|t| t.first_token = Some(elapsed));
+                        }
+                        self.last_progress = Some(now);
                     }
                     self.output = true;
                     if matches!(event, StreamEvent::Done { .. }) {
