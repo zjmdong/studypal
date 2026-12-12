@@ -26,10 +26,11 @@ pub type ReplyFactory<'a> = dyn FnMut() -> Box<dyn ReplyProcessor<Item = Line>> 
 /// already written, even one still waiting to be spoken.
 pub type SpeakLine<'a> = dyn Fn(Line) + Send + Sync + 'a;
 
-fn emit_lines(state: &RunningTurn<'_>, lines: &mut Vec<Line>) {
+fn emit_lines(state: &mut RunningTurn<'_>, lines: &mut Vec<Line>) {
     for line in lines.drain(..) {
+        // The first line commits the answer even with speech enabled.
+        state.progress.can_retry_format = false;
         if let Some(speak) = state.speech {
-            // The speech consumer displays each caption when it reaches that line.
             speak(line);
         } else {
             let Line { display, speech } = line;
@@ -85,11 +86,17 @@ pub struct AgentLoop<'a> {
     pub budget: Budget,
 }
 
+/// Shared across all tool rounds and pipeline steps of one student turn.
+pub(crate) struct TurnProgress {
+    pub usage: Usage,
+    pub can_retry_format: bool,
+}
+
 struct RunningTurn<'a> {
     speech: Option<&'a SpeakLine<'a>>,
     turn: Arc<Mutex<Turn>>,
     cancel: CancellationToken,
-    usage: Usage,
+    progress: &'a mut TurnProgress,
     deadline: Instant,
 }
 
@@ -152,12 +159,15 @@ impl AgentLoop<'_> {
         cancel: CancellationToken,
     ) -> TurnStatus {
         let turn = Arc::new(Mutex::new(turn));
-        let mut usage = Usage::default();
+        let mut progress = TurnProgress {
+            usage: Usage::default(),
+            can_retry_format: true,
+        };
         let result = self
-            .generate(request, turn.clone(), &cancel, None, &mut usage)
+            .generate(request, turn.clone(), &cancel, None, &mut progress)
             .await;
         let mut turn = turn.lock().unwrap();
-        finish_turn(&mut turn, &cancel, usage, result)
+        finish_turn(&mut turn, &cancel, progress.usage, result)
     }
 
     pub(crate) async fn generate(
@@ -166,7 +176,7 @@ impl AgentLoop<'_> {
         turn: Arc<Mutex<Turn>>,
         cancel: &CancellationToken,
         speech: Option<&SpeakLine<'_>>,
-        usage: &mut Usage,
+        progress: &mut TurnProgress,
     ) -> Result<(), LlmError> {
         request
             .tools
@@ -175,15 +185,12 @@ impl AgentLoop<'_> {
             turn,
             speech,
             cancel: cancel.clone(),
-            usage: *usage,
+            progress,
             deadline: Instant::now() + self.budget.tool_time.min(Duration::from_secs(120)),
         };
-        let result = self
-            .rounds(&mut state, request)
+        self.rounds(&mut state, request)
             .await
-            .map_err(TurnFailure::into_user_error);
-        *usage = state.usage;
-        result
+            .map_err(TurnFailure::into_user_error)
     }
 
     async fn rounds(
@@ -193,7 +200,9 @@ impl AgentLoop<'_> {
     ) -> Result<(), TurnFailure> {
         let mut rounds_left = self.budget.tool_rounds.min(20);
         let mut forced = false;
-        let mut retried = false;
+        let mut retried_context = false;
+        let mut ran_tools = false;
+        let mut retry_after_tools = None;
         // Constrain the first request only. Use the actual reduced tool list
         // for context accounting, retries and permission checks.
         let mut restore = None;
@@ -231,11 +240,29 @@ impl AgentLoop<'_> {
             }
             let can_call =
                 !forced && !request.tools.is_empty() && request.tool_choice != ToolChoice::None;
-            let previous =
-                (can_call || (!retried && self.accounting.is_some())).then(|| request.clone());
+            let previous = (can_call
+                || state.progress.can_retry_format
+                || (!retried_context && self.accounting.is_some()))
+            .then(|| request.clone());
             let mut response = Response::default();
             let result = self.stream(state, request, &mut response, can_call).await;
-            if !retried
+            if state.progress.can_retry_format
+                && matches!(&result, Err(TurnFailure::Reply(e)) if e.code == ErrorCode::Internal)
+                && response.calls.is_empty()
+                && !state.cancel.is_cancelled()
+            {
+                // Repeat this request only. Preserve its context (including
+                // completed tool calls), both usage receipts and the deadline.
+                // The malformed attempt must never become a history message.
+                state.progress.can_retry_format = false;
+                if ran_tools {
+                    retry_after_tools = result.err();
+                }
+                request = previous.ok_or(TurnFailure::Model(ErrorCode::Internal))?;
+                request.request_id = new_request_id();
+                continue;
+            }
+            if !retried_context
                 && matches!(result, Err(TurnFailure::Model(ErrorCode::ContextTooLong)))
                 && response.text.is_empty()
                 && response.reasoning.is_empty()
@@ -260,10 +287,20 @@ impl AgentLoop<'_> {
                     drop(turn);
                     prepared?;
                     meter.reports.pop();
-                    retried = true;
+                    retried_context = true;
                     retry.request_id = new_request_id();
                     request = retry;
                     continue;
+                }
+            }
+            if result.is_ok() && !response.calls.is_empty() {
+                // After a tool round we are regenerating the answer only.
+                // A second tool call could repeat a write with a new call ID.
+                if let Some(error) = retry_after_tools {
+                    return Err(error);
+                }
+                if !can_call {
+                    return Err(TurnFailure::Model(ErrorCode::Internal));
                 }
             }
             let text = (!response.text.is_empty()).then_some(response.text);
@@ -293,7 +330,8 @@ impl AgentLoop<'_> {
             if !calls.is_empty() {
                 messages.push(assistant);
                 let ctx = state.tool_context(self.results.clone());
-                let results = self.tools(&ctx, &calls, &next, state.deadline).await;
+                let results = self.tools(&ctx, &calls, &next, state).await;
+                ran_tools = true;
                 for message in results {
                     self.history.record(&message);
                     messages.push(message);
@@ -337,6 +375,7 @@ impl AgentLoop<'_> {
         };
         let mut reply = (self.reply)();
         let mut lines = Vec::new();
+        let mut invalid_line = None;
         let outcome = async {
         loop {
             // Until a tool delta arrives this may be the final, arbitrarily long answer.
@@ -368,7 +407,7 @@ impl AgentLoop<'_> {
                 }
                 // A provider may send prose before a required call. It
                 // cannot be a receipt until the tool has actually run.
-                StreamEvent::Text(_) if require_call => continue,
+                StreamEvent::Text(_) if require_call || invalid_line.is_some() => continue,
                 StreamEvent::Text(delta) => {
                     response.text.push_str(&delta);
                     state.turn.lock().unwrap().emit(TurnEvent::Text {
@@ -376,24 +415,20 @@ impl AgentLoop<'_> {
                     });
                     let parsed = reply.push(&delta, &mut lines);
                     emit_lines(state, &mut lines);
-                    parsed.map_err(|error| TurnFailure::reply(ErrorCode::Internal, error))?;
+                    // A malformed line can arrive before the usage trailer.
+                    // Stop parsing, but drain the stream for billing and errors.
+                    invalid_line = parsed.err();
                 }
                 StreamEvent::Usage(usage) => {
                     if self.accounting.is_some(){
                         state.turn.lock().unwrap().emit(TurnEvent::RequestUsage{usage,requested_at});
                     }
                     response.tokens=Some(usage.reasoning);
-                    state.usage.reasoning=state.usage.reasoning.saturating_add(usage.reasoning);
-                    state.usage.input_tokens =
-                        state.usage.input_tokens.saturating_add(usage.input_tokens);
-                    state.usage.cached_tokens = state
-                        .usage
-                        .cached_tokens
-                        .saturating_add(usage.cached_tokens);
-                    state.usage.output_tokens = state
-                        .usage
-                        .output_tokens
-                        .saturating_add(usage.output_tokens);
+                    let total = &mut state.progress.usage;
+                    total.reasoning = total.reasoning.saturating_add(usage.reasoning);
+                    total.input_tokens = total.input_tokens.saturating_add(usage.input_tokens);
+                    total.cached_tokens = total.cached_tokens.saturating_add(usage.cached_tokens);
+                    total.output_tokens = total.output_tokens.saturating_add(usage.output_tokens);
                 }
                 StreamEvent::ToolCallDelta { .. } => {
                     response.calls.push(&event);
@@ -416,7 +451,20 @@ impl AgentLoop<'_> {
         }.await;
         response.finish_thinking(state);
         let final_answer = response.calls.is_empty() && !response.expired;
-        let end = outcome.as_ref().copied().unwrap_or_default();
+        let end = outcome?;
+        if end.cut {
+            // The output limit is not a transient formatting problem.
+            state.progress.can_retry_format = false;
+        }
+        let disconnected = !end.complete && !response.expired;
+        let code = if disconnected {
+            ErrorCode::Network
+        } else {
+            ErrorCode::Internal
+        };
+        if let Some(error) = invalid_line {
+            return Err(TurnFailure::reply(code, error));
+        }
         // A tool-only stream contains no sentence document to validate.
         let finished = reply.finish(
             ReplyEnd {
@@ -426,17 +474,10 @@ impl AgentLoop<'_> {
             &mut lines,
         );
         emit_lines(state, &mut lines);
-        let end = outcome?;
-        let disconnected = !end.complete && !response.expired;
         if require_call && final_answer && end.complete {
             return Err(TurnFailure::Model(ErrorCode::Internal));
         }
         if final_answer {
-            let code = if disconnected {
-                ErrorCode::Network
-            } else {
-                ErrorCode::Internal
-            };
             finished.map_err(|error| TurnFailure::reply(code, error))?;
         }
         if disconnected {
@@ -450,8 +491,9 @@ impl AgentLoop<'_> {
         ctx: &ToolContext,
         calls: &[ToolCall],
         request: &ChatRequest,
-        deadline: Instant,
+        state: &mut RunningTurn<'_>,
     ) -> Vec<Message> {
+        let deadline = state.deadline;
         let executor = self.executor;
         let read = |call: &ToolCall| {
             self.allowed
@@ -470,15 +512,18 @@ impl AgentLoop<'_> {
                 let result = executor
                     .run_for_turn(ctx, call, offered, Some(deadline))
                     .await;
-                (call.id.clone(), result)
+                (call, result)
             });
-            for (call_id, result) in join_all(group).await {
+            for (call, result) in join_all(group).await {
+                if result.is_ok() && call.name == crate::registry::read_aloud::NAME {
+                    state.progress.can_retry_format = false;
+                }
                 if !result.images.is_empty() {
                     pictures.push(crate::llm::Part::Text(result.content.clone()));
                     pictures.extend(result.images.into_iter().map(crate::llm::Part::Image));
                 }
                 messages.push(Message::Tool {
-                    call_id,
+                    call_id: call.id.clone(),
                     content: result.content,
                 });
             }
