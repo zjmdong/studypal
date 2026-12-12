@@ -82,32 +82,121 @@ impl Bill {
     }
 }
 
-fn usage(c: &Connection, id: &str, en: bool) -> DbResult<Value> {
-    Ok(c.query_row(
-        "SELECT sum(input_tokens),sum(cached_tokens),sum(output_tokens),
-             sum(thinking_tokens), count(input_tokens),sum(cost_cny),sum(cost_usd),count(cost_cny)
-         FROM turns t
-         JOIN conversations c ON c.id=t.conversation_id
-         WHERE c.client_id=? AND input_tokens IS NOT NULL",
-        [id],
-        |r| {
-            let count = r.get::<_, i64>(4)?;
-            if count == 0 {
-                return Ok(Value::Null);
-            }
-            let mut v = json!({
-                "input": r.get::<_,i64>(0)?,
-                "cache_hit": r.get::<_,i64>(1)?,
-                "output": r.get::<_,i64>(2)?,
-                "reasoning": r.get::<_,i64>(3)?,
-                "turns": count
-            });
-            if r.get::<_, i64>(7)? == count {
-                v["cost"] = cost([r.get(5)?, r.get(6)?], en);
-            }
-            Ok(v)
-        },
-    )?)
+pub(super) const BACKGROUND: Migration = Migration {
+    id: "desktop/0089_background_usage",
+    logged: &[],
+    sql: "CREATE TABLE background_usage(
+              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+              kind TEXT NOT NULL,
+              requested_at INTEGER NOT NULL,
+              input_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL,
+              output_tokens INTEGER NOT NULL, thinking_tokens INTEGER NOT NULL,
+              cost_cny INTEGER, cost_usd INTEGER
+          );
+          CREATE INDEX background_chat ON background_usage(conversation_id);",
+};
+
+// Record independently of checkpoint/episode transactions. A rejected response is
+// still billable, and finishing an old chat must not bill the newly selected chat.
+pub(super) async fn charge(
+    active: &turn::Active,
+    kind: &'static str,
+    flash: bool,
+    receipt: studypal_harness::agent::compact::Receipt,
+    notify: &crate::tutor_turn::Notify,
+) {
+    let chat = active.chat.clone();
+    let u = receipt.usage;
+    let ms = receipt.requested_at;
+    let pair = flash.then(|| price(u, ms));
+    let saved = active
+        .store
+        .write(move |tx| {
+            Ok(tx.execute(
+                "INSERT INTO background_usage(
+                conversation_id,kind,requested_at,input_tokens,cached_tokens,output_tokens,
+                thinking_tokens,cost_cny,cost_usd
+             ) SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+               FROM conversations WHERE client_id=?1 AND deleted=0",
+                params![
+                    chat,
+                    kind,
+                    ms,
+                    u.input_tokens,
+                    u.cached_tokens,
+                    u.output_tokens,
+                    u.reasoning,
+                    pair.map(|p| p[0]),
+                    pair.map(|p| p[1])
+                ],
+            )?)
+        })
+        .await;
+    match saved {
+        Ok(1) => notify("background_usage", json!({"conversation_id":active.chat})),
+        Err(_) => crate::diag!("usage", "background usage write failed"),
+        _ => (),
+    }
+}
+
+pub(super) fn usage(c: &Connection, id: &str, en: bool) -> DbResult<Value> {
+    let mut stmt = c.prepare(
+        "WITH charges AS (
+             SELECT 'answer' AS kind,input_tokens,cached_tokens,output_tokens,thinking_tokens,cost_cny,cost_usd
+             FROM turns WHERE conversation_id=?1 AND input_tokens IS NOT NULL
+             UNION ALL
+             SELECT 'background',input_tokens,cached_tokens,output_tokens,thinking_tokens,cost_cny,cost_usd
+             FROM background_usage WHERE conversation_id=?1
+         )
+         SELECT kind,sum(input_tokens),sum(cached_tokens),sum(output_tokens),sum(thinking_tokens),
+                count(*),sum(cost_cny),sum(cost_usd),count(cost_cny)
+         FROM charges GROUP BY kind
+         UNION ALL
+         SELECT 'total',sum(input_tokens),sum(cached_tokens),sum(output_tokens),sum(thinking_tokens),
+                count(*),sum(cost_cny),sum(cost_usd),count(cost_cny)
+         FROM charges HAVING count(*)>0"
+    )?;
+    let Some(chat) = c
+        .query_row(
+            "SELECT id FROM conversations WHERE client_id=? AND deleted=0",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(Value::Null);
+    };
+    let mut parts = Value::Null;
+    let mut turns = 0;
+    let mut rows = stmt.query([chat])?;
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(0)?;
+        let count: i64 = r.get(5)?;
+        let mut row = json!({
+            "input":r.get::<_,i64>(1)?,"cache_hit":r.get::<_,Option<i64>>(2)?.unwrap_or_default(),
+            "output":r.get::<_,Option<i64>>(3)?.unwrap_or_default(),"reasoning":r.get::<_,Option<i64>>(4)?.unwrap_or_default()
+        });
+        if r.get::<_, i64>(8)? == count {
+            row["cost"] = cost([r.get(6)?, r.get(7)?], en);
+        }
+        if name == "answer" {
+            turns = count;
+        }
+        parts[name] = row;
+    }
+    if parts.is_null() {
+        return Ok(Value::Null);
+    }
+    let mut total = parts["total"].take();
+    total["turns"] = json!(turns);
+    total["last_turn_id"] = json!(c.query_row(
+        "SELECT runtime_id FROM turns WHERE conversation_id=(SELECT id FROM conversations WHERE client_id=?)
+         AND input_tokens IS NOT NULL ORDER BY seq DESC LIMIT 1", [id],
+        |r| r.get::<_, Option<String>>(0),
+    ).optional()?.flatten());
+    total["answer"] = parts["answer"].take();
+    total["background"] = parts["background"].take();
+    Ok(total)
 }
 
 #[tauri::command]

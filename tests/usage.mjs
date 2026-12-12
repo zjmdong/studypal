@@ -104,6 +104,15 @@ export async function usageChecks(evaluate, until, cdp, screenshot) {
   await evaluate("id('context-panel').hidePopover(); id('usage-open').click()");
   assert.ok(!/[\u4e00-\u9fff]/.test(await text("usage-panel")));
   await screenshot("usage-en");
+  // A late background update can overlap a streaming or already saved answer.
+  await evaluate(`usage.turn={id:"running",input:10,output:2};
+    usage.running=true;
+    usage.total={input:120,output:6,answer:{input:100,output:3},background:{input:20,output:3}};
+    usage.paint()`);
+  assert.equal(await evaluate("usage.all.input"), 130);
+  assert.match(await text("usage-panel"), /Q&A.*Summaries and memory/);
+  await evaluate('usage.total.last_turn_id="running"; usage.paint()');
+  assert.equal(await evaluate("usage.all.input"), 120);
   // Switching chats clears both at once.
   await evaluate("switchChat(null)");
   await wait("id('meter').hidden && !document.querySelector('.compact') && !id('usage-panel').matches(':popover-open')");

@@ -122,6 +122,7 @@ pub fn global_event(app: &tauri::AppHandle, kind: &str, data: &Value) -> bool {
     use tauri::Emitter;
     let event = match kind {
         "compaction" => "compaction",
+        "background_usage" => "background_usage",
         "compaction_context" => "context",
         _ => return false,
     };
@@ -384,6 +385,8 @@ async fn run_inner(
     background: Option<studypal_harness::llm::ByokProvider>,
 ) -> Result<Answered, String> {
     let options = input.options;
+    let flash = selection.provider == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek)
+        && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL;
     let _memory_activity = options
         .turn
         .as_ref()
@@ -463,6 +466,7 @@ async fn run_inner(
                 selection,
                 input.history,
                 estimator.text(&system) + estimator.text(input.question),
+                cancel,
             )
             .await;
         for turn in prepared.all_turns() {
@@ -487,6 +491,7 @@ async fn run_inner(
             }
         }
         Reporter {
+            flash,
             active,
             provider,
             model: &selection.model.id,
@@ -535,8 +540,7 @@ async fn run_inner(
         first: OnceLock::new(),
         thinking: Mutex::default(),
         bill: Mutex::default(),
-        flash: selection.provider == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek)
-            && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
+        flash,
         en: options.language == "en",
         bound: options.turn.is_some(),
         question: input.question.to_owned(),
@@ -591,8 +595,17 @@ async fn run_inner(
         )
         .await;
     if let Some(recorder) = &recorder {
-        if let Some((to, failed)) = plan.as_ref().and_then(|p| p.outcome) {
-            recorder.compaction(&report.turn_id, to, failed);
+        if let Some(plan) = &plan {
+            if let Some(usage) = plan.usage {
+                recorder.background_usage(&report.turn_id, "compact", usage);
+            }
+            if let Some((to, failed)) = plan.outcome {
+                recorder.compaction(
+                    &report.turn_id,
+                    to,
+                    failed.then_some(plan.failure.unwrap_or("not_started")),
+                );
+            }
         }
         for ledger in &report.ledgers {
             recorder.ledger(&report.turn_id, ledger);
@@ -627,33 +640,42 @@ async fn run_inner(
         }
         if let Some(provider) = &background {
             if report.status == TurnStatus::Completed {
-                crate::conversations::jobs::completed(turn, provider, &selection.model.id);
+                crate::conversations::jobs::completed(
+                    turn,
+                    provider,
+                    &selection.model.id,
+                    flash,
+                    bridge.notify.clone(),
+                    recorder.clone(),
+                    report.turn_id.clone(),
+                );
             }
         }
-        if let (Some(plan), Some(provider), Some(ledger)) =
-            (plan, background, report.ledgers.last())
-        {
-            if report.status == TurnStatus::Completed
-                && plan.outcome.is_none()
-                && (ledger.total() + u64::from(report.usage.output_tokens)) * 10 >= plan.limit * 7
-            {
+        if let (Some(plan), Some(provider), Some(ledger)) = (
+            plan.filter(|_| report.status == TurnStatus::Completed),
+            background,
+            report.ledgers.last(),
+        ) {
+            if let Some(job) = plan.background(turn, ledger, report.usage.output_tokens) {
                 let (active, model, id) = (
                     turn.clone(),
                     selection.model.id.clone(),
                     report.turn_id.clone(),
                 );
-                let ledger = ledger.clone();
-                let cancel = cancel.child_token();
+                // A new live question cancels the previous turn's speech and token.
+                // A completed turn's background summary has its own deadline.
+                let cancel = CancellationToken::new();
                 let notify = bridge.notify.clone();
                 tokio::spawn(async move {
                     Reporter {
+                        flash,
                         active: &active,
                         provider: &provider,
                         model: &model,
                         notify,
                         cancel: &cancel,
                     }
-                    .background(plan, ledger, recorder, id)
+                    .background(job, recorder, id)
                     .await;
                 });
             }

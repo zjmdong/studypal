@@ -1,4 +1,6 @@
 use super::*;
+#[path = "billing.rs"]
+mod billing;
 use std::{sync::Mutex, time::Duration};
 use studypal_harness::{
     agent::context::Context,
@@ -29,9 +31,10 @@ pub(super) async fn preflight(
     cancel: &CancellationToken,
     notify: Notify,
 ) -> Plan {
-    let mut plan = active.prepare(sel, history, current).await;
+    let mut plan = active.prepare(sel, history, current, cancel).await;
     Reporter {
         active,
+        flash: true,
         provider,
         model: &sel.model.id,
         notify,
@@ -161,12 +164,17 @@ async fn summary_before_send_and_in_background_refresh_context_and_survive_resta
             assert!(log.entries.lock().unwrap().is_empty());
             Reporter {
                 active: &active,
+                flash: true,
                 provider: &fake,
                 model: &sel.model.id,
                 notify: log.notify(),
                 cancel: &cancel,
             }
-            .background(plan, context, None, "turn".into())
+            .background(
+                plan.background(&active, &context, 0).unwrap(),
+                None,
+                "turn".into(),
+            )
             .await;
         } else {
             assert!(!plan.outcome.unwrap().1);
@@ -198,6 +206,144 @@ async fn summary_before_send_and_in_background_refresh_context_and_survive_resta
 }
 
 #[tokio::test]
+async fn five_replies_share_a_slow_summary_and_before_send_uses_its_checkpoint() {
+    use crate::tutor_turn::{run, TutorTurn};
+    use studypal_harness::{agent::events::TurnStatus, registry::capability::Kind};
+    let dir = tempfile::tempdir().unwrap();
+    let active = seed(&dir).await;
+    let (sel, mut history) = sample();
+    let mut slow = Script::new().delay(Duration::from_millis(5));
+    slow.steps.extend(answer().steps);
+    let fake = FakeProvider::with([slow]);
+    let cancel = CancellationToken::new();
+    let log = Events::default();
+    let reporter = Reporter {
+        active: &active,
+        provider: &fake,
+        model: &sel.model.id,
+        flash: true,
+        notify: log.notify(),
+        cancel: &cancel,
+    };
+    let plan = active.prepare(&sel, &history, 1, &cancel).await;
+    let context = ledger(&sel, &plan.extras, &plan.history).unwrap();
+    let job = plan.background(&active, &context, 0).unwrap();
+    // Poll only until the request starts. Keep the response suspended for all
+    // five turns without relying on elapsed time or scheduler speed.
+    let mut running = std::pin::pin!(reporter.background(job, None, "first".into()));
+    tokio::select! {
+        biased;
+        _ = async { while fake.calls() == 0 { tokio::task::yield_now().await; } } => {}
+        _ = &mut running => panic!("completed before receiving a reply"),
+    }
+    let mut other = active.clone();
+    other.chat = "other".into();
+    assert!(Flight::claim(&other).is_ok());
+    for seq in 31..=35 {
+        history.push(AnsweredTurn::from_scene(
+            seq,
+            "再讲讲".into(),
+            "好".into(),
+            &Scene::default(),
+        ));
+        let next = active.plan(&fake, &sel, &history, 1, &cancel).await;
+        assert!(next.outcome.is_none());
+        let usage = ledger(&sel, &next.extras, &next.history).unwrap();
+        assert!(usage.total() * 10 >= next.limit * 7);
+        assert!(next.background(&active, &usage, 0).is_none());
+    }
+    let stale = active.prepare(&sel, &history, 1, &cancel).await;
+    let mut waiting = std::pin::pin!(active.plan(&fake, &sel, &history, 3000, &cancel));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut waiting)
+            .await
+            .is_err()
+    );
+    assert_eq!(fake.calls(), 1);
+    running.await;
+    let fresh = waiting.await;
+    assert!(fresh.outcome.is_none());
+    assert_eq!(fresh.extras.checkpoint.len(), 1);
+    assert!(fresh.history.first().unwrap().seq > 1);
+    assert_eq!(fresh.history.last().unwrap().seq, 35);
+    // One more answer started before the checkpoint but completed after it.
+    let usage = ledger(&sel, &stale.extras, &stale.history).unwrap();
+    reporter
+        .background(
+            stale.background(&active, &usage, 0).unwrap(),
+            None,
+            "late".into(),
+        )
+        .await;
+    log.check("background", true);
+    assert_eq!(fake.calls(), 1);
+    for kind in [Kind::Text, Kind::Live] {
+        let options = crate::options::Options {
+            turn: Some(Active {
+                anchor: new_id(),
+                ..active.clone()
+            }),
+            ..Default::default()
+        };
+        fake.push(Script::answer(
+            r#"{"sentences":[{"display":"好","speech":"好"}]}"#,
+        ));
+        let result = run(
+            &fake,
+            &sel,
+            TutorTurn {
+                options: &options,
+                kind,
+                conversation: &active.chat,
+                question: "继续",
+                scene: &Scene::default(),
+                history: &history,
+                voice: None,
+                started: std::time::Instant::now(),
+                offset_ms: 0,
+            },
+            Arc::new(|_, _| {}),
+            None,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.status, TurnStatus::Completed);
+    }
+    assert_eq!(
+        fake.requests()
+            .iter()
+            .filter(|r| r.purpose == Purpose::Compact)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn waiting_on_a_failed_summary_does_not_charge_or_report_it_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = seed(&dir).await;
+    let (sel, history) = sample();
+    let fake = FakeProvider::new();
+    let cancel = CancellationToken::new();
+    let first = Flight::claim(&active).unwrap();
+    let mut waiting = std::pin::pin!(active.plan(&fake, &sel, &history, 3000, &cancel));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut waiting)
+            .await
+            .is_err()
+    );
+    drop(first); // No checkpoint was saved.
+    let plan = waiting.await;
+    assert!(plan.outcome.is_none() && plan.usage.is_none());
+    assert_eq!(fake.calls(), 0);
+    assert!(plan.history.len() < history.len());
+    let old = ledger(&sel, &ExtraBlocks::default(), &history).unwrap();
+    assert!(plan.background(&active, &old, 0).is_none());
+    assert!(Flight::claim(&active).is_ok());
+}
+
+#[tokio::test]
 async fn abort_or_cancel_during_summary_always_closes_the_notice() {
     for abort in [false, true] {
         let dir = tempfile::tempdir().unwrap();
@@ -221,6 +367,7 @@ async fn abort_or_cancel_during_summary_always_closes_the_notice() {
             }
         }
         log.check("before_send", false);
+        assert!(Flight::claim(&active).is_ok());
         assert!(active
             .store
             .read(|c| progress::completed(c, "c"))

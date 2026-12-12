@@ -18,6 +18,20 @@ struct Job {
     turn: turn::Active,
     provider: ByokProvider,
     model: String,
+    flash: bool,
+    notify: crate::tutor_turn::Notify,
+    recorder: Option<Arc<studypal_harness::agent::devlog::Recorder>>,
+    turn_id: String,
+}
+
+#[async_trait::async_trait]
+impl studypal_harness::modules::memory::write::Accounting for Job {
+    async fn record(&self, receipt: studypal_harness::agent::compact::Receipt) {
+        stats::charge(&self.turn, "memory", self.flash, receipt, &self.notify).await;
+        if let Some(rec) = &self.recorder {
+            rec.background_usage(&self.turn_id, "memory", receipt.usage);
+        }
+    }
 }
 
 struct Slot<T> {
@@ -104,11 +118,23 @@ impl Drop for Activity {
     }
 }
 
-pub fn completed(turn: &turn::Active, provider: &ByokProvider, model: &str) {
+pub fn completed(
+    turn: &turn::Active,
+    provider: &ByokProvider,
+    model: &str,
+    flash: bool,
+    notify: crate::tutor_turn::Notify,
+    recorder: Option<Arc<studypal_harness::agent::devlog::Recorder>>,
+    turn_id: String,
+) {
     let job = Job {
         turn: turn.clone(),
         provider: provider.clone(),
         model: model.to_string(),
+        flash,
+        notify,
+        recorder,
+        turn_id,
     };
     let mut state = PENDING.lock().unwrap_or_else(|p| p.into_inner());
     if state.closing {
@@ -273,6 +299,7 @@ fn pending(c: &Connection, chat: &str) -> DbResult<Batch> {
 impl Job {
     fn writer<'a>(&'a self, project: &'a str) -> Writer<'a> {
         Writer {
+            accounting: Some(self),
             provider: &self.provider,
             model: &self.model,
             store: &self.turn.store,

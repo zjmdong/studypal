@@ -109,6 +109,7 @@ impl Destination {
             data,
             started: Instant::now(),
             done: false,
+            flight: None,
         };
         (self.notify)("compaction", progress.data.clone());
         progress
@@ -120,6 +121,7 @@ pub(super) struct Progress {
     data: Value,
     started: Instant,
     done: bool,
+    flight: Option<Flight>,
 }
 
 impl Drop for Progress {
@@ -133,6 +135,13 @@ impl Drop for Progress {
 }
 
 impl Progress {
+    // Keep the conversation reserved through the detached checkpoint transaction,
+    // even if the originating live question is interrupted during the write.
+    pub(super) fn holding(mut self, flight: Flight) -> Self {
+        self.flight = Some(flight);
+        self
+    }
+
     /// Dropping the caller must not report failure while an already queued SQLite
     /// transaction commits. Move ownership of the terminal notification into the task.
     pub(super) fn commit(
