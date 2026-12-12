@@ -155,9 +155,10 @@ mod tests {
             flash: false,
             recorder: None,
         };
-        let second = recall::for_turn(&active, &format!("请记住：{next}"), Some(comparison))[1]
-            .call(&ctx, json!({"text":next}))
-            .await;
+        let second = recall::for_turn(&active, &format!("请记住：{next}"), &[], Some(comparison))
+            [1]
+        .call(&ctx, json!({"text":next}))
+        .await;
         assert_eq!(provider.calls(), 1);
         (
             dir,
@@ -202,6 +203,7 @@ mod tests {
         for (text, reply) in [
             (NEW, Script::refuse(ErrorCode::Timeout, "timeout")),
             ("我的期末英语目标改成120分", Script::answer(REPLACE)),
+            ("我的期末数学目标是120分", Script::answer(REPLACE)),
         ] {
             let (_dir, active, _, _, _) = save_pair(text, reply).await;
             assert_eq!(current(&active), [OLD, text]);

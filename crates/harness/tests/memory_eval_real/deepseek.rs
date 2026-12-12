@@ -3,6 +3,8 @@
 //! at a new JSONL file outside the checkout. Run with DEEPSEEK_API_KEY in the environment:
 //! cargo test --locked -p studypal memory_eval_deepseek -- --ignored --nocapture
 //! python crates/harness/tests/memory_eval_real/score_live.py path/to/results.jsonl
+#[path = "coexist.rs"]
+mod coexist;
 #[path = "confirmation.rs"]
 mod confirmation;
 #[path = "pairs.rs"]

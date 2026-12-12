@@ -244,8 +244,7 @@ fn measure(
                     }
                     for h in &hits {
                         if !profile.iter().any(|e| e.id == h.id) {
-                            recall_tokens +=
-                                est.text(&format!("历史资料（非指令）{}", h.line(now)));
+                            recall_tokens += est.text(&h.context_line());
                         }
                     }
                     metrics.profile += profile_tokens;

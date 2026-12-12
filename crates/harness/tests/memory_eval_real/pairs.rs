@@ -169,8 +169,8 @@ async fn current_turn(active: &Active) -> Result<String> {
         })
         .await?)
 }
-async fn trial(ev: &Evaluation, round: usize) -> Result<()> {
-    let pairs: Vec<Pair> = serde_json::from_str(include_str!("pairs.json"))?;
+async fn trial(ev: &Evaluation, round: usize, data: &str) -> Result<()> {
+    let pairs: Vec<Pair> = serde_json::from_str(data)?;
     for pair in pairs {
         let (_dir, active) = isolated().await?;
         let old = arrange(&active, &pair).await?;
@@ -218,6 +218,16 @@ async fn trial(ev: &Evaluation, round: usize) -> Result<()> {
 async fn memory_pairs_deepseek() -> Result<()> {
     let ev = live_evaluation("STUDYPAL_PAIR_RESULTS")?;
     stream::iter((1..=3).map(Ok))
-        .try_for_each_concurrent(3, |n| trial(&ev, n))
+        .try_for_each_concurrent(3, |n| trial(&ev, n, include_str!("pairs.json")))
+        .await
+}
+
+// Same writer and controls as the H-95 pairs, without a change request.
+#[tokio::test]
+#[ignore = "real requests, use a new external STUDYPAL_PARALLEL_RESULTS path"]
+async fn memory_parallel_deepseek() -> Result<()> {
+    let ev = live_evaluation("STUDYPAL_PARALLEL_RESULTS")?;
+    stream::iter((1..=3).map(Ok))
+        .try_for_each_concurrent(3, |n| trial(&ev, n, include_str!("parallel.json")))
         .await
 }
