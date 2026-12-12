@@ -337,6 +337,7 @@ function tick() {
     ":" +
     String(seconds % 60).padStart(2, "0");
 }
+let saveCamera = true;
 let sceneFiles = [],
   typedFiles = [],
   typedQueue = [];
@@ -419,13 +420,14 @@ function restartLive(cameraOff = false, micOff = false) {
       showPreview(frame);
       if (id("camera-empty").hidden === false) renderDevices();
     };
-    await invoke("start_session", {
+    const startedSession = await invoke("start_session", {
       id: tag,
       zh: prefs.zh,
       en: prefs.en,
       config,
       frames,
     });
+    if (session === tag) saveCamera = startedSession?.save_camera !== false;
   }).catch((err) => {
     if (session === tag) {
       endStudy(false);
@@ -957,6 +959,7 @@ async function submitChat(event) {
   id("prompt").value = "";
   clearDraft();
   addUser(question, files);
+  const sent = current.messages.at(-1);
   status("正在思考");
   const events = new Channel();
   events.onmessage = (e) => {
@@ -976,7 +979,8 @@ async function submitChat(event) {
       request: {
         id: job,
         question,
-        attachments,
+        attachments: attachments.filter((_, i) =>
+          sent.attachments.some(ref => ref.id === files[i].id)),
         conversation_id: current.id,
         anchor: messageKeys.get(current.messages.at(-1)).anchor,
         speak: prefs.speak,
@@ -1066,7 +1070,7 @@ function tutorEvent({ payload: e }) {
       [d.page, tr("本轮纸面.jpg")],
       [d.roi, tr("指尖局部.jpg")],
     ]
-      .filter(([url]) => url)
+      .filter(([url]) => url && saveCamera)
       .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "", camera: true }));
     endpoint = d.endpoint_ms;
     receipt = performance.now();

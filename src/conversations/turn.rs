@@ -44,6 +44,7 @@ mod effort {
 
 #[derive(Clone)]
 pub struct Active {
+    pub(super) revision: i64,
     pub store: Store,
     pub vectors: modules::memory::vectors::Index,
     pub(super) files: PathBuf,
@@ -71,8 +72,27 @@ impl Database {
     pub async fn bind(&self, chat: &str, anchor: String) -> Cmd<Active> {
         let db = self.db().await?;
         let id = chat.to_owned();
-        let (settings,has_pdf)=db.read(move|c|Ok((settings(c,&id)?,c.query_row("SELECT EXISTS(SELECT 1 FROM attachments a JOIN turns t ON a.turn_id=t.id JOIN conversations c ON t.conversation_id=c.id WHERE c.client_id=? AND a.kind='pdf')",[id],|r|r.get(0))?))).await?;
+        let (settings, has_pdf, revision) = db
+            .read(move |c| {
+                let saved = settings(c, &id)?;
+                let (has_pdf, revision) = c
+                    .query_row(
+                        "SELECT EXISTS(
+                     SELECT 1 FROM attachments a
+                     JOIN turns t ON t.id=a.turn_id
+                     WHERE t.conversation_id=c.id AND a.kind='pdf'
+                 ), attachment_revision
+                 FROM conversations c WHERE client_id=?",
+                        [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?
+                    .unwrap_or_default();
+                Ok((saved, has_pdf, revision))
+            })
+            .await?;
         Ok(Active {
+            revision,
             store: db.store,
             vectors: db.vectors,
             files: db.files,
@@ -135,6 +155,7 @@ impl Active {
         } else {
             vec![]
         };
+        let revision = self.revision;
         let metadata =
             serde_json::json!({"reasoning_content":reasoning,"replay":replay}).to_string();
         self.store
@@ -194,6 +215,26 @@ impl Active {
                         turn,
                     ],
                 )?;
+                let stale: bool = tx.query_row(
+                    "SELECT c.attachment_revision<>? OR t.attachment_redacted
+                     FROM turns t JOIN conversations c ON c.id=t.conversation_id
+                     WHERE t.id=?",
+                    params![revision, turn],
+                    |r| r.get(0),
+                )?;
+                if stale {
+                    tx.execute(
+                        "UPDATE turns SET attachment_redacted=1,steps_json=NULL
+                                WHERE id=?",
+                        [&turn],
+                    )?;
+                    tx.execute(
+                        "UPDATE model_messages SET content_json=json_object('text','附件已删除')
+                         WHERE turn_id=? AND seq=1",
+                        [&turn],
+                    )?;
+                    return Ok(());
+                }
                 tx.execute(
                     "INSERT INTO model_messages(id, turn_id, seq, role, content_json)
                      VALUES(?1, ?2, 1, 'assistant', json_patch('{\"text\":\"\"}',?3))

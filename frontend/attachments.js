@@ -117,10 +117,10 @@ function viewFile(item) {
   }
   dialog.show();
 }
-function loadFile(id) {
+function loadFile(id, thumbnail = false) {
   return fileMemory.has(id)
     ? Promise.resolve(fileMemory.get(id))
-    : invoke("read_attachment", { chat: current.id, id });
+    : invoke("read_attachment", { chat: current.id, id, thumbnail });
 }
 function showMessageFiles(node, refs) {
   if (!refs?.length) return;
@@ -132,10 +132,14 @@ function showMessageFiles(node, refs) {
     slot.className = "attachment-slot";
     slot.setAttribute("aria-label", ref.name);
     strip.append(slot);
-    loadFile(ref.id)
+    loadFile(ref.id, true)
       .then((item) => {
         if (item)
-          slot.replaceWith(makeAttachmentButton(item, () => viewFile(item)));
+          slot.replaceWith(makeAttachmentButton(item, () => {
+            loadFile(ref.id).then((file) => {
+              if (file) viewFile(file);
+            }).catch(() => toast(tr("本机附件暂不可用")));
+          }));
       })
       .catch(() => {
         slot.title = tr("本机附件暂不可用");
@@ -183,7 +187,12 @@ async function importFiles(files) {
     for (const file of files) {
       if (generation !== draftGeneration) break;
       if (draftFiles.length >= 6) throw Error("每条消息最多 6 个附件");
+      const bytes = draftFiles.reduce((sum, f) => sum + f.sourceBytes, file.size);
+      const space = await invoke("storage_check", { bytes });
+      if (!space.ok) throw Error("附件空间不足，请先清理或调大上限");
+      if (generation !== draftGeneration) break;
       const item = await prepareFile(file);
+      item.sourceBytes = file.size;
       if (generation !== draftGeneration) break;
       const pages = [...draftFiles, item].flatMap((f) => f.images);
       if (

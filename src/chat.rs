@@ -64,6 +64,7 @@ pub async fn ask_text(
         return Err("请输入 1 至 5000 字的问题".into());
     }
     let mut client = Cloud::new(request.options).map_err(|e| e.to_string())?;
+    let _asking = db.asking(&request.conversation_id).await?;
     client.bind(db.bind(&request.conversation_id, request.anchor).await?);
     let history = db.history(&request.conversation_id).await?;
     let token = CancellationToken::new();

@@ -33,12 +33,24 @@ pub(super) const MIGRATION:Migration=Migration{
 #[async_trait]
 impl ResultStore for Active {
     async fn save(&self, _: &CallInfo, text: &str) -> anyhow::Result<String> {
+        let revision = self.revision;
         let (chat, anchor, text) = (self.chat.clone(), self.anchor.clone(), text.to_owned());
-        Ok(self.store.write(move|tx|{
-            let id=new_id();
-            tx.execute("INSERT INTO tool_results VALUES(?,(SELECT id FROM conversations WHERE client_id=?),?,?)",params![id,chat,anchor,text])?;
-            Ok(id)
-        }).await?)
+        Ok(self
+            .store
+            .write(move |tx| {
+                let id = new_id();
+                let n = tx.execute(
+                    "INSERT INTO tool_results(id,conversation_id,anchor,content)
+                 SELECT ?1,id,?2,?3 FROM conversations
+                 WHERE client_id=?4 AND attachment_revision=?5",
+                    params![id, anchor, text, chat, revision],
+                )?;
+                if n == 0 {
+                    return Err(invalid());
+                }
+                Ok(id)
+            })
+            .await?)
     }
     async fn load(&self, id: &str) -> anyhow::Result<Option<String>> {
         let (this, id) = (self.clone(), id.to_owned());
@@ -66,6 +78,7 @@ impl ReadTurns {
                 return Some(slice(&text, args));
             }
         }
+        let used = id.clone();
         let (text,images)=tokio::task::spawn_blocking(move||active.store.read(|c|{
             if let Some(id)=id{
                 let f=load_file(c,&active.files,&active.chat,&id)?.ok_or_else(invalid)?;
@@ -80,6 +93,9 @@ impl ReadTurns {
                 .into_iter().filter(|m|matches!(m,Message::Tool{..})).collect();
             Ok((json!({"user":user,"answer":answer,"tools":tools}).to_string(),vec![]))
         })).await.ok()?.ok()?;
+        storage::used_by(&self.0.store, self.0.chat.clone(), used, seq)
+            .await
+            .ok()?;
         let mut result = slice(&text, args);
         result.images = images.into_iter().take(4).collect();
         Some(result)
