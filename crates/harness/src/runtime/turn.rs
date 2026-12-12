@@ -155,7 +155,7 @@ impl TurnSteps<'_> {
                 !allowed.is_empty(),
             )
             .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
-        self.ledgers.push(built.ledger);
+
         built.request.tools = allowed
             .iter()
             .map(|spec| crate::registry::schema::tool_schema(spec))
@@ -175,6 +175,12 @@ impl TurnSteps<'_> {
             }
         };
         AgentLoop {
+            accounting: Some(crate::agent::context::Accounting {
+                previous_len: built.request.messages.len(),
+                ledger: built.ledger,
+                estimator: runner.estimator,
+                reports: &mut self.ledgers,
+            }),
             provider: runner.provider,
             executor: runner.executor,
             results: runner.results.clone(),

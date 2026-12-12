@@ -55,18 +55,22 @@ pub struct Context<'a> {
     pub max_context: u32,
 }
 
-#[derive(Default, Debug, serde::Serialize)]
+#[derive(Clone, Default, Debug, serde::Serialize)]
 pub struct BlockUsage {
     pub tokens: u64,
     pub entries: Vec<String>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Ledger {
     /// Stable prefix, profile, recall, checkpoint, recent turns, scene, student input.
     pub blocks: [BlockUsage; 7],
     pub turns: Vec<u64>,
     pub available: u32,
+    pub tools: u64,
+    pub window: u32,
+    #[serde(skip)]
+    groups: Vec<(usize, u64)>,
     /// Number of entries removed to fit the shared conversation budget.
     pub trimmed: usize,
 }
@@ -76,7 +80,7 @@ impl Ledger {
         self.blocks
             .iter()
             .map(|b| b.tokens)
-            .fold(0, u64::saturating_add)
+            .fold(self.tools, u64::saturating_add)
     }
 }
 
@@ -171,6 +175,9 @@ impl Context<'_> {
             blocks: Default::default(),
             turns: vec![],
             available,
+            tools: 0,
+            window: selection.model.context_window,
+            groups: vec![],
             trimmed: 0,
         };
         let system = Message::System(self.system.into());
@@ -252,6 +259,7 @@ impl Context<'_> {
                 block.tokens += group.cost;
                 block.entries.push(group.id);
                 if let Some(seq) = group.seq {
+                    ledger.groups.push((group.messages.len(), group.cost));
                     ledger.turns.push(seq)
                 }
                 messages.extend(group.messages);
@@ -273,5 +281,78 @@ impl Context<'_> {
             wire: selection.wire,
             ledger,
         })
+    }
+}
+
+impl Ledger {
+    pub fn snapshot(&self, conversation: &str) -> Value {
+        let b = &self.blocks;
+        let parts = [
+            ("system", b[0].tokens),
+            ("tools", self.tools),
+            ("memory", b[1].tokens + b[2].tokens),
+            ("summary", b[3].tokens),
+            ("history", b[4].tokens),
+            ("scene", b[5].tokens),
+            ("input", b[6].tokens),
+        ];
+        json!({"conversation_id":conversation,"used":self.total(),"limit":self.available,
+            "window":self.window,"compact_at":self.available*7/10,
+            "parts":parts.map(|(key,tokens)|json!({"key":key,"tokens":tokens}))})
+    }
+}
+
+pub struct Accounting<'a> {
+    pub ledger: Ledger,
+    pub previous_len: usize,
+    pub estimator: &'a TokenEstimator,
+    pub reports: &'a mut Vec<Ledger>,
+}
+
+impl Accounting<'_> {
+    /// Each tool round extends the current request. Evict complete old groups only.
+    pub fn prepare(&mut self, request: &mut ChatRequest) -> Result<(), LlmError> {
+        let ledger = &mut self.ledger;
+        let est = self.estimator;
+        ledger.tools = if request.tools.is_empty() {
+            0
+        } else {
+            est.text(
+                &Value::Array(request.tools.iter().map(ToolSchema::to_json).collect()).to_string(),
+            )
+        };
+        ledger.blocks[4].tokens += request
+            .messages
+            .iter()
+            .skip(self.previous_len)
+            .map(|m| est.message(m))
+            .sum::<u64>();
+        let start = 1 + ledger.blocks[1..4]
+            .iter()
+            .map(|b| b.entries.len())
+            .sum::<usize>();
+        let mut remove = 0;
+        let mut count = 0;
+        while ledger.total() > ledger.available.into() {
+            let Some(&(len, cost)) = ledger.groups.get(count) else {
+                return Err(LlmError::new(
+                    ErrorCode::ContextTooLong,
+                    "当前输入超出模型可用窗口",
+                ));
+            };
+            ledger.blocks[4].tokens -= cost;
+            ledger.trimmed += 1;
+            count += 1;
+            remove += len;
+        }
+        if count > 0 {
+            request.messages.drain(start..start + remove);
+            ledger.blocks[4].entries.drain(..count);
+            ledger.turns.drain(..count);
+            ledger.groups.drain(..count);
+        }
+        self.previous_len = request.messages.len();
+        self.reports.push(ledger.clone());
+        Ok(())
     }
 }

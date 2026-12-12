@@ -87,7 +87,13 @@ impl Active {
         }
     }
 
-    pub async fn record(&self, report: &TurnReport, model: &str, ms: u64) -> Cmd<()> {
+    pub async fn record(
+        &self,
+        report: &TurnReport,
+        model: &str,
+        ms: u64,
+        bill: super::stats::Bill,
+    ) -> Cmd<()> {
         let (chat, anchor, runtime, model) = (
             self.chat.clone(),
             self.anchor.clone(),
@@ -99,6 +105,8 @@ impl Active {
             TurnStatus::Cancelled => "cancelled",
             TurnStatus::Failed => "error",
         };
+        let context = report.ledgers.last().map(|l| l.snapshot(&chat).to_string());
+        let usage = (!bill.requests.is_empty()).then_some(report.usage);
         let tokens = report.usage.reasoning;
         let reasoning: String = report
             .messages
@@ -132,6 +140,9 @@ impl Active {
             let turn:String=tx.query_row("SELECT id FROM turns WHERE conversation_id=? AND client_id=?",params![id,anchor],|r|r.get(0))?;
             tx.execute("UPDATE turns SET runtime_id=?,model=?,finished_at=?,status=?,thinking_ms=?,thinking_tokens=? WHERE id=?",
                 params![runtime,model,now,status,ms as i64,tokens,turn])?;
+            tx.execute("UPDATE turns SET input_tokens=?,cached_tokens=?,output_tokens=?,cost_cny=?,cost_usd=?,context_json=?,request_usage=? WHERE id=?",
+                params![usage.map(|u|u.input_tokens),usage.map(|u|u.cached_tokens),usage.map(|u|u.output_tokens),
+                    bill.totals.map(|b|b[0]),bill.totals.map(|b|b[1]),context,Value::Array(bill.requests).to_string(),turn])?;
             tx.execute("INSERT INTO model_messages(id,turn_id,seq,role,content_json)
                 VALUES(?1,?2,1,'assistant',json_patch('{\"text\":\"\"}',?3)) ON CONFLICT(turn_id,seq) DO UPDATE SET
                 content_json=json_patch(model_messages.content_json,?3)",params![new_id(),turn,metadata])?;

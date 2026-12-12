@@ -73,6 +73,7 @@ impl Default for Budget {
 }
 
 pub struct AgentLoop<'a> {
+    pub accounting: Option<super::context::Accounting<'a>>,
     pub provider: &'a dyn Provider,
     pub executor: &'a Executor,
     /// From the tools registered in the executor.
@@ -209,6 +210,12 @@ impl AgentLoop<'_> {
                 }
                 forced = true;
             }
+            if let Some(meter) = self.accounting.as_mut() {
+                meter.prepare(&mut request)?;
+                let mut turn = state.turn.lock().unwrap();
+                let data = meter.ledger.snapshot(turn.conversation_id());
+                turn.emit(TurnEvent::Context { data });
+            }
             // The common tools-off path can send the owned request (including images)
             // directly. Only a tool-enabled call needs a copy for the next round.
             let can_call =
@@ -271,6 +278,7 @@ impl AgentLoop<'_> {
         response: &mut Response,
         can_call: bool,
     ) -> Result<(), TurnFailure> {
+        let requested_at = crate::store::now_ms();
         let thinking = request.reasoning.enabled();
         let cancel = state.cancel.child_token();
         let mut stream = tokio::select! {
@@ -319,6 +327,9 @@ impl AgentLoop<'_> {
                     parsed.map_err(|error| TurnFailure::reply(ErrorCode::Internal, error))?;
                 }
                 StreamEvent::Usage(usage) => {
+                    if self.accounting.is_some(){
+                        state.turn.lock().unwrap().emit(TurnEvent::RequestUsage{usage,requested_at});
+                    }
                     response.tokens=Some(usage.reasoning);
                     state.usage.reasoning=state.usage.reasoning.saturating_add(usage.reasoning);
                     state.usage.input_tokens =

@@ -315,7 +315,10 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
             tool_calls: vec![],
         }],
     };
-    active.record(&report, "deepseek-flash", 17).await.unwrap();
+    active
+        .record(&report, "deepseek-flash", 17, Default::default())
+        .await
+        .unwrap();
     db.save(serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
         "changes":[{"id":"answer","anchor":anchor,"message":{"role":"assistant","text":"visible"}}]})).unwrap()).await.unwrap();
     db.store

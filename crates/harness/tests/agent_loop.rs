@@ -141,6 +141,7 @@ impl Case {
         let turn = EventBus::new(64, vec![self.events.clone()]).start_turn("conv", "tutor", "fake");
         let allowed: Vec<_> = self.tools.iter().map(|tool| tool.spec()).collect();
         let mut agent = AgentLoop {
+            accounting: None,
             provider: &self.fake,
             executor: &self.executor,
             allowed: &allowed,

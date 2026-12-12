@@ -67,6 +67,7 @@ pub async fn run(recorder: Arc<Recorder>) -> anyhow::Result<()> {
     recorder.ledger(&id, &built.ledger);
     let provider = recorder.provider(&id, &fake);
     let status = AgentLoop {
+        accounting: None,
         provider: &provider,
         executor: &executor,
         allowed: &[tool.spec()],

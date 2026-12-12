@@ -299,3 +299,56 @@ fn both_entries_use_the_remaining_conversation_budget_across_pages() {
         assert!(!out.request.body(&out.wire).to_string().contains("old"));
     }
 }
+
+#[test]
+fn context_parts_include_tool_costs_and_followup_results() {
+    let selection = select_for_settings(
+        &ChatSettings::default(),
+        Purpose::Chat,
+        ModelNeed::default(),
+    )
+    .unwrap();
+    let est = TokenEstimator::default();
+    let mut req = Context {
+        system: "sys",
+        extras: &Default::default(),
+        history: &[],
+        scene: &Default::default(),
+        question: "hello",
+        purpose: Purpose::Chat,
+        max_context: 256000,
+    }
+    .assemble(&selection, &est)
+    .unwrap();
+    let mut reports = vec![];
+    req.request.tools.push(ToolSchema {
+        name: "read".into(),
+        description: "Read".into(),
+        parameters: serde_json::json!({}),
+    });
+    let mut meter = Accounting {
+        previous_len: req.request.messages.len(),
+        ledger: req.ledger,
+        estimator: &est,
+        reports: &mut reports,
+    };
+    meter.prepare(&mut req.request).unwrap();
+    req.request.messages.push(Message::Tool {
+        call_id: "call".into(),
+        content: "answer".into(),
+    });
+    meter.prepare(&mut req.request).unwrap();
+    assert!(reports[0].tools > 0);
+    assert_eq!(reports[1].total() - reports[0].total(), est.text("answer"));
+    let data = reports[1].snapshot("c");
+    assert_eq!(data["window"], 1_000_000);
+    assert_eq!(
+        data["used"],
+        data["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["tokens"].as_u64().unwrap())
+            .sum::<u64>()
+    );
+}

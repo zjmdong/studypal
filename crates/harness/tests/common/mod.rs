@@ -113,7 +113,7 @@ pub fn request_from_body(body: &Value) -> (ChatRequest, Wire) {
         } else {
             ReasoningField::None
         },
-        include_usage: false,
+        include_usage: body["stream_options"]["include_usage"] == true,
     };
     (request, wire)
 }

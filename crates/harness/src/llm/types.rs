@@ -172,6 +172,12 @@ pub enum ReasoningField {
     StudyPal,
 }
 
+impl ToolSchema {
+    pub(crate) fn to_json(&self) -> Value {
+        json!({"type":"function","function":{"name":self.name,"description":self.description,"parameters":self.parameters}})
+    }
+}
+
 impl ChatRequest {
     /// The JSON body of the streaming request. Object keys come out in alphabetical
     /// order (serde_json without `preserve_order`), as the 0.2.0 app sent them.
@@ -209,10 +215,7 @@ impl ChatRequest {
             body.insert("max_tokens".into(), json!(max));
         }
         if !self.tools.is_empty() {
-            let tools = self.tools.iter().map(|tool| {
-                json!({"type": "function", "function": {
-                    "name": tool.name, "description": tool.description, "parameters": tool.parameters}})
-            });
+            let tools = self.tools.iter().map(ToolSchema::to_json);
             body.insert("tools".into(), Value::Array(tools.collect()));
             let choice = match self.tool_choice {
                 ToolChoice::Auto => "auto",
