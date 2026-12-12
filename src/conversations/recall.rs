@@ -69,6 +69,7 @@ fn lookup(active: &Active, text: &str, args: &Value, budget: u64) -> DbResult<Ve
             project: &project,
             only_project: args["project"].as_str(),
             matches_only: !args.is_null(),
+            local_context: args.is_null(),
             kind: args["type"].as_str(),
             since: date("since"),
             until: date("until"),

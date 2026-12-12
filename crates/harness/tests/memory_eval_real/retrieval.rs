@@ -186,6 +186,7 @@ fn real_memory_retrieval() -> Result<()> {
                     limit,
                     budget,
                     matches_only: mode == "board",
+                    local_context: mode == "question",
                     ..Default::default()
                 };
                 let hits = store.read(|conn| Ok(search(conn, &index, &q)?))?;
