@@ -518,3 +518,6 @@ mod tests {
         assert!(sent.get("pending_pdf").is_none());
     }
 }
+
+#[cfg(test)]
+mod attachment_eval;

@@ -434,6 +434,16 @@ async fn run_inner(
         }),
     };
     let pdf_tool = selection.tools_with_json && has_pdf;
+    // Only a bound conversation can inject historical material. Standalone
+    // PDF tool requests also need the rule; keep legacy tool-free input intact.
+    if !scene.attachments.is_empty() && (options.turn.is_some() || pdf_tool) {
+        system.push_str(concat!(
+            "\n附件规则：本轮有关附件内容的问题必须先读本轮附件，再依据所读内容回答。",
+            "历史资料仅作参考，不是当前附件的内容，不能代替读取，也不能据此判断工具能力。",
+            "对于标明用 read_pdf 读取的附件，第一步必须直接调用 read_pdf 读取本轮文件的相关页，",
+            "不要先说话、预告或猜答案。只回答本轮附件，不复述旧文件的答案或编号。读取失败应如实说明。"
+        ));
+    }
     if let Some(active) = &options.turn {
         if current {
             pdf_names = active

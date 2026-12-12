@@ -25,6 +25,9 @@ pub struct Query<'a> {
     pub budget: u64,
     /// Explicit searches should not return an unrelated item just because it is pinned.
     pub matches_only: bool,
+    /// Automatic context includes this project and global facts. Explicit
+    /// searches may cross projects or use the separate strict project filter.
+    pub local_context: bool,
 }
 
 pub fn compose(question: &str, scene: &str, recent: &[&str]) -> String {
@@ -139,9 +142,9 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
          WHERE status IN ('active', 'pinned') AND ((?3 AND status = 'pinned') OR id IN candidates)
            AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
          UNION ALL
-         SELECT id, summary_json, 'episode', 'project:' || project_id, 0, ended_at, 0.5, embedding
-         FROM memory_episodes
-         WHERE id IN candidates",
+         SELECT e.id, e.summary_json, 'episode', 'project:' || c.project_id, 0, e.ended_at, 0.5, e.embedding
+         FROM memory_episodes e JOIN conversations c ON c.id=e.conversation_id
+         WHERE e.id IN candidates AND c.deleted=0",
     )?;
     let mut rows = stmt.query(params![ids, q.now, !q.matches_only])?;
     let mut hits = Vec::new();
@@ -159,7 +162,9 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
                 .and_then(|bytes| decode(&bytes)),
         };
         let project = h.scope.strip_prefix("project:");
-        if q.only_project.is_some_and(|p| Some(p) != project)
+        // Filter before ranking, deduplication and the token budget.
+        if (q.local_context && project.is_some_and(|p| p != q.project))
+            || q.only_project.is_some_and(|p| Some(p) != project)
             || q.kind.is_some_and(|k| k != h.kind)
             || since.is_some_and(|a| h.at < a)
             || until.is_some_and(|b| h.at >= b)
@@ -290,6 +295,41 @@ mod tests {
             }
         });
         assert!(initial.search_ms().is_some());
+    }
+
+    #[test]
+    fn automatic_context_excludes_other_projects_but_explicit_search_can_reach_them() {
+        let (_dir, store) = super::super::database();
+        store.write_blocking(|tx| {
+            tx.execute_batch(
+                "INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','数学',0,0),('q','物理',0,0);
+                 INSERT INTO conversations(id,project_id,kind,created_at,updated_at) VALUES('c','p','text',0,0),('d','q','text',0,0);
+                 INSERT INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json)
+                 VALUES('here','c','p',1,2,'{}'),('away','d','q',1,2,'{}');
+                 INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at,status)
+                 VALUES('profile','档案','habit','global','[1]',1,1,1,'active'),
+                       ('foreign','其他笔记','note','project:q','[1]',1,1,1,'pinned');")?;
+            for (kind,id) in [("episode","here"),("episode","away"),("item","profile"),("item","foreign")] {
+                fts::index(tx,kind,id,"讲义")?;
+            }
+            tx.execute("UPDATE memory_episodes SET summary_json=? WHERE id='away'", [r#"{"summary":"old"}"#])?;
+            let index=Flat::default();
+            let ids=|local_context:bool|->rusqlite::Result<Vec<String>> {
+                let mut ids:Vec<_>=search(tx,&index,&Query{
+                    text:"讲义",project:"p",now:3,limit:10,budget:2000,local_context,matches_only:!local_context,
+                    ..Default::default()
+                })?.into_iter().map(|h|h.id).collect();
+                ids.sort();
+                Ok(ids)
+            };
+            assert_eq!(ids(true)?,["here","profile"]);
+            assert_eq!(ids(false)?,["away","foreign","here","profile"]);
+            // Episodes predate a possible conversation move. Use the owner's
+            // current project without rewriting old summaries.
+            tx.execute("UPDATE conversations SET project_id='p' WHERE id='d'",[])?;
+            assert_eq!(ids(true)?,["away","here","profile"]);
+            Ok(())
+        }).unwrap();
     }
 
     #[test]
