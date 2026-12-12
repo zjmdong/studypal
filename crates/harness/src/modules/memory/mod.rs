@@ -1,5 +1,6 @@
 //! Local memory. Disabled recall does not drop a student's data.
 pub mod fts;
+pub mod retrieval;
 pub mod vectors;
 use crate::registry::module::Module;
 use crate::store::{changelog::Logged, Migration};
