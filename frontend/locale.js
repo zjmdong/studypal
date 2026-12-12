@@ -635,7 +635,7 @@ Object.assign(english, {
   "删除后无法恢复。对话还在，原来的位置会显示「附件已删除」，小派以后也读不到它。": "This can’t be undone. The chat stays, with “Attachment deleted” in its place, and Pal can no longer read it.",
   附件不存在或无法删除: "This attachment is gone or can’t be deleted",
   "PDF 已就绪，发送后可预览": "The PDF is ready. You can preview it after sending.",
-  "第 1 页预览，共 {n} 页": "Preview of page 1 of {n}",
+  "第 {page} 页预览，共 {total} 页": "Preview of page {page} of {total}",
   附件已删除: "Attachment deleted",
   "请等本轮回答或实时学习结束后再删除附件。": "Wait until this reply or the live session ends, then delete it.",
   "无法用系统程序打开此 PDF": "Couldn’t open this PDF in another app",

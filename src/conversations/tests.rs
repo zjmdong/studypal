@@ -23,6 +23,7 @@ fn stage(db: &HistoryDb, chat: &str, id: &str, images: &[&str]) -> Staged {
         name: "fixture.pdf".into(),
         text: "page 1\r\npage 2".into(),
         images: images.iter().map(|i| i.to_string()).collect(),
+        ..Default::default()
     };
     fs::write(
         file_path(db.staging.path(), &token).unwrap(),

@@ -16,7 +16,10 @@ pub(super) const MIGRATION: Migration = Migration {
           ) WITHOUT ROWID;",
 };
 
+/// What the model reads in place of a deleted attachment. The page is told with `DELETED`.
 const NOTICE: &str = "附件已删除";
+/// Set on a displayed message that lost an attachment.
+const DELETED: &str = "attachment_deleted";
 
 fn strip(message: &mut Value, keys: &HashSet<String>) -> bool {
     let Some(files) = message.get_mut("attachments").and_then(Value::as_array_mut) else {
@@ -24,14 +27,37 @@ fn strip(message: &mut Value, keys: &HashSet<String>) -> bool {
     };
     let before = files.len();
     files.retain(|f| !f["id"].as_str().is_some_and(|key| keys.contains(key)));
-    if files.len() == before {
-        return false;
+    files.len() != before
+}
+
+fn with_notice(text: &str) -> String {
+    if text.lines().any(|line| line.trim() == NOTICE) {
+        text.into()
+    } else {
+        format!("{text}\n{NOTICE}").trim().into()
+    }
+}
+
+/// The model's copy of a displayed message.
+pub(super) fn model_text(message: &Value) -> Value {
+    match message["text"].as_str() {
+        Some(text) if message[DELETED] == true => json!(with_notice(text)),
+        _ => message["text"].clone(),
+    }
+}
+
+/// Old data only: until U-05 the notice was the last line of the displayed text. Call it
+/// for turns in `removed_attachments`, so that a question ending in these words is kept.
+pub(super) fn upgrade(message: &mut Value) {
+    if message["role"] != "user" || message[DELETED] == true {
+        return;
     }
     let text = message["text"].as_str().unwrap_or_default();
-    if !text.lines().any(|line| line.trim() == NOTICE) {
-        message["text"] = json!(format!("{text}\n{NOTICE}").trim());
+    let (rest, last) = text.rsplit_once('\n').unwrap_or(("", text));
+    if last == NOTICE {
+        message["text"] = json!(rest);
+        message[DELETED] = json!(true);
     }
-    true
 }
 
 /// A window that missed a delete notification may save a stale message again.
@@ -46,7 +72,9 @@ pub(super) fn filter_late(tx: &Transaction<'_>, turn: &str, message: &mut Value)
         let keys = stmt
             .query_map([turn], |row| row.get(0))?
             .collect::<rusqlite::Result<HashSet<String>>>()?;
-        strip(message, &keys);
+        if strip(message, &keys) {
+            message[DELETED] = json!(true);
+        }
     }
     if message["role"] != "assistant" {
         return Ok(false);
@@ -289,6 +317,13 @@ impl Selection {
                 let raw: String = row.get(1)?;
                 let mut message: Value = serde_json::from_str(&raw).map_err(|_| invalid())?;
                 if strip(&mut message, keys) {
+                    if table == "display_messages" {
+                        upgrade(&mut message);
+                        message[DELETED] = json!(true);
+                    } else {
+                        let text = message["text"].as_str().unwrap_or_default();
+                        message["text"] = json!(with_notice(text));
+                    }
                     write.execute(params![message.to_string(), row.get::<_, String>(0)?])?;
                 }
             }
@@ -574,7 +609,14 @@ mod tests {
                         |row| row.get(0),
                     )?;
                     let user: Value = serde_json::from_str(&raw).unwrap();
-                    assert_eq!(user["text"], "question 1\n附件已删除");
+                    let display = table == "display_messages";
+                    let text = if display {
+                        "question 1"
+                    } else {
+                        "question 1\n附件已删除"
+                    };
+                    assert_eq!(user["text"], text);
+                    assert_eq!(user[DELETED] == true, display);
                     assert_eq!(user["attachments"], json!([]));
                 }
                 let visible: String = tx.query_row(
@@ -620,6 +662,74 @@ mod tests {
         assert!(history[..4]
             .iter()
             .all(|t| t.answer == NOTICE && t.replay.is_empty()));
+    }
+
+    #[test]
+    fn deleted_files_are_a_field_for_the_page_and_old_rows_are_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = HistoryDb::open(dir.path()).unwrap();
+        let folder = db.files.clone();
+        db.store
+            .write_blocking(move |tx| {
+                let project = default_project(tx)?;
+                write_chat(tx, &project, &folder, sample())?;
+                let ids = files(tx)?;
+                remove_many(tx, &ids[..1])?;
+                let first = |tx: &Transaction<'_>| -> DbResult<Value> {
+                    Ok(read_rows(tx, "lesson")?.remove(0).message)
+                };
+                let model = |tx: &Transaction<'_>| -> DbResult<String> {
+                    Ok(tx.query_row(
+                        "SELECT json_extract(m.content_json, '$.text') FROM model_messages m
+                         JOIN turns t ON t.id = m.turn_id WHERE t.seq = 1 AND m.seq = 0",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                };
+                let shown = first(tx)?;
+                assert_eq!(
+                    (&shown["text"], &shown[DELETED]),
+                    (&json!("question 1"), &json!(true))
+                );
+
+                // The page saves the message again as it got it: the model keeps the notice.
+                let mut again = sample();
+                again.files.clear();
+                again.changes.truncate(1);
+                again.changes[0].message = shown.clone();
+                write_chat(tx, &project, &folder, again)?;
+                assert_eq!(first(tx)?, shown);
+                assert_eq!(model(tx)?, "question 1\n附件已删除");
+
+                // A row written before U-05 reads the same, also after another file goes.
+                let old = "UPDATE display_messages
+                           SET content_json = json_remove(json_set(content_json, '$.text', ?),
+                                                          '$.attachment_deleted')
+                           WHERE role = 'user' AND turn_id = (SELECT id FROM turns WHERE seq = ?)";
+                tx.execute(old, params!["question 1\n附件已删除", 1])?;
+                assert_eq!(first(tx)?, shown);
+                remove_many(tx, &ids[1..])?;
+                let shown = first(tx)?;
+                assert_eq!(
+                    (&shown["text"], &shown[DELETED]),
+                    (&json!("question 1"), &json!(true))
+                );
+                assert_eq!(shown["attachments"], json!([]));
+                tx.execute(old, params!["附件已删除", 1])?;
+                let shown = first(tx)?;
+                assert_eq!(
+                    (&shown["text"], &shown[DELETED]),
+                    (&json!(""), &json!(true))
+                );
+
+                // The same words in a question that lost nothing are the student's own.
+                tx.execute(old, params!["为什么显示\n附件已删除", 2])?;
+                let own = read_rows(tx, "lesson")?.remove(2).message;
+                assert_eq!(own["text"], "为什么显示\n附件已删除");
+                assert!(own[DELETED].is_null());
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

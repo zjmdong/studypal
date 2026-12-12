@@ -103,6 +103,31 @@ const UNAVAILABLE: &str = "无法打开对话数据库，本次对话仍可查�
 const STORAGE_ERROR: &str = "对话存储失败，请重试。";
 type Cmd<T> = Result<T, String>;
 
+/// An error the page acts on. It compares `code`, which never changes, and words the
+/// message itself. `message` is for logs and may be reworded. Errors that are only shown
+/// stay plain strings.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum CommandError {
+    Coded {
+        code: &'static str,
+        message: &'static str,
+    },
+    Text(String),
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::Text(message)
+    }
+}
+
+impl From<&str> for CommandError {
+    fn from(message: &str) -> Self {
+        Self::Text(message.into())
+    }
+}
+
 impl Database {
     pub fn open(path: tauri::Result<PathBuf>) -> Self {
         let path = crate::test_mode::data_dir().map_or(path, Ok);
@@ -163,7 +188,7 @@ fn default_project(tx: &Transaction<'_>) -> DbResult<String> {
     Ok(id)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct FileData {
     id: String,
     name: String,
@@ -171,6 +196,18 @@ pub struct FileData {
     images: Vec<String>,
     #[serde(default)]
     camera: bool,
+    /// A PDF that is indexed but not sent yet. Told to the page, never read back or stored.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pending_pdf: bool,
+    /// Which page of a PDF `images` shows. Told to the page, never read back or stored.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    preview: Option<PagePreview>,
+}
+
+#[derive(Clone, Serialize)]
+struct PagePreview {
+    page: u32,
+    total: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -598,7 +635,7 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         )?;
         if !redacted && matches!(role, "user" | "assistant") {
             let content = serde_json::json!({
-                "text":c.message["text"], "attachments":c.message["attachments"]
+                "text":removal::model_text(&c.message), "attachments":c.message["attachments"]
             });
             tx.execute(
                 "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
@@ -733,7 +770,8 @@ pub async fn read_conversation(db: State<'_, Database>, id: String) -> Cmd<Vec<R
 
 fn read_rows(conn: &Connection, id: &str) -> DbResult<Vec<Row>> {
     let mut q = conn.prepare(
-        "SELECT m.client_id,t.client_id,m.content_json
+        "SELECT m.client_id,t.client_id,m.content_json,
+                EXISTS(SELECT 1 FROM removed_attachments r WHERE r.turn_id=t.id)
          FROM conversations c
          JOIN turns t ON t.conversation_id=c.id
          JOIN display_messages m ON m.turn_id=t.id
@@ -744,10 +782,14 @@ fn read_rows(conn: &Connection, id: &str) -> DbResult<Vec<Row>> {
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let json: String = r.get(2)?;
+        let mut message = serde_json::from_str(&json).map_err(|_| invalid())?;
+        if r.get(3)? {
+            removal::upgrade(&mut message);
+        }
         out.push(Row {
             id: r.get(0)?,
             anchor: r.get(1)?,
-            message: serde_json::from_str(&json).map_err(|_| invalid())?,
+            message,
         });
     }
     Ok(out)
@@ -758,7 +800,7 @@ pub async fn save_conversation(
     db: State<'_, Database>,
     window: WebviewWindow,
     data: Save,
-) -> Cmd<()> {
+) -> Result<(), CommandError> {
     let id = data.id.clone();
     let data_db = db.db().await?;
     let has_files = !data.files.is_empty();

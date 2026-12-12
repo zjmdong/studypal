@@ -109,13 +109,11 @@ function viewFile(item) {
     img.alt = item.name + " " + (index + 1);
     content.append(img);
   }
-  if (item.text) {
+  const note = item.pending_pdf ? tr("PDF 已就绪，发送后可预览")
+    : item.preview ? tr("第 {page} 页预览，共 {total} 页", item.preview) : item.text;
+  if (note) {
     const pre = document.createElement("pre");
-    // For a PDF the backend sends a note of its own, not text from the file.
-    const pages = /\.pdf$/i.test(item.name) && /^第 1 页预览，共 (\d+) 页$/.exec(item.text);
-    pre.textContent = /\.pdf$/i.test(item.name) && item.text.startsWith("本地 PDF 附件编号 ")
-      ? tr("PDF 已就绪，发送后可预览")
-      : pages ? tr("第 1 页预览，共 {n} 页", { n: pages[1] }) : item.text;
+    pre.textContent = note;
     content.append(pre);
   }
   dialog.show();

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { handoutPDF } from "./steps.mjs";
 
 // Answers that need gigabytes of files, weeks of use or a model: storage, memories and their
 // statistics. Everything else goes to the real commands and an isolated database.
@@ -318,12 +319,15 @@ export async function boardChecks(evaluate, until, cdp, screenshot) {
   await wait("id('clean-dialog').open");
   assert.deepEqual(await evaluate("[draftFiles.length, id('prompt').value, importing]"), [0, "写好的问题", 0]);
   // A list is good for ten minutes. After that a yes deletes nothing: a new list is shown.
-  await evaluate("window.realNow=Date.now; Date.now=()=>realNow()+11*60000; fake.fail={ storage_clean: '清单已失效或清理失败，请重新确认。' }; window.plans=fake.plans; id('clean-form').requestSubmit()");
+  // Only the code counts: the backend may reword its message.
+  await evaluate("fake.fail={ storage_clean: { code: 'clean_failed', message: '换过的说法' } }; window.plans=fake.plans; id('clean-form').requestSubmit()");
+  await wait("fake.plans===plans+1 && id('clean-dialog').open && id('clean-form').textContent.includes('刚才没有清理成功，请重新确认。')", "No new list after a failure");
+  await evaluate("fake.fail={ storage_clean: { code: 'plan_expired', message: '换过的说法' } }; window.plans=fake.plans; id('clean-form').requestSubmit()");
   await wait("fake.plans===plans+1 && id('clean-dialog').open && id('clean-form').textContent.includes('清单已过期，请重新确认。')", "No new list");
   await delay(300);
   await screenshot("clean-expired");
   assert.ok(await evaluate("fake.state.camera===8.82e9"));
-  await evaluate("Date.now=realNow; fake.fail=null; id('clean-form').requestSubmit()");
+  await evaluate("fake.fail=null; id('clean-form').requestSubmit()");
   await wait("fake.calls.some(([name]) => name==='storage_clean') && !space.asking && !space.full");
   await evaluate("importFiles([new File(['一段文字'],'新.txt',{type:'text/plain'})]).then(() => true)");
   assert.equal(await evaluate("draftFiles.length"), 1, "Room again without a restart");
@@ -340,7 +344,7 @@ export async function boardChecks(evaluate, until, cdp, screenshot) {
       body.data.files = body.data.files.filter((f) => !big(f));
       for (const { message } of body.data.changes) message.attachments = message.attachments?.filter((f) => !big(f));
       await real(url, { ...options, body: JSON.stringify(body) });
-      return new Response('"storage_full"', { headers: { "Content-Type": "application/json", "Tauri-Response": "error" } });
+      return new Response('{"code":"storage_full","message":"换过的说法"}', { headers: { "Content-Type": "application/json", "Tauri-Response": "error" } });
     };
     await switchChat(null);
     addUser("只留下问题", [{ id: makeId(), name: "大.txt", images: [], text: "x" }, { id: makeId(), name: "本轮纸面.jpg", images: ["data:image/jpeg;base64,/9j/"], text: "", camera: true }]);
@@ -401,6 +405,48 @@ export async function boardChecks(evaluate, until, cdp, screenshot) {
   assert.equal(await evaluate("uiError('请等本轮回答或实时学习结束后再删除附件。')"), "Wait until this reply or the live session ends, then delete it.");
   await evaluate("switchChat(" + JSON.stringify(ids.interval) + ")");
   await wait("document.querySelector('.message.user')?.textContent.includes('Attachment deleted')");
+  assert.ok(!(await evaluate("document.querySelector('.message.user').textContent")).includes("附件已删除"));
+  assert.ok(await evaluate("current.messages[0].attachment_deleted && !current.messages[0].text.includes('附件已删除')"));
+  // The same words typed by the student stay as they are.
+  assert.equal(await evaluate("shownText({ role: 'user', text: '为什么显示\\n附件已删除' })"), "为什么显示\n附件已删除");
+  // PDFs, through the real commands: before sending, then the preview of the stored file.
+  const text = async (note) => {
+    await wait("id('file-view').open && id('file-content').querySelector('pre')?.textContent===" + JSON.stringify(note), "No note: " + note);
+    await delay(300);
+    await evaluate("id('file-view').close()");
+    await wait("!id('file-view').open");
+    await delay(300);
+  };
+  const pdf = Buffer.from(handoutPDF(["Interval", "Endpoints", "Vertex"]), "latin1").toString("base64");
+  await evaluate(`(async () => {
+    const bytes = Uint8Array.from(atob("${pdf}"), (c) => c.charCodeAt(0));
+    await switchChat(null);
+    await importFiles([new File([bytes], "lesson.pdf", { type: "application/pdf" })]);
+    if (!draftFiles[0]?.pending_pdf) throw Error("not pending: " + JSON.stringify(draftFiles));
+    draftFiles[0].text = draftFiles[0].text.replace("编号", "号码");
+    viewFile(draftFiles[0]);
+  })()`);
+  await text("The PDF is ready. You can preview it after sending.");
+  await evaluate("setLanguage('zh-CN'); viewFile(draftFiles[0])");
+  await text("PDF 已就绪，发送后可预览");
+  await evaluate("clearDraft(); setLanguage('en')");
+  await evaluate(`(async () => {
+    const bytes = "${pdf}", file = await invoke("prepare_pdf", { name: "lesson.pdf", chat: current.id, data: bytes });
+    addUser("看一下讲义", [file]);
+    pending = null;
+    layout();
+    await historyQueue;
+    const stored = await invoke("read_attachment", { chat: current.id, id: file.id });
+    if (stored.pending_pdf || stored.text || !stored.images.length) throw Error(JSON.stringify(stored).slice(0, 200));
+    window.pdfPages = stored.preview.total;
+    viewFile(stored);
+  })()`);
+  const pages = await evaluate("pdfPages");
+  assert.equal(pages, 3);
+  await text("Preview of page 1 of " + pages);
+  await evaluate("setLanguage('zh-CN')");
+  await evaluate("loadFile(current.messages[0].attachments[0].id).then(viewFile)");
+  await text("第 1 页预览，共 " + pages + " 页");
   // Empty states.
   await evaluate("setLanguage('zh-CN'); fake.notes=[]; openBoard('memory')");
   await wait("document.querySelector('#memory-list blockquote')");

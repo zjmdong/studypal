@@ -38,11 +38,11 @@ pub async fn prepare_pdf(
         )
         .map_err(|_| STORAGE_ERROR)?;
         Ok(FileData {
-            camera: false,
             text: marker(&id),
             id,
             name,
-            images: vec![],
+            pending_pdf: true,
+            ..Default::default()
         })
     })
     .await
@@ -132,7 +132,11 @@ pub(super) fn preview(
     if let Some(pdf) = IndexedPdf::find(c, chat, key)? {
         let path = file_path(dir, &pdf.id)?.with_extension("pdf");
         file.images = crate::pdf::render(&fs::read(path)?, &[1]).map_err(|_| invalid())?;
-        file.text = format!("第 1 页预览，共 {} 页", pdf.total);
+        file.text.clear();
+        file.preview = Some(PagePreview {
+            page: 1,
+            total: pdf.total,
+        });
     }
     Ok(())
 }
@@ -478,7 +482,7 @@ mod tests {
             name: "旧版.pdf".into(),
             text: "只附上了前 6 页".into(),
             images: vec!["stale".into()],
-            camera: false,
+            ..Default::default()
         };
         let file = for_history(&c, "chat", &key, old).unwrap();
         assert_eq!(file.text, marker(&key));
@@ -489,5 +493,28 @@ mod tests {
         assert!(!fresh.text.contains("有文字层"));
         let pdf = IndexedPdf::find(&c, "chat", &key).unwrap().unwrap();
         assert_eq!(pdf.text(&c, &[2, 1]).unwrap(), ["", "中英 mixed x²"]);
+    }
+
+    #[test]
+    fn page_gets_pdf_state_as_fields_that_are_never_stored() {
+        let pending = FileData {
+            id: "file".into(),
+            pending_pdf: true,
+            ..Default::default()
+        };
+        let sent = serde_json::to_value(&pending).unwrap();
+        assert_eq!(sent["pending_pdf"], true);
+        assert!(sent.get("preview").is_none());
+        // The page sends the file back when the question is saved.
+        let back: FileData = serde_json::from_value(sent).unwrap();
+        assert!(!back.pending_pdf);
+        let preview = FileData {
+            preview: Some(PagePreview { page: 1, total: 86 }),
+            ..back
+        };
+        let sent = serde_json::to_value(preview).unwrap();
+        assert_eq!(sent["preview"], serde_json::json!({"page":1,"total":86}));
+        assert_eq!(sent["text"], "");
+        assert!(sent.get("pending_pdf").is_none());
     }
 }
