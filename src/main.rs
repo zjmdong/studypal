@@ -6,6 +6,7 @@ mod conversations;
 mod credentials;
 mod developer_panel;
 mod diagnostics;
+mod embedding;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
@@ -98,6 +99,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            embedding::prepare_memory_model,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,
             conversations::list_conversations,

@@ -18,6 +18,8 @@ members = [".", "crates/harness"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sha2="0.11"
+tokenizers={version="0.22.2",default-features=false,features=["fancy-regex"]}
 studypal-harness = { path = "crates/harness" }
 rusqlite = "0.43"
 tauri = { version = "2", features = [] }

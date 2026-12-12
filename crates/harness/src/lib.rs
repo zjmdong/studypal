@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod channels;
+pub mod embedding;
 pub mod llm;
 pub mod modules;
 pub mod registry;
