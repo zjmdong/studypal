@@ -121,11 +121,18 @@ impl ChunkParser {
                     .and_then(|i| u32::try_from(i).ok())
                     .unwrap_or(position as u32);
                 let function = &call["function"];
+                let id = non_empty(&call["id"]);
+                let name = non_empty(&function["name"]);
+                let args = function["arguments"].as_str().unwrap_or("");
+                // An index alone must not start a tool call or its time budget.
+                if id.is_none() && name.is_none() && args.is_empty() {
+                    continue;
+                }
                 events.push(StreamEvent::ToolCallDelta {
                     index,
-                    id: non_empty(&call["id"]),
-                    name: non_empty(&function["name"]),
-                    args_fragment: function["arguments"].as_str().unwrap_or("").to_owned(),
+                    id,
+                    name,
+                    args_fragment: args.to_owned(),
                 });
             }
         }

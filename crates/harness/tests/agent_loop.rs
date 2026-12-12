@@ -415,19 +415,21 @@ async fn model_failure_before_or_during_stream_fails_the_turn() {
     }
 
     // An unfinished sentence document must not mask an explicit provider error.
-    let mut c = Case::new([Script::new()
-        .text("partial")
-        .error(ErrorCode::Internal, "private provider detail")]);
-    c.sentences = true;
-    c.run(TurnStatus::Failed).await;
-    let events = c.events.0.lock().unwrap();
-    assert_eq!(
-        events[events.len() - 2],
-        TurnEvent::Error {
-            code: ErrorCode::Internal,
-            message: ErrorCode::Internal.user_message(Language::Chinese).into(),
-        }
-    );
+    for code in [ErrorCode::Internal, ErrorCode::Timeout] {
+        let mut c = Case::new([Script::new()
+            .text("partial")
+            .error(code, "private provider detail")]);
+        c.sentences = true;
+        c.run(TurnStatus::Failed).await;
+        let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events[events.len() - 2],
+            TurnEvent::Error {
+                code,
+                message: code.user_message(Language::Chinese).into(),
+            }
+        );
+    }
 }
 
 #[tokio::test]
