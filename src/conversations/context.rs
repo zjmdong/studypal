@@ -77,6 +77,10 @@ pub(super) fn history(conn: &Connection, dir: &Path, id: &str) -> DbResult<Vec<A
             files_pending = attachments.is_empty();
         }
         turns.push(AnsweredTurn {
+            replay: match a.get("replay") {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_| invalid())?,
+                None => vec![],
+            },
             seq: r.get::<_, u32>(0)?.into(),
             page_id: 0,
             question: question.to_owned(),

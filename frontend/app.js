@@ -764,7 +764,7 @@ function layout() {
     ((!id("prompt").value.trim() && !draftFiles.length) || !!importing);
   id("attach").disabled = !!pending || !!importing;
 }
-function addUser(question, files = []) {
+function addUser(question, files = [], anchor) {
   if (!current.named && !current.messages.some((m) => m.role === "user"))
     current.title = Array.from(question).slice(0, 24).join("");
   current.messages.push({
@@ -772,6 +772,7 @@ function addUser(question, files = []) {
     text: question,
     attachments: rememberFiles(current.id, files),
   });
+  if (anchor) messageKeys.set(current.messages.at(-1), { id: anchor, anchor });
   pending = {};
   persist();
   layout();
@@ -975,6 +976,7 @@ async function submitChat(event) {
         question,
         attachments,
         conversation_id: current.id,
+        anchor: messageKeys.get(current.messages.at(-1)).anchor,
         speak: prefs.speak,
         options: cloudOptions(prefs, settings.keys),
       },
@@ -1069,7 +1071,7 @@ function tutorEvent({ payload: e }) {
     return;
   }
   if (e.kind === "transcript") {
-    if (d.text) addUser(d.text, [...sceneFiles, ...typedFiles]);
+    if (d.text) addUser(d.text, [...sceneFiles, ...typedFiles], d.anchor);
     sceneFiles = [];
     typedFiles = [];
     return;

@@ -108,6 +108,9 @@ impl ChunkParser {
         let mut events = Vec::new();
         let choice = &chunk["choices"][0];
         let delta = &choice["delta"];
+        if let Some(text) = non_empty(&delta["reasoning_content"]) {
+            events.push(StreamEvent::Reasoning(text));
+        }
         if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
             events.push(StreamEvent::Text(text.to_owned()));
         }
@@ -171,6 +174,9 @@ fn parse_usage(usage: &Value) -> Option<Usage> {
         cached_tokens: count(&usage["prompt_tokens_details"]["cached_tokens"])
             .or_else(|| count(&usage["prompt_cache_hit_tokens"]))
             .unwrap_or(0),
+        reasoning: count(&usage["completion_tokens_details"]["reasoning_tokens"])
+            .unwrap_or_default(),
+        cache_miss: count(&usage["prompt_cache_miss_tokens"]),
         output_tokens: count(&usage["completion_tokens"]).unwrap_or(0),
     })
 }

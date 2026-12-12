@@ -63,6 +63,7 @@ pub fn request_from_body(body: &Value) -> (ChatRequest, Wire) {
         .map(|m| match m["role"].as_str().unwrap() {
             "system" => Message::System(m["content"].as_str().unwrap().into()),
             "assistant" => Message::Assistant {
+                reasoning_content: String::new(),
                 content: Some(m["content"].as_str().unwrap().into()),
                 tool_calls: Vec::new(),
             },

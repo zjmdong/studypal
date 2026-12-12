@@ -112,6 +112,9 @@ impl RunningTurn<'_> {
 
 #[derive(Default)]
 struct Response {
+    reasoning: String,
+    thinking: Option<Instant>,
+    tokens: Option<u32>,
     text: String,
     calls: ToolCallAssembler,
     expired: bool,
@@ -221,10 +224,11 @@ impl AgentLoop<'_> {
                 Vec::new()
             };
             let assistant = Message::Assistant {
+                reasoning_content: response.reasoning,
                 content: text,
                 tool_calls: calls.clone(),
             };
-            if !matches!(&assistant, Message::Assistant { content: None, tool_calls } if tool_calls.is_empty())
+            if !matches!(&assistant, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty())
             {
                 self.history.record(&assistant);
             }
@@ -267,6 +271,7 @@ impl AgentLoop<'_> {
         response: &mut Response,
         can_call: bool,
     ) -> Result<(), TurnFailure> {
+        let thinking = request.reasoning.enabled();
         let cancel = state.cancel.child_token();
         let mut stream = tokio::select! {
             biased;
@@ -293,7 +298,17 @@ impl AgentLoop<'_> {
                     Some(Err(error)) => return Err(error.into()),
                 },
             };
+            if matches!(event,StreamEvent::Text(_)|StreamEvent::ToolCallDelta{..}) {
+                response.finish_thinking(state);
+            }
             match event {
+                StreamEvent::Reasoning(delta)=>{
+                    if thinking {
+                        response.thinking.get_or_insert_with(Instant::now);
+                        response.reasoning.push_str(&delta);
+                        state.turn.lock().unwrap().emit(TurnEvent::Reasoning{delta});
+                    }
+                }
                 StreamEvent::Text(delta) => {
                     response.text.push_str(&delta);
                     state.turn.lock().unwrap().emit(TurnEvent::Text {
@@ -304,6 +319,8 @@ impl AgentLoop<'_> {
                     parsed.map_err(|error| TurnFailure::reply(ErrorCode::Internal, error))?;
                 }
                 StreamEvent::Usage(usage) => {
+                    response.tokens=Some(usage.reasoning);
+                    state.usage.reasoning=state.usage.reasoning.saturating_add(usage.reasoning);
                     state.usage.input_tokens =
                         state.usage.input_tokens.saturating_add(usage.input_tokens);
                     state.usage.cached_tokens = state
@@ -334,6 +351,7 @@ impl AgentLoop<'_> {
             }
         }
         }.await;
+        response.finish_thinking(state);
         let final_answer = response.calls.is_empty() && !response.expired;
         let end = outcome.as_ref().copied().unwrap_or_default();
         // A tool-only stream contains no sentence document to validate.
@@ -445,5 +463,16 @@ pub(crate) fn finish_turn(
     } else {
         turn.finish(TurnStatus::Completed);
         TurnStatus::Completed
+    }
+}
+
+impl Response {
+    fn finish_thinking(&mut self, state: &RunningTurn<'_>) {
+        if let Some(start) = self.thinking.take() {
+            state.turn.lock().unwrap().emit(TurnEvent::ReasoningDone {
+                ms: start.elapsed().as_millis() as u64,
+                tokens: self.tokens,
+            });
+        }
     }
 }
