@@ -69,6 +69,14 @@
   --sp-warn: #845512;
   --sp-error: #a92f44;
   --sp-focus: #155ed0;
+  /* Parts of the context, told apart in both themes and by color-blind readers. */
+  --part-history: #257de0;
+  --part-summary: #f47230;
+  --part-memory: #00b894;
+  --part-scene: #f2a600;
+  --part-input: #ee7fac;
+  --part-system: #008a17;
+  --part-tools: #6a4ce2;
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -87,6 +95,13 @@
   --sp-warn: #f5c581;
   --sp-error: #ffa4ac;
   --sp-focus: #85b9ff;
+  --part-history: #338ced;
+  --part-summary: #e76624;
+  --part-memory: #00a888;
+  --part-scene: #d28e05;
+  --part-input: #e24d8b;
+  --part-system: #0aac23;
+  --part-tools: #9887ef;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {

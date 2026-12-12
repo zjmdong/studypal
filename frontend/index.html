@@ -23,6 +23,7 @@
     <script defer src="composer.js"></script>
     <script defer src="steps.js"></script>
     <script defer src="models.js"></script>
+    <script defer src="usage.js"></script>
     <script defer src="panes.js"></script>
     <script defer src="updates.js"></script>
     <script defer src="developer.js"></script>
@@ -338,6 +339,10 @@
                 松开以添加附件
               </div>
             </form>
+            <div hidden id="meter">
+              <button id="usage-open" type="button"></button>
+              <button id="context-open" type="button"></button>
+            </div>
             <div class="suggestions" id="suggestions">
               <md-outlined-button
                 data-example="algebra"
@@ -365,6 +370,8 @@
         </section>
       </main>
     </div>
+    <div class="sheet-pop meter-panel" id="usage-panel" popover role="dialog"></div>
+    <div class="sheet-pop meter-panel" id="context-panel" popover role="dialog"></div>
     <div class="sheet-pop" id="picker" popover role="dialog">
       <div class="sheet-pop" id="model-list" popover role="menu"></div>
     </div>

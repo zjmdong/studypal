@@ -14,6 +14,7 @@ import { providerChecks } from "./providers.mjs";
 import { developerChecks } from "./developer.mjs";
 import { historyChecks } from "./history.mjs";
 import { stepChecks, thinkingChecks } from "./steps.mjs";
+import { usageChecks } from "./usage.mjs";
 import { workspaceChecks, deviceChecks } from "./workspace.mjs";
 import { once } from "node:events";
 
@@ -33,6 +34,7 @@ assert(
     "history",
     "steps",
     "thinking",
+    "usage",
     "interface",
     "text",
     "devices",
@@ -55,7 +57,7 @@ const env = {
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
   WEBVIEW2_USER_DATA_FOLDER: resolve(dir, "test-webview-" + lang),
 };
-if (["history", "developer", "steps", "thinking"].includes(lang))
+if (["history", "developer", "steps", "thinking", "usage"].includes(lang))
   env.WEBVIEW2_USER_DATA_FOLDER = resolve(env.STUDYPAL_TEST_DATA_DIR, "webview");
 const mirrors = lang === "updates" ? await updateFixtures(process.env.STUDYPAL_TEST_INSTALLER) : [];
 if (mirrors.length) {
@@ -63,7 +65,7 @@ if (mirrors.length) {
   env.WEBVIEW2_USER_DATA_FOLDER = await mkdtemp(resolve(dir, "update-webview-"));
 }
 if (["settings", "workspace", "providers", "updates"].includes(lang)) env.DEEPSEEK_API_KEY = "fixture-only-deepseek-key";
-if (!["hardware", "devices", "text", "fps", "developer", "steps", "thinking"].includes(lang))
+if (!["hardware", "devices", "text", "fps", "developer", "steps", "thinking", "usage"].includes(lang))
   Object.assign(env, {
     STUDYPAL_TEST_WAV: resolve(
       dir,
@@ -202,12 +204,13 @@ try {
     await updateChecks(evaluate, until, mirrors);
   } else if (lang === "history") {
     await historyChecks(evaluate, until);
-  } else if (["steps", "thinking"].includes(lang)) {
+  } else if (["steps", "thinking", "usage"].includes(lang)) {
     const screenshot = async (name) => {
       const shot = await cdp("Page.captureScreenshot", { format: "png" });
-      await writeFile(resolve(dir, "steps-" + name + ".png"), Buffer.from(shot.data, "base64"));
+      await writeFile(resolve(dir, lang + "-" + name + ".png"), Buffer.from(shot.data, "base64"));
     };
     if (lang === "steps") await stepChecks(evaluate, until, cdp, screenshot);
+    else if (lang === "usage") await usageChecks(evaluate, until, cdp, screenshot);
     else await thinkingChecks(evaluate, until, screenshot);
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
