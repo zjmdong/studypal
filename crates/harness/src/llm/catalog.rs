@@ -296,10 +296,8 @@ pub fn select_for_settings(
         Some(p) => Selection {
             provider,
             model,
-            wire: Wire {
-                include_usage: flash,
-                ..p.wire
-            },
+            // Flash also returns token usage on the default stream.
+            wire: p.wire,
             reasoning: p.reasoning,
             tools_with_json: p.json_with_tools,
             tool_choices: p.tool_choices,

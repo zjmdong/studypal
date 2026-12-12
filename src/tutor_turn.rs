@@ -319,7 +319,7 @@ pub async fn run(
         first: OnceLock::new(),
         thinking: Mutex::default(),
         bill: Mutex::default(),
-        flash: selection.wire.include_usage
+        flash: selection.provider == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek)
             && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
         en: options.language == "en",
         bound: options.turn.is_some(),
