@@ -273,3 +273,44 @@ async fn read_pdf_in_fifteen_batches_then_get_a_scan_as_user_image() {
         .as_str()
         .is_some_and(|s| s.contains("lesson 57"))));
 }
+
+#[tokio::test]
+async fn context_error_retries_once_with_half_the_input() {
+    use studypal_harness::agent::context::AnsweredTurn;
+    let cap = turn::capability();
+    let model = select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let scene = Scene::default();
+    let history: Vec<_> = (1..=40)
+        .map(|seq| AnsweredTurn::from_scene(seq, "why".repeat(1500), "answer".repeat(100), &scene))
+        .collect();
+    for success in [true, false] {
+        let fail = || Script::refuse(ErrorCode::ContextTooLong, "too long");
+        let fake = FakeProvider::with([
+            fail(),
+            if success {
+                Script::answer(turn::ANSWER)
+            } else {
+                fail()
+            },
+        ]);
+        let report = turn::runner(
+            &fake,
+            &model,
+            &Executor::new(),
+            &EventBus::default(),
+            &TokenEstimator::default(),
+        )
+        .run(
+            &cap,
+            TurnInput {
+                history: &history,
+                ..turn::input(&scene)
+            },
+            Default::default(),
+        )
+        .await;
+        assert_eq!(report.status == TurnStatus::Completed, success);
+        assert_eq!(fake.requests().len(), 2);
+        assert!(report.ledgers[1].total() * 2 <= report.ledgers[0].total());
+    }
+}

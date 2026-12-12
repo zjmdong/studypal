@@ -34,6 +34,7 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
+pub mod compact;
 mod context;
 pub mod documents;
 pub mod stats;
@@ -282,6 +283,7 @@ impl HistoryDb {
         migrations.push(turn::MIGRATION);
         migrations.push(stats::MIGRATION);
         migrations.push(documents::MIGRATION);
+        migrations.push(compact::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)

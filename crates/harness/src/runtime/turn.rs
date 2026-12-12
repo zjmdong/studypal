@@ -104,6 +104,7 @@ impl ReplyProcessor for JsonReply {
 pub struct TurnSteps<'a> {
     runner: &'a TurnRunner<'a>,
     input: &'a TurnInput<'a>,
+    extras: &'a ExtraBlocks,
     capability: &'a CapabilityManifest,
     turn: Arc<Mutex<Turn>>,
     cancel: &'a CancellationToken,
@@ -132,7 +133,7 @@ impl TurnSteps<'_> {
                 Prompt::Caller => self.input.system,
                 Prompt::Fixed(text) => text,
             },
-            extras: &ExtraBlocks::default(),
+            extras: self.extras,
             history: self.input.history,
             scene: self.input.scene,
             question,
@@ -209,6 +210,17 @@ impl TurnRunner<'_> {
         input: TurnInput<'_>,
         cancel: CancellationToken,
     ) -> TurnReport {
+        self.run_with(cap, input, cancel, &ExtraBlocks::default())
+            .await
+    }
+
+    pub async fn run_with(
+        &self,
+        cap: &CapabilityManifest,
+        input: TurnInput<'_>,
+        cancel: CancellationToken,
+        extras: &ExtraBlocks,
+    ) -> TurnReport {
         let turn = self
             .bus
             .start_turn(input.conversation_id, cap.id, &self.selection.model.id);
@@ -234,6 +246,7 @@ impl TurnRunner<'_> {
         });
         let mut steps = TurnSteps {
             runner: self,
+            extras,
             input: &input,
             capability: cap,
             turn: turn.clone(),
