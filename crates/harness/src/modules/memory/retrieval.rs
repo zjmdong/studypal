@@ -106,8 +106,12 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
         add(rank, id);
     }
     if let Some(v) = q.vector {
-        for (rank, (id, _)) in index.nearest(v, 50).into_iter().enumerate() {
-            add(rank, id);
+        for (rank, (id, cosine)) in index.nearest(v, 50).into_iter().enumerate() {
+            // Orthogonal and opposing vectors give no positive evidence. A lexical
+            // match can still nominate the same document on its own.
+            if cosine > 0. {
+                add(rank, id);
+            }
         }
     }
     let ids = serde_json::json!(ranks.keys().collect::<Vec<_>>()).to_string();
