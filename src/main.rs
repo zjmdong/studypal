@@ -138,6 +138,8 @@ fn main() {
             conversations::stats::conversation_usage,
             conversations::stats::conversation_settings,
             conversations::turn::turn_reasoning,
+            conversations::steps::turn_steps,
+            conversations::compact::progress::conversation_compactions,
             conversations::turn::mute_thinking_warning,
             conversations::turn::set_conversation_settings,
             updates::get_update_settings,

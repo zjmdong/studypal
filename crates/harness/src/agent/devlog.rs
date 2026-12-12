@@ -215,13 +215,16 @@ impl EventSink for Recorder {
             TurnEvent::ToolStarted { .. }
             | TurnEvent::ToolFinished { .. }
             | TurnEvent::Compacted { .. }
+            | TurnEvent::OmissionFinished { .. }
             | TurnEvent::Usage { .. }
             | TurnEvent::Error { .. } => {
                 let mut value = serde_json::to_value(&e.event).expect("event serializes");
                 self.clean_value(&mut value);
                 value["at_ms"] = json!(e.at_ms);
                 match e.event {
-                    TurnEvent::Compacted { .. } => r.compactions.push(value),
+                    TurnEvent::Compacted { .. } | TurnEvent::OmissionFinished { .. } => {
+                        r.compactions.push(value)
+                    }
                     TurnEvent::Usage { .. } => r.usage = Some(value),
                     TurnEvent::Error { .. } => r.errors.push(value),
                     _ => r.tools.push(value),

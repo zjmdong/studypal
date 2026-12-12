@@ -71,6 +71,7 @@ async fn a_turn_sends_its_whole_sequence_in_order() {
         TurnEvent::ToolFinished {
             call_id: "c1".into(),
             ok: true,
+            error: None,
             summary: "已朗读".into(),
             card: Some(card),
         },

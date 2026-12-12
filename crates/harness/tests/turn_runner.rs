@@ -209,7 +209,12 @@ async fn read_pdf_in_fifteen_batches_then_get_a_scan_as_user_image() {
     struct Fixture;
     #[async_trait]
     impl PageSource for Fixture {
-        async fn read(&self, id: &str, pages: &[u32], image: bool) -> Result<Vec<String>, String> {
+        async fn read(
+            &self,
+            id: &str,
+            pages: &[u32],
+            image: bool,
+        ) -> Result<Vec<String>, ToolError> {
             assert_eq!(id, "lecture");
             Ok(pages
                 .iter()

@@ -43,6 +43,7 @@ pub mod jobs;
 pub mod projects;
 pub mod recall;
 pub mod stats;
+pub mod steps;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
@@ -299,6 +300,8 @@ impl HistoryDb {
         migrations.push(stats::MIGRATION);
         migrations.push(documents::MIGRATION);
         migrations.push(compact::MIGRATION);
+        migrations.push(steps::MIGRATION);
+        migrations.push(compact::NOTICE_MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)

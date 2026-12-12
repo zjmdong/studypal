@@ -137,6 +137,21 @@ impl Case {
             events: Arc::default(),
         }
     }
+    fn tool_failure(&self, id: &str, expected: &str) {
+        let events = self.events.0.lock().unwrap();
+        let starts = events
+            .iter()
+            .filter(|e| matches!(e, TurnEvent::ToolStarted { call_id, .. } if call_id == id));
+        let ends = events.iter().filter_map(|e| match e {
+            TurnEvent::ToolFinished { call_id, error, .. } if call_id == id => {
+                Some(error.as_ref().unwrap().code)
+            }
+            _ => None,
+        });
+        assert_eq!(starts.count(), 1);
+        assert_eq!(ends.collect::<Vec<_>>(), [expected]);
+    }
+
     async fn run(&mut self, status: TurnStatus) -> Duration {
         let turn = EventBus::new(64, vec![self.events.clone()]).start_turn("conv", "tutor", "fake");
         let allowed: Vec<_> = self.tools.iter().map(|tool| tool.spec()).collect();
@@ -345,6 +360,7 @@ async fn time_limit_stops_a_tool_and_leaves_the_final_answer_unlimited() {
     c.budget.tool_time = Duration::from_millis(30);
     c.run(TurnStatus::Completed).await;
     assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content.contains("timeout")));
+    c.tool_failure("a", "timeout");
     assert_eq!(*c.reply.deltas.lock().unwrap(), ["long answer"]);
     assert_eq!(c.fake.requests()[1].tool_choice, ToolChoice::None);
 }
@@ -377,6 +393,8 @@ async fn tool_errors_go_back_to_model_and_unoffered_tools_never_run() {
     assert!(
         matches!(&c.fake.requests()[1].messages[3], Message::Tool{content,..} if content.contains("denied"))
     );
+    c.tool_failure("a", "failed");
+    c.tool_failure("b", "denied");
     assert!(c.order.lock().unwrap().is_empty());
 }
 
@@ -427,6 +445,7 @@ async fn cancel_in_model_stream_or_tool_saves_generated_messages() {
         .done(FinishReason::ToolCalls)]);
     c.run(TurnStatus::Cancelled).await;
     assert_eq!(c.fake.calls(), 1);
+    c.tool_failure("b", "cancelled");
     assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content=="result a"));
 }
 

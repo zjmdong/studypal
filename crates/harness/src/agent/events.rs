@@ -70,6 +70,14 @@ pub struct Card {
     pub data: Value,
 }
 
+/// Structured UI error. Parameters contain only public numeric metadata.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToolFailure {
+    pub code: &'static str,
+    pub params: Value,
+    pub message: String,
+}
+
 /// One thing a turn did.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -103,6 +111,8 @@ pub enum TurnEvent {
         call_id: String,
         ok: bool,
         summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<Box<ToolFailure>>,
         card: Option<Card>,
     },
     /// For a later `ask_student` tool; not sent in 0.3.0.
@@ -113,6 +123,15 @@ pub enum TurnEvent {
     Compacted {
         from_seq: u64,
         to_seq: u64,
+    },
+    /// A retry omits earlier groups for this request only. It writes no summary.
+    OmissionStarted {
+        turns: usize,
+        before: u64,
+    },
+    OmissionFinished {
+        /// A failed retry preparation has no new context.
+        after: Option<Value>,
     },
     Context {
         data: Value,

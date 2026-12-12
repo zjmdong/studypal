@@ -2,10 +2,11 @@
 //! Running one goes through the [`Executor`](super::executor::Executor), which checks
 //! arguments and permission, applies the time limit, cancellation and truncation.
 
-use crate::agent::events::{Card, TurnEvent};
+use crate::agent::events::{Card, ToolFailure, TurnEvent};
 use async_trait::async_trait;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -72,6 +73,15 @@ impl ToolSpec {
 pub enum ToolError {
     /// The arguments are not JSON or do not match the schema. The tool did not run.
     InvalidArgs(String),
+    BadPages(&'static str),
+    TooManyPages {
+        max: u32,
+    },
+    PageOutOfRange {
+        page: u32,
+        total: u32,
+    },
+    FileMissing,
     /// No such tool, or what it looked for does not exist.
     NotFound(String),
     /// Not allowed (an external tool the student has not turned on).
@@ -83,21 +93,57 @@ pub enum ToolError {
 }
 
 impl ToolError {
-    pub fn message(&self) -> &str {
+    pub fn message(&self) -> Cow<'_, str> {
         match self {
             ToolError::InvalidArgs(m)
             | ToolError::NotFound(m)
             | ToolError::Denied(m)
             | ToolError::Timeout(m)
             | ToolError::Cancelled(m)
-            | ToolError::Failed(m) => m,
+            | ToolError::Failed(m) => m.as_str().into(),
+            Self::BadPages(m) => (*m).into(),
+            Self::TooManyPages { max } => format!("每次最多 {max} 页，请分批读取").into(),
+            // Keep existing PDF tool responses on the wire. Only the UI needs more detail.
+            Self::FileMissing | Self::PageOutOfRange { .. } => "找不到此附件或所选页面".into(),
         }
+    }
+
+    /// Only this allowlist crosses the turn event boundary. Never quote a backend error.
+    pub(crate) fn for_display(&self) -> Box<ToolFailure> {
+        let mut params = json!({});
+        let (code, message) = match self {
+            Self::PageOutOfRange { page, total } => {
+                params = json!({"page": page, "total": total});
+                (
+                    "page_out_of_range",
+                    format!("这份讲义只有 {total} 页，没有第 {page} 页。"),
+                )
+            }
+            Self::TooManyPages { max } => {
+                params = json!({"max": max});
+                (
+                    "too_many_pages",
+                    format!("一次最多读取 {max} 页，请分批读取。"),
+                )
+            }
+            Self::BadPages(_) => ("bad_pages", "页码格式不正确，请从第 1 页开始填写。".into()),
+            Self::FileMissing => ("file_missing", "找不到这个附件，请重新添加。".into()),
+            Self::Timeout(_) => ("timeout", "操作超时，请重试。".into()),
+            Self::Cancelled(_) => ("cancelled", "本轮已取消。".into()),
+            Self::Denied(_) => ("denied", "本轮无法使用这个工具。".into()),
+            _ => ("failed", "工具未能完成，请稍后重试。".into()),
+        };
+        Box::new(ToolFailure {
+            code,
+            params,
+            message,
+        })
     }
 
     pub fn kind(&self) -> &'static str {
         match self {
-            ToolError::InvalidArgs(_) => "invalid_args",
-            ToolError::NotFound(_) => "not_found",
+            Self::InvalidArgs(_) | Self::BadPages(_) | Self::TooManyPages { .. } => "invalid_args",
+            Self::FileMissing | Self::PageOutOfRange { .. } | Self::NotFound(_) => "not_found",
             ToolError::Denied(_) => "denied",
             ToolError::Timeout(_) => "timeout",
             ToolError::Cancelled(_) => "cancelled",
@@ -129,8 +175,13 @@ impl ToolResult {
     }
 
     pub fn error(error: ToolError) -> ToolResult {
+        // Private diagnostics also stay out of the next model request.
+        let message = match &error {
+            ToolError::Failed(_) => Cow::Borrowed("工具未能完成，请稍后重试。"),
+            _ => error.message(),
+        };
         ToolResult {
-            content: format!("工具出错（{}）：{}", error.kind(), error.message()),
+            content: format!("工具出错（{}）：{message}", error.kind()),
             error: Some(error),
             ..ToolResult::default()
         }

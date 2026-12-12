@@ -79,6 +79,7 @@ async fn retains_only_safe_request_data_ledger_events_and_timings() {
     turn.emit(TurnEvent::ToolFinished {
         call_id: "id".into(),
         ok: true,
+        error: None,
         summary: secret.into(),
         card: Some(Card {
             kind: "demo".into(),

@@ -9,10 +9,8 @@ use crate::llm::{
     Provider, StreamEvent, ToolCall, ToolCallAssembler, ToolChoice, Usage,
 };
 use crate::registry::executor::Executor;
-use crate::registry::tool::{
-    Permission, ResultStore, ToolContext, ToolError, ToolResult, ToolSpec,
-};
-use futures_util::{future::join_all, FutureExt, StreamExt};
+use crate::registry::tool::{Permission, ResultStore, ToolContext, ToolSpec};
+use futures_util::{future::join_all, StreamExt};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::{sleep_until, Instant};
@@ -232,19 +230,22 @@ impl AgentLoop<'_> {
                     (self.accounting.as_mut(), previous.as_ref().cloned())
                 {
                     // Keep this step's tool groups intact. Do not re-execute any calls.
-                    let from = meter.ledger.turns.first().copied().unwrap_or_default();
-                    let before = meter.ledger.turns.clone();
-                    meter.ledger.available = (meter.ledger.total() / 2) as u32;
-                    meter.prepare(&mut retry)?;
-                    meter.reports.pop();
-                    if let Some(&to_seq) =
-                        before.get(before.len().saturating_sub(meter.ledger.turns.len() + 1))
-                    {
-                        state.turn.lock().unwrap().emit(TurnEvent::Compacted {
-                            from_seq: from,
-                            to_seq,
-                        });
+                    let before = meter.ledger.total();
+                    let turns = meter.ledger.halve_for_retry();
+                    if turns == 0 || state.cancel.is_cancelled() {
+                        return Err(TurnFailure::Model(ErrorCode::ContextTooLong));
                     }
+                    let mut turn = state.turn.lock().unwrap();
+                    turn.emit(TurnEvent::OmissionStarted { turns, before });
+                    let prepared = meter.prepare(&mut retry);
+                    let after = prepared
+                        .as_ref()
+                        .ok()
+                        .map(|_| meter.ledger.snapshot(turn.conversation_id()));
+                    turn.emit(TurnEvent::OmissionFinished { after });
+                    drop(turn);
+                    prepared?;
+                    meter.reports.pop();
                     retried = true;
                     retry.request_id = new_request_id();
                     request = retry;
@@ -439,37 +440,11 @@ impl AgentLoop<'_> {
             let count = rest.iter().take_while(|c| read(c)).count().max(1);
             let (group, remaining) = rest.split_at(count);
             let group = group.iter().map(|call| async move {
-                let result = if !request.tools.iter().any(|s| s.name == call.name) {
-                    ToolResult::error(ToolError::Denied("本轮未开放此工具".into()))
-                } else if ctx.cancel.is_cancelled() {
-                    ToolResult::error(ToolError::Cancelled("本轮已取消".into()))
-                } else if Instant::now() >= deadline {
-                    tool_timeout()
-                } else {
-                    let mut child = ctx.clone();
-                    child.cancel = ctx.cancel.child_token();
-                    let running = executor.run(&child, call);
-                    tokio::pin!(running);
-                    let stopped = tokio::select! {
-                        biased;
-                        result = &mut running => Ok(result),
-                        _ = child.cancel.cancelled() => Err(ToolResult::error(ToolError::Cancelled("本轮已取消".into()))),
-                        _ = sleep_until(deadline) => Err(tool_timeout()),
-                    };
-                    stopped.unwrap_or_else(|reason| {
-                        child.cancel.cancel();
-                        // Give Executor a poll to close the call. A pending result-store
-                        // write must not hold the turn open past its budget.
-                        if running.now_or_never().is_none() {
-                            child.emit(TurnEvent::ToolFinished {
-                                call_id: call.id.clone(), ok: false,
-                                summary: reason.content.clone(), card: None,
-                            });
-                        }
-                        reason
-                    })
-                };
-                (call.id.clone(),result)
+                let offered = request.tools.iter().any(|s| s.name == call.name);
+                let result = executor
+                    .run_for_turn(ctx, call, offered, Some(deadline))
+                    .await;
+                (call.id.clone(), result)
             });
             for (call_id, result) in join_all(group).await {
                 if !result.images.is_empty() {
@@ -488,10 +463,6 @@ impl AgentLoop<'_> {
         }
         messages
     }
-}
-
-fn tool_timeout() -> ToolResult {
-    ToolResult::error(ToolError::Timeout("工具轮时间已用完".into()))
 }
 
 pub(crate) fn finish_turn(
