@@ -190,6 +190,7 @@ applyPrefs();
 const settings = new PreferencesPanel(prefs, (next, previous) => {
   updates.configure(next).catch((err) => toast(uiError(err)));
   prefs = next;
+  models.load();
   if (uiLanguage !== next.language) setLanguage(next.language);
   applyPrefs();
   if (live) {
@@ -349,6 +350,7 @@ function clearSelection() {
 function resetTurn() {
   clearTimeout(followTimer);
   player.stop();
+  settleSteps(pending?.message);
   pending = null;
   firstText = null;
   firstAudio = true;
@@ -412,6 +414,7 @@ function restartLive(cameraOff = false, micOff = false) {
   runInOrder(async () => {
     if (session !== tag) return;
     await historyQueue;
+    await models.settle();
     if (session !== tag) return;
     // Camera preview frames arrive as raw JPEG bytes.
     const frames = new Channel();
@@ -437,6 +440,11 @@ function restartLive(cameraOff = false, micOff = false) {
 }
 async function beginStudy() {
   if (live) return;
+  if (models.model && !models.model.image) {
+    toast("这个模型看不了图，请先换一个再开始学习。");
+    models.open();
+    return;
+  }
   player.unlock().catch((err) => {
     if (live) toast(String(err));
   });
@@ -455,6 +463,7 @@ function endStudy(record = true) {
   session = 0;
   clearInterval(clockTimer);
   cancelText();
+  models.paint();
   runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err))).finally(() => updates.sessionChanged());
   slots.camera = { state: "off" };
   slots.microphone = { state: "off" };
@@ -595,6 +604,7 @@ function forgetChat(chatId) {
     endStudy(false);
     cancelText();
     current = makeChat();
+    models.load();
     id("prompt").value = "";
     clearDraft();
     status("");
@@ -624,6 +634,7 @@ async function switchChat(nextId) {
     historyWork(() => invoke("memory_finish", { id: finishedChat })).catch(() => {});
     status("");
     current = next;
+    models.load();
     id("prompt").value = "";
     clearDraft();
   }
@@ -677,6 +688,7 @@ function renderMessages() {
         renderReply(cached.body, message.text);
         cached.text = message.text;
       }
+      paintReply(message, cached);
       desired.push(cached.row);
       continue;
     }
@@ -704,7 +716,8 @@ function renderMessages() {
     renderReply(body, message.text);
     showMessageFiles(row, message.attachments);
     row.append(body);
-    if (message.role === "assistant") row.append(replyActions(message));
+    let actions = null;
+    if (message.role === "assistant") row.append((actions = replyActions(message)));
     if (sameChat && !cached && !reduceMotion()) {
       row.classList.add("arrive");
       row.addEventListener(
@@ -713,12 +726,9 @@ function renderMessages() {
         { once: true },
       );
     }
-    messageNodes.set(message, {
-      row,
-      body,
-      text: message.text,
-      language: uiLanguage,
-    });
+    const drawn = { row, body, actions, text: message.text, language: uiLanguage };
+    messageNodes.set(message, drawn);
+    paintReply(message, drawn);
     messageResize.observe(row);
     desired.push(row);
   }
@@ -728,12 +738,18 @@ function renderMessages() {
     p.textContent = tr("小派正在想…");
     desired.push(p);
   }
-  desired.forEach((node, index) => {
-    const existing = log.children[index];
-    if (existing !== node) log.insertBefore(node, existing || null);
-  });
-  while (log.children.length > desired.length) log.lastElementChild.remove();
+  syncChildren(log, desired);
   scrollToEnd();
+}
+// A reply's steps come before its text, and may be all it has so far.
+function paintReply(message, { row, body, actions }) {
+  if (message.role !== "assistant") return;
+  if (message.steps?.length) {
+    const box = paintSteps(message);
+    if (box.parentElement !== row) body.before(box);
+  }
+  body.hidden = !message.text;
+  actions.hidden = message === pending?.message;
 }
 function layout() {
   if (!pending && deferredRefresh.delete(current.id))
@@ -820,18 +836,27 @@ function replyActions(message) {
   bindMenu(more, menu);
   return group;
 }
+// The reply of the running turn, added with its first step or its first sentence.
+function replyMessage() {
+  if (!pending) pending = {};
+  if (!pending.message) {
+    pending.message = { role: "assistant", text: "", timing: {} };
+    if (endpoint > 0) pending.message.timing.end = endpoint;
+    current.messages.push(pending.message);
+  }
+  return pending.message;
+}
 function answerEvent(kind, d) {
   if (kind === "stage") {
     status(d.text);
     return;
   }
+  if (["reasoning", "reasoning_done", "tool_started", "tool_finished"].includes(kind)) {
+    stepEvent(kind, d);
+    return;
+  }
   if (kind === "answer") {
-    if (!pending) pending = {};
-    if (!pending.message) {
-      pending.message = { role: "assistant", text: "", timing: {} };
-      if (endpoint > 0) pending.message.timing.end = endpoint;
-      current.messages.push(pending.message);
-    }
+    settleSteps(replyMessage(), "done");
     pending.message.text += d.text;
     firstText ??= d.ms;
     pending.message.timing.caption = firstText;
@@ -854,6 +879,7 @@ function answerEvent(kind, d) {
   }
 }
 function finishTurn() {
+  settleSteps(pending?.message);
   if (pending?.message && receipt) {
     pending.message.timing.total = Math.round(
       endpoint + performance.now() - receipt,
@@ -917,6 +943,10 @@ function stopAnswer() {
 }
 function errorReply(error) {
   player.stop();
+  if (pending?.message?.steps) {
+    settleSteps(pending.message);
+    persist();
+  }
   pending = null;
   status(String(error));
   layout();
@@ -974,6 +1004,7 @@ async function submitChat(event) {
     }
   };
   try {
+    await models.settle();
     await historyQueue;
     if (prefs.speak) await player.unlock();
     if (textJob !== job) return;
@@ -1130,6 +1161,8 @@ id("start-live").onclick = () =>
   tutorReady.then(beginStudy).catch((err) => status(String(err)));
 id("end-live").onclick = () => endStudy();
 const updates = new AppUpdates(prefs);
+const models = new ModelPicker();
+models.load();
 id("show-paper").onclick = () =>
   control("example").catch((err) => status(String(err)));
 id("live-note").onclick = () =>
