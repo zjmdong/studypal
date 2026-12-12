@@ -85,6 +85,31 @@ fn pending(c: &Connection, chat: &str) -> DbResult<(String, String, i64, Vec<Sou
 impl Job {
     async fn run(self, end: bool) -> anyhow::Result<()> {
         let store = &self.turn.store;
+        if end {
+            let (id, project, _, _) = store.read(|c| pending(c, &self.turn.chat))?;
+            if !id.is_empty() {
+                let cancel = CancellationToken::new();
+                let writer = Writer {
+                    provider: &self.provider,
+                    model: &self.model,
+                    store,
+                    index: &self.turn.vectors,
+                    project: &project,
+                    encoder: crate::embedding::current(),
+                    cancel: &cancel,
+                };
+                loop {
+                    match writer.episode(&id).await {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(_) => {
+                            crate::diag!("memory", "episode deferred");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         loop {
             let (id, project, last, source) = store.read(|c| pending(c, &self.turn.chat))?;
             if source.is_empty() || (!end && source.len() < 20) {

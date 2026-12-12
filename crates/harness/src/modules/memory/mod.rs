@@ -1,4 +1,5 @@
 //! Local memory. Disabled recall does not drop a student's data.
+pub mod episodes;
 pub mod fts;
 pub mod retrieval;
 pub mod vectors;
