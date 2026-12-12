@@ -37,6 +37,7 @@ const MIGRATION: Migration = Migration {
 pub mod compact;
 mod context;
 pub mod documents;
+pub mod jobs;
 pub mod stats;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);

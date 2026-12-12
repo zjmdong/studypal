@@ -100,6 +100,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             embedding::prepare_memory_model,
+            conversations::jobs::memory_finish,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,
             conversations::list_conversations,

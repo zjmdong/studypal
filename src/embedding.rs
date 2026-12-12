@@ -154,6 +154,9 @@ impl Embedder for LocalModel {
 }
 static MODEL: tokio::sync::OnceCell<Arc<LocalModel>> = tokio::sync::OnceCell::const_new();
 
+pub fn current() -> Option<&'static dyn Embedder> {
+    MODEL.get().map(|m| m.as_ref() as &dyn Embedder)
+}
 pub fn cached(dir: &Path) -> bool {
     let path = dir.join("memory-model").join(REV);
     FILES

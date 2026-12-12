@@ -280,6 +280,7 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         .read(|c| Ok(read_rows(c, "a")?[0].anchor.clone()))
         .unwrap();
     let active = turn::Active {
+        vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
@@ -363,6 +364,7 @@ async fn checkpoint_preserves_original_and_scopes_results() {
     .await
     .unwrap();
     let active = turn::Active {
+        vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,

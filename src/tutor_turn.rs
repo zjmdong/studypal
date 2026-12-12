@@ -425,6 +425,11 @@ async fn run_inner(
         let ms = *bridge.thinking.lock().unwrap();
         let bill = bridge.bill.lock().unwrap().clone();
         turn.record(&report, &selection.model.id, ms, bill).await?;
+        if let Some(provider) = &background {
+            if report.status == TurnStatus::Completed {
+                crate::conversations::jobs::completed(turn, provider, &selection.model.id);
+            }
+        }
         if let (Some(plan), Some(provider), Some(ledger)) =
             (plan, background, report.ledgers.last())
         {
