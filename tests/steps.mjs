@@ -167,7 +167,7 @@ export async function stepChecks(evaluate, until, cdp, screenshot) {
   await evaluate("live=false; layout(); models.paint()");
   console.log("Verified the model picker, thinking and tool steps, their history, the slow-reply note and the low-window home page.");
 }
-function handoutPDF(pages) {
+export function handoutPDF(pages) {
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [" + pages.map((_, i) => 4 + i * 2 + " 0 R").join(" ") + "] /Count " + pages.length + " >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
@@ -273,9 +273,9 @@ export async function thinkingChecks(evaluate, until, screenshot) {
   // Little is stored, so nothing has to go. A list is accepted once.
   const twice = await evaluate(`(async () => {
     const plan = await invoke("storage_plan", { limit: 2e9 }), first = await invoke("storage_clean", { token: plan.token });
-    return { plan, first, again: await invoke("storage_clean", { token: plan.token }).catch(planGone) };
+    return { plan, first, again: await invoke("storage_clean", { token: plan.token }).catch((err) => err.code) };
   })()`);
-  assert.deepEqual([twice.plan.enough, twice.plan.bytes, twice.first.count, twice.again], [true, 0, 0, true]);
+  assert.deepEqual([twice.plan.enough, twice.plan.bytes, twice.first.count, twice.again], [true, 0, 0, "plan_expired"]);
   await evaluate("openBoard(null); models.save({effort:'none'})");
   const noted = await ask("请记住：我喜欢先看图，再看公式。");
   console.log("remember", JSON.stringify(noted));

@@ -661,9 +661,8 @@ function renderMessages() {
   syncChildren(log, desired);
   scrollToEnd();
 }
-// The backend puts this line into a question when its attachment is deleted.
-function shownText({ role, text }) {
-  return role === "user" ? text.replace(/(^|\n)附件已删除$/, (_, start) => start + tr("附件已删除")) : text;
+function shownText({ text, attachment_deleted: deleted }) {
+  return deleted ? (text && text + "\n") + tr("附件已删除") : text;
 }
 // A reply's steps come before its text, and may be all it has so far.
 function paintReply(message, { row, body, actions }) {

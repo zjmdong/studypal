@@ -18,11 +18,12 @@ function usageRing(ratio) {
   svg.lastElementChild.setAttribute("stroke-dasharray", Math.min(100, ratio * 100) + " 100");
   return svg;
 }
-// What the backend calls a list it no longer accepts. It keeps one for ten minutes.
-const planGone = (error) => String(error).startsWith("清单已失效");
-const planMinutes = 10;
+// Cleaning refused by the backend. Nothing was deleted: show a new list and ask again.
+const cleanAgain = {
+  plan_expired: "清单已过期，请重新确认。",
+  clean_failed: "刚才没有清理成功，请重新确认。",
+};
 const storageLevels = ["ok", "near", "full"];
-const storageFull = (error) => /storage_full/.test(typeof error === "string" ? error : JSON.stringify(error) || "");
 
 class DiskSpace {
   constructor() {
@@ -91,14 +92,13 @@ class DiskSpace {
     try {
       let done, note = "";
       while (!done) {
-        const plan = await invoke("storage_plan", { limit }), shown = Date.now();
+        const plan = await invoke("storage_plan", { limit });
         if (!(await this.confirm(plan, limit, needed, note))) return false;
         try {
           done = await invoke("storage_clean", { token: plan.token });
         } catch (err) {
-          if (!planGone(err)) throw err;
-          // Nothing was deleted. Show a new list, and delete only after another yes.
-          note = Date.now() - shown > (planMinutes - 0.1) * 60000 ? "清单已过期，请重新确认。" : "刚才没有清理成功，请重新确认。";
+          note = cleanAgain[err?.code];
+          if (!note) throw err;
         }
       }
       toast(tr("已清理 {size}", { size: bytesText(done.bytes) }));

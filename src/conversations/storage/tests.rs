@@ -66,6 +66,41 @@ fn seed(tx: &Transaction<'_>, now: i64) -> DbResult<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn refused_lists_and_failed_cleaning_have_their_own_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let db = tokio::task::spawn_blocking(move || HistoryDb::open(&path))
+        .await
+        .unwrap()
+        .unwrap();
+    let code = |error: CommandError| serde_json::to_value(error).unwrap()["code"].clone();
+    let unknown = confirmed(&db, "unknown".into()).await.unwrap_err();
+    assert_eq!(code(unknown), "plan_expired");
+
+    let tracker = db.storage.clone();
+    let token = db
+        .store
+        .write(move |tx| {
+            let now = 2 * WEEK;
+            seed(tx, now)?;
+            tx.execute_batch(
+                "CREATE TRIGGER stuck BEFORE DELETE ON attachments
+                 BEGIN SELECT raise(ABORT, 'stuck'); END;",
+            )?;
+            let plan = plan(tx, &tracker, Some(10), now)?;
+            Ok(plan["token"].as_str().unwrap().to_owned())
+        })
+        .await
+        .unwrap();
+    let failed = confirmed(&db, token).await.unwrap_err();
+    assert_eq!(code(failed), "clean_failed");
+    assert_eq!(serde_json::to_value(FULL).unwrap()["code"], "storage_full");
+    // Errors that are only shown are still plain strings.
+    let plain = CommandError::from(STORAGE_ERROR);
+    assert_eq!(serde_json::to_value(plain).unwrap(), STORAGE_ERROR);
+}
+
 #[test]
 fn plans_are_read_only_ordered_and_require_a_fresh_single_use_confirmation() {
     let dir = tempfile::tempdir().unwrap();
@@ -94,7 +129,7 @@ fn plans_are_read_only_ordered_and_require_a_fresh_single_use_confirmation() {
                 .get_mut(&expired)
                 .unwrap()
                 .created -= EXPIRY;
-            assert!(consume(tx, &tracker, expired).is_err());
+            assert!(consume(tx, &tracker, expired)?.is_none());
             let result = plan(tx, &tracker, Some(10), now)?;
             let token = result["token"].as_str().unwrap().to_owned();
             assert_eq!(result["enough"], false);
@@ -119,9 +154,9 @@ fn plans_are_read_only_ordered_and_require_a_fresh_single_use_confirmation() {
                 "UPDATE attachments SET last_used_at=? WHERE id='edge'",
                 [now],
             )?;
-            let (deleted, bytes) = consume(tx, &tracker, token.clone())?;
+            let (deleted, bytes) = consume(tx, &tracker, token.clone())?.unwrap();
             assert_eq!((deleted.len(), bytes), (3, 30));
-            assert!(consume(tx, &tracker, token).is_err());
+            assert!(consume(tx, &tracker, token)?.is_none());
             assert_eq!(stats(tx)?.used, 30);
             Ok(())
         })

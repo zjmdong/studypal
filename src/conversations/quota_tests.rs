@@ -117,7 +117,13 @@ async fn one_byte_over_preserves_history_full_allows_text_and_raising_restores_u
     });
     limit(&db, bytes * 2 - 1).await;
     assert!(!db.save(first).await.unwrap());
-    assert!(db.save(question("chat", "q2", &["b"])).await.unwrap());
+    let refused = storage::save_result(&db, question("chat", "q2", &["b"]))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        serde_json::to_value(refused).unwrap()["code"],
+        "storage_full"
+    );
     assert_question(&db, "chat", "q2", &[]);
     assert_question(&db, "chat", "q1", &["a"]);
     assert_usage(&db, 1, bytes);

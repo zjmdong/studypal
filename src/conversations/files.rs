@@ -420,7 +420,14 @@ mod tests {
                             r.get(0)
                         })?;
                     let data: Value = serde_json::from_str(&row).unwrap();
-                    assert_eq!(data["text"], "题目\n附件已删除");
+                    let display = table == "display_messages";
+                    let text = if display {
+                        "题目"
+                    } else {
+                        "题目\n附件已删除"
+                    };
+                    assert_eq!(data["text"], text);
+                    assert_eq!(data["attachment_deleted"] == true, display);
                     assert_eq!(data["attachments"], json!([{"id":"b"}]));
                 }
                 assert!(get(tx, &files, id, ReadMode::Open).is_err());
@@ -691,6 +698,7 @@ mod tests {
                 camera: false,
                 images: vec![],
                 text: text.clone(),
+                ..Default::default()
             };
             let id: String = db
                 .store

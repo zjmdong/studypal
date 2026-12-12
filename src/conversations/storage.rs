@@ -25,7 +25,18 @@ pub(super) const MIGRATION: Migration = Migration {
 const GB: i64 = 1_000_000_000;
 const WEEK: i64 = 7 * 86_400_000;
 const EXPIRY: Duration = Duration::from_secs(600);
-const FULL: &str = "storage_full";
+const FULL: CommandError = CommandError::Coded {
+    code: "storage_full",
+    message: "附件空间不足，文字已保存。",
+};
+const PLAN_EXPIRED: CommandError = CommandError::Coded {
+    code: "plan_expired",
+    message: "清单已失效，请重新确认。",
+};
+const CLEAN_FAILED: CommandError = CommandError::Coded {
+    code: "clean_failed",
+    message: "清理失败，请重新确认。",
+};
 
 fn validate(bytes: i64) -> Cmd<i64> {
     [2, 5, 10, 20, 50]
@@ -490,13 +501,20 @@ pub(super) async fn delete(data: HistoryDb, window: WebviewWindow, ids: Vec<Stri
     cleaned(&data, &window, rows).await
 }
 
-fn consume(tx: &Transaction<'_>, tracker: &Tracker, token: String) -> DbResult<(Removed, i64)> {
+/// None if the list is unknown, already used or too old.
+fn consume(
+    tx: &Transaction<'_>,
+    tracker: &Tracker,
+    token: String,
+) -> DbResult<Option<(Removed, i64)>> {
     let mut state = tracker.state.lock().unwrap();
-    let proposal = state
+    let Some(proposal) = state
         .proposals
         .remove(&token)
         .filter(|p| p.created.elapsed() < EXPIRY)
-        .ok_or_else(invalid)?;
+    else {
+        return Ok(None);
+    };
     let mut ids = vec![];
     let mut bytes = 0;
     {
@@ -519,7 +537,16 @@ fn consume(tx: &Transaction<'_>, tracker: &Tracker, token: String) -> DbResult<(
         }
     }
     drop(state);
-    Ok((removal::remove_many(tx, &ids)?, bytes))
+    Ok(Some((removal::remove_many(tx, &ids)?, bytes)))
+}
+
+async fn confirmed(data: &HistoryDb, token: String) -> Result<(Removed, i64), CommandError> {
+    let tracker = data.storage.clone();
+    data.store
+        .write(move |tx| consume(tx, &tracker, token))
+        .await
+        .map_err(|_| CLEAN_FAILED)?
+        .ok_or(PLAN_EXPIRED)
 }
 
 #[tauri::command]
@@ -527,14 +554,9 @@ pub async fn storage_clean(
     db: State<'_, Database>,
     window: WebviewWindow,
     token: String,
-) -> Cmd<Value> {
+) -> Result<Value, CommandError> {
     let data = db.db().await?;
-    let tracker = data.storage.clone();
-    let (rows, bytes) = data
-        .store
-        .write(move |tx| consume(tx, &tracker, token))
-        .await
-        .map_err(|_| "清单已失效或清理失败，请重新确认。")?;
+    let (rows, bytes) = confirmed(&data, token).await?;
     let count = rows.len();
     cleaned(&data, &window, rows).await?;
     Ok(json!({"count":count,"bytes":bytes}))
@@ -667,10 +689,10 @@ pub(super) fn save(
     Ok(false)
 }
 
-pub(super) async fn save_result(db: &HistoryDb, data: Save) -> Cmd<()> {
+pub(super) async fn save_result(db: &HistoryDb, data: Save) -> Result<(), CommandError> {
     let rejected = db.save(data).await.map_err(|_| STORAGE_ERROR)?;
     if rejected {
-        Err(FULL.into())
+        Err(FULL)
     } else {
         Ok(())
     }

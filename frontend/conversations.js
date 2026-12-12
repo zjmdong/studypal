@@ -101,7 +101,7 @@ function saveChat(chat, live) {
         ...(!state.saved && chat.project_id && { project_id: chat.project_id }),
       } });
     } catch (err) {
-      if (!storageFull(err)) throw err;
+      if (err?.code !== "storage_full") throw err;
       // The text is stored, and so are the photos of a running session. Drop only what the
       // database did not take, so that a later save does not bring it back.
       const rows = await invoke("read_conversation", { id: chat.id });
