@@ -11,7 +11,7 @@ use studypal_harness::{
         fts,
         retrieval::{self, Hit, Query},
         vectors::decode,
-        write::{enabled, key, Change, Fact, Remembered},
+        write::{enabled, key, matching_active, without_request, Change, Fact, Remembered},
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
 };
@@ -234,32 +234,6 @@ pub fn tools(active: &Active, question: &str) -> Vec<Arc<dyn Tool>> {
     list
 }
 
-// Verify the unmodified quote first. Only remove a request at its start,
-// never edit the fact's own punctuation, numbers, or internal spacing.
-fn without_request(text: &str) -> &str {
-    let rest = ["麻烦你", "麻烦", "请"]
-        .into_iter()
-        .find_map(|p| text.strip_prefix(p))
-        .unwrap_or(text)
-        .trim_start();
-    let rest = rest.strip_prefix("帮我").unwrap_or(rest).trim_start();
-    let english = rest
-        .get(..8)
-        .filter(|word| word.eq_ignore_ascii_case("remember"))
-        .map(|_| &rest[8..])
-        .filter(|s| !s.starts_with(|c: char| c.is_ascii_alphabetic()));
-    ["记住", "记一下", "记下"]
-        .into_iter()
-        .find_map(|p| rest.strip_prefix(p))
-        .or(english)
-        .map(|s| {
-            s.trim_start_matches(|c: char| {
-                c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，')
-            })
-        })
-        .unwrap_or(text)
-}
-
 impl MemoryTool {
     async fn run(&self, args: Value) -> anyhow::Result<ToolResult> {
         let active = self.active.clone();
@@ -477,6 +451,16 @@ impl Tool for MemoryTool {
                     }
                     return Ok(None);
                 }
+                // An explicit save after forgetting creates a different row.
+                // Do not let a stale undo create two effective copies.
+                let (scope, text): (String, String) = tx.query_row(
+                    "SELECT scope,text FROM memory_items WHERE id=? AND status='deleted'",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if matching_active(tx, &scope, without_request(&text))?.is_some() {
+                    return Err(invalid());
+                }
                 if tx.execute(
                     "UPDATE memory_items SET status=?,updated_at=?
                      WHERE id=? AND updated_at=? AND status='deleted'",
@@ -485,10 +469,10 @@ impl Tool for MemoryTool {
                 {
                     return Err(invalid());
                 }
-                let (text, bytes): (String, Option<Vec<u8>>) = tx.query_row(
-                    "SELECT text,embedding FROM memory_items WHERE id=?",
+                let bytes: Option<Vec<u8>> = tx.query_row(
+                    "SELECT embedding FROM memory_items WHERE id=?",
                     [&key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| r.get(0),
                 )?;
                 fts::index(tx, "item", &key, &text)?;
                 Ok(bytes.as_deref().and_then(decode))

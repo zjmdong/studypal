@@ -134,10 +134,10 @@ fn suppressed(c: &Connection, fact: &Fact) -> rusqlite::Result<bool> {
     }
     // Scope containment to actual remember calls from the cited turns. A
     // similar note elsewhere must not block a new fact, even in the same chat.
+    // Include confirmations deleted before the background batch could run.
     let mut stmt = c.prepare(
         "SELECT m.text FROM memory_remembered r JOIN memory_items m ON m.id=r.item_id
-         WHERE r.turn_id IN (SELECT value FROM json_each(?))
-           AND m.status IN ('active','pinned')",
+         WHERE r.turn_id IN (SELECT value FROM json_each(?))",
     )?;
     let mut rows = stmt.query([json!(fact.sources).to_string()])?;
     while let Some(r) = rows.next()? {
@@ -147,6 +147,58 @@ fn suppressed(c: &Connection, fact: &Fact) -> rusqlite::Result<bool> {
         }
     }
     Ok(false)
+}
+
+// Verify the unmodified quote first. Only remove a request at its start,
+// never edit the fact's own punctuation, numbers, or internal spacing.
+pub fn without_request(text: &str) -> &str {
+    let rest = ["麻烦你", "麻烦", "请"]
+        .into_iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text)
+        .trim_start();
+    let rest = rest.strip_prefix("帮我").unwrap_or(rest).trim_start();
+    let english = rest
+        .get(..8)
+        .filter(|word| word.eq_ignore_ascii_case("remember"))
+        .map(|_| &rest[8..])
+        .filter(|s| !s.starts_with(|c: char| c.is_ascii_alphabetic()));
+    ["记住", "记一下", "记下"]
+        .into_iter()
+        .find_map(|p| rest.strip_prefix(p))
+        .or(english)
+        .map(|s| {
+            s.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，')
+            })
+        })
+        .unwrap_or(text)
+}
+
+/// H-90 notes may still contain the whole request. Match these without
+/// rewriting old rows or changing their identity, history or embeddings.
+pub fn matching_active(
+    c: &Connection,
+    scope: &str,
+    text: &str,
+) -> rusqlite::Result<Option<String>> {
+    let wanted = key(text);
+    let mut stmt = c.prepare(
+        "SELECT id,text,type FROM memory_items
+         WHERE scope IN (?1,'global') AND status IN ('active','pinned')
+         AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+         ORDER BY scope=?1 DESC, status='pinned' DESC, id",
+    )?;
+    let mut rows = stmt.query(params![scope, now_ms()])?;
+    while let Some(r) = rows.next()? {
+        let old = r.get::<_, String>(1)?;
+        if key(&old) == wanted
+            || (r.get::<_, String>(2)? == "note" && key(without_request(&old)) == wanted)
+        {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
 }
 
 pub enum Remembered {
@@ -173,21 +225,7 @@ impl Change {
         if self.op != "ADD" || wanted.is_empty() || !enabled(tx)? {
             return Ok(None);
         }
-        let mut stmt = tx.prepare(
-            "SELECT id,text FROM memory_items
-             WHERE scope IN (?1,'global') AND status IN ('active','pinned')
-             AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
-             ORDER BY scope=?1 DESC, status='pinned' DESC, id",
-        )?;
-        let mut rows = stmt.query(params![self.scope, now_ms()])?;
-        let mut prior = None;
-        while let Some(r) = rows.next()? {
-            if key(&r.get::<_, String>(1)?) == wanted {
-                prior = Some(r.get::<_, String>(0)?);
-                break;
-            }
-        }
-        drop(rows);
+        let prior = matching_active(tx, &self.scope, &self.fact.text)?;
         let result = if let Some(id) = prior {
             Remembered::Existing(id)
         } else if let Some(id) = self.write(tx)? {
@@ -611,9 +649,12 @@ mod tests {
                     change.fact.text = overlapping.into();
                     assert!(change.apply(tx)?.is_none());
                 }
+                tx.execute("UPDATE memory_items SET status='deleted' WHERE id=?", [&id])?;
+                assert!(change.apply(tx)?.is_none());
                 change.fact.sources = vec!["u".into()];
                 assert!(!suppressed(tx, &change.fact)?);
                 change.fact.sources = vec!["t".into()];
+                tx.execute("UPDATE memory_items SET status='pinned' WHERE id=?", [&id])?;
                 change.fact.text = "英语单词本".into();
                 assert!(!suppressed(tx, &change.fact)?);
                 Ok(())

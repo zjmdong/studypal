@@ -558,10 +558,9 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
     let tools = recall::tools(&active, "请记住：物理考到 95 分");
     let first = tools[1].call(&ctx, json!({"text":goal})).await;
     let old = first.card.unwrap().data["id"].clone();
-    assert!(recall::tools(&active, "请忘掉这个目标")[2]
-        .call(&ctx, json!({"id":old}))
-        .await
-        .is_ok());
+    let forget = recall::tools(&active, "请忘掉这个目标");
+    let removed = forget[2].call(&ctx, json!({"id":old})).await;
+    assert!(removed.is_ok());
 
     for q in [
         "记住：我晚上八点以后不学习",
@@ -576,6 +575,27 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
         assert!(r.is_ok());
         assert_ne!(r.card.unwrap().data["id"], old);
     }
+    assert!(forget[2]
+        .undo(&ctx, &removed.undo_token.unwrap())
+        .await
+        .is_err());
+    db.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at)
+             VALUES('legacy','请记住：我周末看书。','note','[1]',1,1,1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    active.anchor = new_id();
+    let existing = recall::tools(&active, "请记住：我周末看书。")[1]
+        .call(&ctx, json!({"text":"我周末看书"}))
+        .await;
+    assert_eq!(existing.content, "已经记着了：legacy");
+    assert!(existing.undo_token.is_none());
     let mut id = Value::Null;
     for (i, q) in [
         "请记住：我每周六上午复习 2 小时导数。",
@@ -617,6 +637,7 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
                     "物理考到 100 分",
                     goal,
                     "blue notebook",
+                    "请记住：我周末看书。",
                     "我每周六上午复习 2 小时导数。"
                 ]
             );
