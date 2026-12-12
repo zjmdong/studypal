@@ -135,6 +135,7 @@ fn main() {
             conversations::board::set_memory_enabled,
             conversations::board::memory_clear,
             conversations::board::memory_export,
+            conversations::board::memory_save,
             conversations::board::memory_sources,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,

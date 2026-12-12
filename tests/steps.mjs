@@ -263,5 +263,32 @@ export async function thinkingChecks(evaluate, until, screenshot) {
   assert.equal(saved.context.parts.reduce((n, p) => n + p.tokens, 0), saved.context.used);
   for (const t of texts.filter((t) => t.state === "done")) assert.equal(t.read, t.size);
   await screenshot("real-history");
-  console.log("Real DeepSeek: four thinking levels, read_pdf, a missing page, stopping and reading the thinking back passed.");
+  // Both boards with what this chat really left behind.
+  await evaluate("openBoard('files')");
+  await wait("document.querySelector('.file-thumb[data-kind=pdf] img')", "No PDF thumbnail");
+  await screenshot("real-files");
+  const room = await evaluate("invoke('storage_stats')");
+  assert.ok(room.by_kind.pdf > 0 && room.used >= room.by_kind.pdf && room.state === "ok", JSON.stringify(room));
+  assert.ok(await evaluate("!!id('space-meter').querySelector('button')"));
+  // Little is stored, so nothing has to go. A list is accepted once.
+  const twice = await evaluate(`(async () => {
+    const plan = await invoke("storage_plan", { limit: 2e9 }), first = await invoke("storage_clean", { token: plan.token });
+    return { plan, first, again: await invoke("storage_clean", { token: plan.token }).catch(planGone) };
+  })()`);
+  assert.deepEqual([twice.plan.enough, twice.plan.bytes, twice.first.count, twice.again], [true, 0, 0, true]);
+  await evaluate("openBoard(null); models.save({effort:'none'})");
+  const noted = await ask("请记住：我喜欢先看图，再看公式。");
+  console.log("remember", JSON.stringify(noted));
+  await evaluate("openBoard('memory')");
+  await wait("document.querySelector('.memory .link')", "The memory or its source is missing");
+  await delay(900);
+  await screenshot("real-memory");
+  const counted = await evaluate("invoke('memory_stats')");
+  console.log("memory", JSON.stringify(counted), JSON.stringify(await evaluate("invoke('memory_model_state')")));
+  assert.ok(counted.items > 0 && counted.growth.length === 30 && counted.growth.at(-1) === counted.items);
+  for (const [format, name] of [["json", /^StudyPal-memory-.+\.json$/], ["markdown", /^StudyPal-memory-.+\.md$/]])
+    assert.match(await evaluate("invoke('memory_save', { format: " + JSON.stringify(format) + " })"), name);
+  await evaluate("document.querySelector('.memory .link').click()");
+  await wait("board===null && current.id===" + JSON.stringify(chat));
+  console.log("Real DeepSeek: four thinking levels, read_pdf, a missing page, stopping, reading the thinking back, and both boards passed.");
 }

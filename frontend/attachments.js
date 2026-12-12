@@ -111,9 +111,11 @@ function viewFile(item) {
   }
   if (item.text) {
     const pre = document.createElement("pre");
+    // For a PDF the backend sends a note of its own, not text from the file.
+    const pages = /\.pdf$/i.test(item.name) && /^第 1 页预览，共 (\d+) 页$/.exec(item.text);
     pre.textContent = /\.pdf$/i.test(item.name) && item.text.startsWith("本地 PDF 附件编号 ")
       ? tr("PDF 已就绪，发送后可预览")
-      : item.text;
+      : pages ? tr("第 1 页预览，共 {n} 页", { n: pages[1] }) : item.text;
     content.append(pre);
   }
   dialog.show();
@@ -185,13 +187,11 @@ async function importFiles(files) {
   importing++;
   layout();
   try {
+    const adding = [...files].reduce((sum, f) => sum + f.size, 0) + draftFiles.reduce((sum, f) => sum + f.sourceBytes, 0);
+    if (!(await space.room(adding))) return;
     for (const file of files) {
       if (generation !== draftGeneration) break;
       if (draftFiles.length >= 6) throw Error("每条消息最多 6 个附件");
-      const bytes = draftFiles.reduce((sum, f) => sum + f.sourceBytes, file.size);
-      const space = await invoke("storage_check", { bytes });
-      if (!space.ok) throw Error("附件空间不足，请先清理或调大上限");
-      if (generation !== draftGeneration) break;
       const item = await prepareFile(file);
       item.sourceBytes = file.size;
       if (generation !== draftGeneration) break;
@@ -224,7 +224,8 @@ function wireAttachments() {
   ]) {
     id(button).onclick = () => {
       menu.open = false;
-      id(input).click();
+      if (space.full) space.ask();
+      else id(input).click();
     };
   }
   const hasFiles = (e) => e.dataTransfer?.types.includes("Files");

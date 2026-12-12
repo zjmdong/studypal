@@ -284,6 +284,35 @@ pub async fn memory_export(db: State<'_, Database>, format: String) -> Cmd<Strin
     db.db().await?.read(move |c| export(c, &format)).await
 }
 
+/// Writes the export to the Downloads folder and returns the new file's name.
+#[tauri::command]
+pub async fn memory_save(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    format: String,
+) -> Cmd<String> {
+    use std::io::Write;
+    use tauri::Manager;
+    let text = memory_export(db, format.clone()).await?;
+    let folder = match crate::test_mode::data_dir() {
+        Some(folder) => folder,
+        None => app.path().download_dir().map_err(|_| "找不到下载目录")?,
+    };
+    tokio::task::spawn_blocking(move || {
+        let mut file = tempfile::Builder::new()
+            .prefix("StudyPal-memory-")
+            .suffix(if format == "json" { ".json" } else { ".md" })
+            .tempfile_in(folder)
+            .map_err(|_| "导出失败")?;
+        file.write_all(text.as_bytes()).map_err(|_| "导出失败")?;
+        let (_, path) = file.keep().map_err(|_| "导出失败")?;
+        let name = path.file_name().unwrap_or_default();
+        Ok(name.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|_| "导出失败")?
+}
+
 fn sources(c: &Connection, id: &str) -> DbResult<Vec<Value>> {
     let mut q = c.prepare(
         "SELECT s.value,t.seq,t.client_id,c.client_id,c.title

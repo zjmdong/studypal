@@ -404,6 +404,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     assert.equal(await evaluate("id('toggle-gesture').getAttribute('aria-pressed')"), "false");
     assert.equal(await gestureIcon(), pointingOff);
     await click("#menu");
+    await wait("!!document.querySelector('.history-link')", "History did not load");
     await click(".history-link");
     await wait(
       "document.querySelectorAll('.message.assistant').length===3",
