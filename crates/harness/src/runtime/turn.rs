@@ -139,12 +139,7 @@ impl TurnSteps<'_> {
             max_context: cap.recipe.max_context,
         };
         let mut built = ctx
-            .assemble_for(
-                runner.selection,
-                runner.estimator,
-                self.input.kind == Kind::Live,
-                cap.budget.output_tokens,
-            )
+            .assemble_for(runner.selection, runner.estimator, cap.budget.output_tokens)
             .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
         self.ledgers.push(built.ledger);
         let allowed = if runner.selection.tools_with_json {

@@ -1,5 +1,5 @@
 use crate::{
-    cloud::{Attachment, Cloud, Previous, Scene},
+    cloud::{Attachment, Cloud, Scene},
     options::Options,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -45,7 +45,7 @@ pub async fn cancel_text(state: State<'_, TextJobs>, id: u32) -> Result<(), Stri
 pub struct Question {
     pub id: u32,
     pub question: String,
-    pub history: Vec<Previous>,
+    pub conversation_id: String,
     pub speak: bool,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
@@ -55,6 +55,7 @@ pub struct Question {
 pub async fn ask_text(
     app: AppHandle,
     state: State<'_, TextJobs>,
+    db: State<'_, crate::conversations::Database>,
     request: Question,
     events: Channel<Value>,
 ) -> Result<(), String> {
@@ -62,6 +63,7 @@ pub async fn ask_text(
         return Err("请输入 1 至 5000 字的问题".into());
     }
     let client = Cloud::new(request.options).map_err(|e| e.to_string())?;
+    let history = db.history(&request.conversation_id).await?;
     let token = CancellationToken::new();
     {
         let mut lock = state.0.lock().await;
@@ -81,7 +83,8 @@ pub async fn ask_text(
     let ask = crate::tutor_turn::TextQuestion {
         question: &request.question,
         scene: &scene,
-        history: &request.history,
+        history: &history,
+        conversation: &request.conversation_id,
         speak: request.speak,
     };
     let result =

@@ -76,7 +76,7 @@ async fn imports_once_preserving_messages_and_exact_attachment_bytes() {
                 ("conversations", 3),
                 ("turns", 3),
                 ("attachments", 1),
-                ("model_messages", 0),
+                ("model_messages", 3),
             ] {
                 assert_eq!(
                     c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
@@ -226,4 +226,40 @@ fn a_module_that_cannot_register_says_so() {
     let message = error.message();
     assert!(message.starts_with("功能模块登记失败："), "{message}");
     assert_ne!(message, UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn shared_history_keeps_visible_partial_answers_and_only_uploaded_photos() {
+    let (_dir, db) = database().await;
+    let turns = json!([
+        {"role":"user","text":"typed","attachments":[{"id":"photo","camera":false}]},
+        {"role":"assistant","text":"first"},
+        {"role":"user","text":"spoken","attachments":[{"id":"page","camera":true}]},
+        {"role":"assistant","text":"partial"},
+        {"role":"event","text":"end"},
+        {"role":"user","text":"empty"}
+    ]);
+    db.import(
+        vec![chat("a", turns), chat("b", json!([]))],
+        vec![
+            stage(&db, "a", "photo", &["uploaded"]),
+            stage(&db, "a", "page", &["paper"]),
+        ],
+    )
+    .await
+    .unwrap();
+    db.store
+        .read(|conn| {
+            let read = |id| context::history(conn, &db.files, id);
+            assert!(read("b")?.is_empty());
+            let turns = read("a")?;
+            assert_eq!(turns.len(), 2);
+            assert_eq!(turns[0].attachments[0].images, ["uploaded"]);
+            assert!(turns[1].attachments.is_empty());
+            assert_eq!(turns[1].answer, "partial");
+            assert!(read("new")?.is_empty());
+            assert_eq!(read("a")?[0].question, "typed");
+            Ok(())
+        })
+        .unwrap();
 }

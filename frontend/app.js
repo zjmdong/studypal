@@ -129,36 +129,6 @@ function runInOrder(fn) {
   operation = task.catch(() => {});
   return task;
 }
-async function pairs() {
-  const turns = [];
-  let question;
-  for (const message of current.messages) {
-    if (message.role === "user") question = message;
-    if (message.role === "assistant" && question) {
-      turns.push([question, message.text]);
-      question = null;
-    }
-  }
-  const recent = turns.slice(-8);
-  const lastFiles = recent.findLastIndex(
-    ([message]) => message.attachments?.length,
-  );
-  return Promise.all(
-    recent.map(async ([message, answer], index) => {
-      if (index !== lastFiles) return [message.text, answer];
-      const files = await Promise.all(
-        message.attachments.map((ref) => loadFile(ref.id)),
-      );
-      return [
-        message.text,
-        answer,
-        files
-          .filter(Boolean)
-          .map(({ name, text, images }) => ({ name, text, images })),
-      ];
-    }),
-  );
-}
 const chats = new Map(),
   deferredRefresh = new Set(),
   scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -424,7 +394,7 @@ function restartLive(cameraOff = false, micOff = false) {
   activeConfig = JSON.stringify(options);
   const config = {
     options,
-    history: [],
+    conversation_id: current.id,
     ...cameraOptions(prefs),
     microphone: prefs.microphone,
     camera_off: cameraOff,
@@ -440,7 +410,7 @@ function restartLive(cameraOff = false, micOff = false) {
   status("正在连接学习设备…");
   runInOrder(async () => {
     if (session !== tag) return;
-    config.history = await pairs();
+    await historyQueue;
     if (session !== tag) return;
     // Camera preview frames arrive as raw JPEG bytes.
     const frames = new Channel();
@@ -962,6 +932,8 @@ async function submitChat(event) {
     layout();
     try {
       typedQueue.push(files);
+      await historyQueue;
+      if (session !== tag) return;
       await control("text", question, attachments);
       if (session === tag && id("prompt").value.trim() === input) {
         id("prompt").value = "";
@@ -976,7 +948,6 @@ async function submitChat(event) {
     }
     return;
   }
-  const prior = pairs();
   cancelText();
   receipt = performance.now();
   const job = (textJob = ++serial);
@@ -995,7 +966,7 @@ async function submitChat(event) {
     }
   };
   try {
-    const history = await prior;
+    await historyQueue;
     if (prefs.speak) await player.unlock();
     if (textJob !== job) return;
     await invoke("ask_text", {
@@ -1003,7 +974,7 @@ async function submitChat(event) {
         id: job,
         question,
         attachments,
-        history,
+        conversation_id: current.id,
         speak: prefs.speak,
         options: cloudOptions(prefs, settings.keys),
       },
@@ -1092,7 +1063,7 @@ function tutorEvent({ payload: e }) {
       [d.roi, tr("指尖局部.jpg")],
     ]
       .filter(([url]) => url)
-      .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "" }));
+      .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "", camera: true }));
     endpoint = d.endpoint_ms;
     receipt = performance.now();
     return;
