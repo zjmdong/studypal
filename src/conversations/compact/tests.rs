@@ -66,6 +66,7 @@ async fn seed(dir: &TempDir) -> Active {
         files: db.files,
         vectors: db.vectors,
         has_pdf: false,
+        revision: 0,
         chat: "c".into(),
         anchor,
         settings: Default::default(),

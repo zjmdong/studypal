@@ -115,6 +115,9 @@ impl Steps {
         let mut event = json!({"call_id":call_id, "name":name, "title":label, "args":args});
         let mut stored = event.clone();
         stored["type"] = json!("tool");
+        if name == "read_turns" {
+            stored["source"] = input.clone();
+        }
         if name == "read_pdf" {
             stored["attachment"] = json!(key);
             describe(&mut event, file.as_deref());
@@ -206,6 +209,9 @@ fn read(c: &Connection, id: &str) -> DbResult<Vec<Value>> {
          WHERE t.conversation_id=? AND a.client_id=? AND a.kind='pdf'",
     )?;
     for step in &mut results {
+        if let Some(row) = step.as_object_mut() {
+            row.remove("source");
+        }
         if let Some(key) = step.as_object_mut().and_then(|o| o.remove("attachment")) {
             let file = lookup
                 .query_row(params![chat, key.as_str()], |r| r.get::<_, String>(0))

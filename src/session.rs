@@ -184,7 +184,7 @@ pub async fn start_session(
     en: String,
     config: Option<LiveOptions>,
     frames: Channel<InvokeResponseBody>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     let mut lock = state.0.lock().await;
     if let Some(old) = lock.take() {
         old.cancel.cancel();
@@ -312,6 +312,7 @@ pub async fn start_session(
     {
         crate::conversations::turn::warn(&app, &conversation).await?;
     }
+    let save_camera = db.begin_live(conversation.clone()).await?;
     let job = tokio::spawn(async move {
         if let Err(e) = run(
             &app,
@@ -333,6 +334,9 @@ pub async fn start_session(
         } else {
             crate::diag!("session", "stopped");
         }
+        app.state::<crate::conversations::Database>()
+            .end_live(&app)
+            .await;
     });
     *lock = Some(Running {
         conversation,
@@ -341,7 +345,7 @@ pub async fn start_session(
         commands,
         job,
     });
-    Ok(())
+    Ok(json!({"save_camera":save_camera}))
 }
 
 #[tauri::command]

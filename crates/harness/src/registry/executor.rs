@@ -262,7 +262,10 @@ fn safe_identifier(text: &str) -> Option<&str> {
 /// maps attachment_id to the conversation's file name before displaying the preview.
 fn arguments_for_display(call: &ToolCall) -> String {
     let mut safe = json!({});
-    if !matches!(call.name.as_str(), "read_pdf" | "search_memory") {
+    if !matches!(
+        call.name.as_str(),
+        "read_pdf" | "search_memory" | "read_turns"
+    ) {
         return safe.to_string();
     }
     let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
@@ -281,6 +284,12 @@ fn arguments_for_display(call: &ToolCall) -> String {
         }
         if let Some(mode @ ("image" | "text")) = args["mode"].as_str() {
             safe["mode"] = json!(mode);
+        }
+    } else if call.name == "read_turns" {
+        if let Some(id) = args["id"].as_str().and_then(safe_identifier) {
+            safe["id"] = json!(id);
+        } else if let Some(seq) = args["seq"].as_u64() {
+            safe["seq"] = json!(seq);
         }
     } else if let Some(query) = args["query"].as_str().filter(|text| !sensitive(text)) {
         safe["query"] = json!(query.trim().chars().take(80).collect::<String>());

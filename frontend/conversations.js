@@ -77,14 +77,31 @@ function saveChat(chat, live) {
   return historyWork(async () => {
     const changes = [...state.dirty.values()];
     const files = changes.flatMap(c => (c.message.attachments || []).map(ref => fileMemory.get(ref.id)).filter(Boolean));
-    await invoke("save_conversation", { data: {
-      id: chat.id, title: chat.title, named: !!chat.named, updated: chat.updated,
-      live, create: !state.saved, changes, files,
-    } });
+    let refused = false;
+    try {
+      await invoke("save_conversation", { data: {
+        id: chat.id, title: chat.title, named: !!chat.named, updated: chat.updated,
+        live, create: !state.saved, changes, files,
+      } });
+    } catch (error) {
+      if (String(error) !== "storage_full") throw error;
+      // Text was committed. Never reattach a rejected upload on a later caption write.
+      refused = true;
+      const rejected = new Set(files.filter(f => !live || !f.camera).map(f => f.id));
+      const strip = (m) => {
+        if (m.attachments) m.attachments = m.attachments.filter(f => !rejected.has(f.id));
+      };
+      chat.messages.forEach(strip);
+      for (const row of state.dirty.values()) strip(row.message);
+    }
     state.saved = true;
     for (const row of changes) {
       if (state.dirty.get(row.id) === row) state.dirty.delete(row.id);
     }
     for (const file of files) fileMemory.delete(file.id);
+    if (refused) {
+      if (current === chat) renderMessages();
+      throw "附件空间不足，问题文字已保存";
+    }
   });
 }

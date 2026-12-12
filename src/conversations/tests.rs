@@ -18,6 +18,7 @@ fn chat(id: &str, messages: Value) -> Value {
 fn stage(db: &HistoryDb, chat: &str, id: &str, images: &[&str]) -> Staged {
     let token = new_id();
     let file = FileData {
+        camera: false,
         id: id.into(),
         name: "fixture.pdf".into(),
         text: "page 1\r\npage 2".into(),
@@ -285,6 +286,7 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
+        revision: 0,
         chat: "a".into(),
         anchor: anchor.clone(),
         settings: turn::Settings {
@@ -369,6 +371,7 @@ async fn checkpoint_preserves_original_and_scopes_results() {
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
+        revision: 0,
         chat: "A".into(),
         anchor: "1".into(),
         settings: Default::default(),
@@ -454,6 +457,7 @@ async fn memory_tools_require_intent_undo_and_respect_the_switch() {
         files: db.files.clone(),
         vectors: db.vectors.clone(),
         has_pdf: false,
+        revision: 0,
         chat: "test".into(),
         anchor: "s".into(),
         settings: Default::default(),
@@ -541,6 +545,7 @@ async fn tool_bridge_reports_titles_duration_and_safe_previews() {
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
+        revision: 0,
         chat: "a".into(),
         anchor: "question".into(),
         settings: Default::default(),

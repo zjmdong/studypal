@@ -54,6 +54,7 @@ pub async fn prepare_pdf(
         )
         .map_err(|_| STORAGE_ERROR)?;
         Ok(FileData {
+            camera: false,
             id,
             name,
             text,
@@ -107,6 +108,11 @@ pub(super) fn install(
             for (i, text) in file.pages.iter().enumerate() {
                 insert.execute(params![id, i as i64 + 1, text])?;
             }
+            let size = storage::measure(tx, dir, &id, true)?;
+            tx.execute(
+                "UPDATE attachments SET disk_bytes=? WHERE id=?",
+                params![size, id],
+            )?;
         }
     }
     Ok(())
@@ -185,6 +191,17 @@ impl PageSource for Documents {
                 return Err(ToolError::FileMissing);
             }
             file.validate(&pages)?;
+            let id = file.id.clone();
+            active
+                .store
+                .write_blocking(move |tx| {
+                    tx.execute(
+                        "UPDATE attachments SET last_used_at=max(last_used_at+1,?) WHERE id=?",
+                        params![now_ms(), id],
+                    )?;
+                    Ok(())
+                })
+                .map_err(|_| read_failed())?;
             if image {
                 let bytes = fs::read(path).map_err(|error| match error.kind() {
                     std::io::ErrorKind::NotFound => ToolError::FileMissing,

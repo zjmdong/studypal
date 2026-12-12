@@ -16,7 +16,7 @@ use studypal_harness::registry::module::{module_migrations, Module, ModuleRegist
 use studypal_harness::store::{
     new_id, now_ms, Migration, Result as DbResult, Store, StoreError, CORE_MIGRATIONS,
 };
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
 use tempfile::TempDir;
 
 const MIGRATION: Migration = Migration {
@@ -41,14 +41,19 @@ pub mod documents;
 pub mod files;
 pub mod jobs;
 pub mod projects;
+#[cfg(test)]
+mod quota_tests;
 pub mod recall;
+mod removal;
 pub mod stats;
 pub mod steps;
+pub mod storage;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
 struct HistoryDb {
+    storage: Arc<storage::Tracker>,
     vectors: modules::memory::vectors::Index,
     store: Store,
     files: PathBuf,
@@ -154,12 +159,14 @@ fn default_project(tx: &Transaction<'_>) -> DbResult<String> {
     Ok(id)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct FileData {
     id: String,
     name: String,
     text: String,
     images: Vec<String>,
+    #[serde(default)]
+    camera: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,7 +176,7 @@ pub struct Staged {
     token: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Change {
     id: String,
     anchor: String,
@@ -225,12 +232,12 @@ fn file_path(dir: &Path, token: &str) -> DbResult<PathBuf> {
 // The managed files contain the original materialized attachment object, including
 // every PDF page's exact data URL. SQLite stores just its path and metadata.
 fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> DbResult<()> {
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachments WHERE turn_id=? AND client_id=?)",
-        params![turn, file.id],
-        |r| r.get(0),
-    )?;
-    if exists {
+    if tx.execute(
+        "UPDATE attachments SET last_used_at=max(last_used_at+1,?)
+         WHERE turn_id=? AND client_id=?",
+        params![now_ms(), turn, file.id],
+    )? != 0
+    {
         return Ok(());
     }
     let id = new_id();
@@ -247,8 +254,25 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
         .and_then(|s| s.split_once(';'))
         .map(|(m, _)| m)
         .unwrap_or("text/plain");
-    tx.execute("INSERT INTO attachments(id,turn_id,kind,mime,path,description,client_id) VALUES(?1,?2,'desktop_file',?3,?4,?5,?6)",
-        params![id,turn,mime,path.file_name().unwrap().to_str(),file.name,file.id])?;
+    let bytes = output.get_ref().metadata()?.len() as i64;
+    let origin = if file.camera { "camera" } else { "upload" };
+    tx.execute(
+        "INSERT INTO attachments(
+             id,turn_id,kind,mime,path,description,client_id,origin,disk_bytes,last_used_at
+         )
+         SELECT ?1,id,'desktop_file',?3,?4,?5,?6,?7,?8,started_at
+         FROM turns WHERE id=?2",
+        params![
+            id,
+            turn,
+            mime,
+            path.file_name().unwrap().to_str(),
+            file.name,
+            file.id,
+            origin,
+            bytes
+        ],
+    )?;
     Ok(())
 }
 
@@ -268,6 +292,7 @@ fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+        files::reap_preview(&entry, name);
         if name
             .strip_prefix("history-")
             .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pdf")))
@@ -301,6 +326,8 @@ impl HistoryDb {
         migrations.push(documents::MIGRATION);
         migrations.push(compact::MIGRATION);
         migrations.push(steps::MIGRATION);
+        migrations.push(storage::MIGRATION);
+        migrations.push(removal::MIGRATION);
         migrations.push(compact::NOTICE_MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
@@ -319,6 +346,7 @@ impl HistoryDb {
             Default::default()
         };
         Ok(Self {
+            storage: Default::default(),
             vectors: Arc::new(std::sync::RwLock::new(vectors)),
             store,
             files,
@@ -352,20 +380,18 @@ impl HistoryDb {
         self.store.write(move |tx| sweep(tx, &dir)).await
     }
 
-    async fn save(&self, data: Save) -> DbResult<()> {
+    async fn save(&self, data: Save) -> DbResult<bool> {
+        if !data.files.is_empty() {
+            storage::backfill(self).await.map_err(|_| invalid())?;
+        }
         let staging = self.staging.clone();
         let dir = self.files.clone();
+        let tracker = self.storage.clone();
         let result = self
             .store
-            .write(move |tx| {
-                let project = default_project(tx)?;
-                let files: Vec<_> = data.files.iter().map(|f| f.id.clone()).collect();
-                let chat = data.id.clone();
-                write_chat(tx, &project, &dir, data)?;
-                documents::install(tx, staging.path(), &dir, &chat, &files)
-            })
+            .write(move |tx| storage::save(tx, &dir, staging.path(), &tracker, data))
             .await;
-        if result.is_err() {
+        if !matches!(result, Ok(false)) {
             self.clean().await?;
         }
         result
@@ -516,11 +542,11 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         params![chat, data.title, data.live, data.updated],
     )?;
     let mut files: HashMap<_, _> = data.files.into_iter().map(|f| (f.id.clone(), f)).collect();
-    for c in data.changes {
+    for mut c in data.changes {
         if !valid_message(&c.message) || c.id.is_empty() || c.anchor.is_empty() {
             return Err(invalid());
         }
-        let role = c.message["role"].as_str().unwrap();
+
         tx.execute(
             "INSERT INTO turns(id,conversation_id,seq,started_at,capability,client_id)
             SELECT ?1,?2,coalesce(max(seq),0)+1,?3,'tutor',?4 FROM turns WHERE conversation_id=?2
@@ -532,16 +558,38 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
             params![chat, c.anchor],
             |r| r.get(0),
         )?;
-        tx.execute("INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
-            VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
-            params![new_id(),turn,role,c.message.to_string(),data.updated,c.id])?;
-        if matches!(role, "user" | "assistant") {
-            // Keep exactly the caption that reached the student, even on interruption.
-            tx.execute("INSERT INTO model_messages(id,turn_id,seq,role,content_json)
-              VALUES(?1,?2,?3,?4,?5) ON CONFLICT(turn_id,seq) DO UPDATE SET
-              content_json=json_patch(model_messages.content_json,excluded.content_json)",
-              params![new_id(),turn,i32::from(role=="assistant"),role,
-                serde_json::json!({"text":c.message["text"],"attachments":c.message["attachments"]}).to_string()])?;
+        let redacted = removal::filter_late(tx, &turn, &mut c.message)?;
+        let role = c.message["role"].as_str().unwrap();
+        tx.execute(
+            "INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
+             VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
+            params![
+                new_id(),
+                turn,
+                role,
+                c.message.to_string(),
+                data.updated,
+                c.id
+            ],
+        )?;
+        if !redacted && matches!(role, "user" | "assistant") {
+            let content = serde_json::json!({
+                "text":c.message["text"], "attachments":c.message["attachments"]
+            });
+            tx.execute(
+                "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(turn_id,seq) DO UPDATE SET
+                     content_json=json_patch(model_messages.content_json,excluded.content_json)",
+                params![
+                    new_id(),
+                    turn,
+                    i32::from(role == "assistant"),
+                    role,
+                    content.to_string()
+                ],
+            )?;
         }
         if role == "assistant" {
             tx.execute(
@@ -550,8 +598,12 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
             )?;
         }
         if let Some(refs) = c.message["attachments"].as_array() {
-            for key in refs.iter().filter_map(|r| r["id"].as_str()) {
-                if let Some(file) = files.remove(key) {
+            for item in refs {
+                let Some(key) = item["id"].as_str() else {
+                    continue;
+                };
+                if let Some(mut file) = files.remove(key) {
+                    file.camera |= item["camera"] == true;
                     save_file(tx, dir, &turn, &file)?;
                 }
             }
@@ -652,13 +704,14 @@ pub async fn save_conversation(
     data: Save,
 ) -> Cmd<()> {
     let id = data.id.clone();
-    db.db()
-        .await?
-        .save(data)
-        .await
-        .map_err(|_| STORAGE_ERROR.to_string())?;
+    let data_db = db.db().await?;
+    let has_files = !data.files.is_empty();
+    let result = storage::save_result(&data_db, data).await;
+    if has_files {
+        data_db.report_space(window.app_handle()).await;
+    }
     notify(&window, &id, "save");
-    Ok(())
+    result
 }
 
 #[tauri::command]
@@ -689,6 +742,7 @@ pub async fn delete_conversation(
         .delete(id.clone())
         .await
         .map_err(|_| STORAGE_ERROR.to_string())?;
+    db.db().await?.report_space(window.app_handle()).await;
     notify(&window, &id, "delete");
     Ok(())
 }
@@ -709,10 +763,20 @@ pub async fn read_attachment(
     db: State<'_, Database>,
     chat: String,
     id: String,
+    thumbnail: Option<bool>,
 ) -> Cmd<Option<FileData>> {
     let db = db.db().await?;
     let dir = db.files.clone();
-    db.read(move |conn| load_file(conn, &dir, &chat, &id)).await
+    let (owner, key) = (chat.clone(), id.clone());
+    let file = db
+        .read(move |conn| load_file(conn, &dir, &chat, &id))
+        .await?;
+    if file.is_some() && thumbnail != Some(true) {
+        storage::used_by(&db.store, owner, Some(key), None)
+            .await
+            .map_err(|_| STORAGE_ERROR)?;
+    }
+    Ok(file)
 }
 
 #[cfg(test)]

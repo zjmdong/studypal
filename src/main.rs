@@ -61,6 +61,7 @@ fn main() {
     let init_store = |app: &mut tauri::App| {
         app.manage(conversations::Database::open(app.path().app_data_dir()));
         app.manage(embedding::Downloads::default());
+        tauri::async_runtime::spawn(conversations::storage::startup(app.handle().clone()));
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
             let _ = embedding::sync(&handle, false).await;
@@ -116,6 +117,14 @@ fn main() {
             conversations::files::open_file,
             conversations::files::file_thumbnail,
             conversations::files::delete_file,
+            conversations::files::delete_files,
+            conversations::files::open_in_system,
+            conversations::files::camera_sessions,
+            conversations::storage::storage_stats,
+            conversations::storage::storage_check,
+            conversations::storage::set_storage_limit,
+            conversations::storage::storage_plan,
+            conversations::storage::storage_clean,
             conversations::board::memory_list,
             conversations::board::memory_update,
             conversations::board::memory_pin,

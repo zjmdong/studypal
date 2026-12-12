@@ -77,6 +77,7 @@ impl Checkpoint {
 #[derive(Clone)]
 pub(super) struct Destination {
     store: Store,
+    revision: i64,
     chat: String,
     anchor: String,
     notify: Notify,
@@ -86,6 +87,7 @@ impl Destination {
     pub(super) fn new(active: &Active, notify: Notify) -> Self {
         Self {
             store: active.store.clone(),
+            revision: active.revision,
             chat: active.chat.clone(),
             anchor: active.anchor.clone(),
             notify,
@@ -147,6 +149,7 @@ impl Progress {
             event["ms"] = json!(self.started.elapsed().as_millis() as u64);
             let chat = self.dest.chat.clone();
             let current = self.dest.anchor.clone();
+            let revision = self.dest.revision;
             let context = after.to_string();
             let row = event.clone();
             let wrote = self
@@ -155,8 +158,9 @@ impl Progress {
                 .write(move |tx| {
                     let Some(id) = tx
                         .query_row(
-                            "SELECT id FROM conversations WHERE client_id = ? AND deleted = 0",
-                            [chat],
+                            "SELECT id FROM conversations
+                             WHERE client_id=? AND deleted=0 AND attachment_revision=?",
+                            params![chat, revision],
                             |r| r.get::<_, String>(0),
                         )
                         .optional()?

@@ -24,13 +24,7 @@ impl Database {
 }
 
 fn camera(file: &Value) -> bool {
-    file["camera"].as_bool().unwrap_or_else(|| {
-        // Older versions used localized generated names and had no origin flag.
-        matches!(
-            file["name"].as_str(),
-            Some("本轮纸面.jpg" | "指尖局部.jpg" | "Worksheet.jpg" | "Fingertip crop.jpg")
-        )
-    })
+    file["camera"] == true
 }
 
 pub(super) fn history(conn: &Connection, dir: &Path, id: &str) -> DbResult<Vec<AnsweredTurn>> {
