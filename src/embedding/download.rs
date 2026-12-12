@@ -3,12 +3,8 @@ use super::{checksum, verified, FILES, REV};
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-    time::Duration,
-};
+use std::{fs, io, path::Path, time::Duration};
+use tokio::io::AsyncWriteExt;
 
 const SOURCES: [&str; 2] = ["https://hf-mirror.com", "https://huggingface.co"];
 
@@ -18,14 +14,17 @@ struct Artifact {
     hash: &'static str,
 }
 
-pub(super) async fn fetch(dir: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let client = Client::builder()
+fn download_client() -> reqwest::ClientBuilder {
+    // Keep slow downloads alive as long as data keeps arriving.
+    Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
-        .timeout(Duration::from_secs(600))
-        .build()?;
+}
+
+pub(super) async fn fetch(dir: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let client = download_client().build()?;
     let mut complete = 0;
     for (remote, size, hash) in FILES {
         let file = Artifact { remote, size, hash };
@@ -61,7 +60,9 @@ impl Artifact {
                 self.remote
             );
             let result = self
-                .transfer(client, &url, &path, &progress, fs::File::write_all)
+                .transfer(client, &url, &path, &progress, async |f, data| {
+                    f.write_all(data).await
+                })
                 .await;
             match result {
                 Ok(()) => return Ok(()),
@@ -79,18 +80,19 @@ impl Artifact {
         url: &str,
         path: &Path,
         progress: &impl Fn(u64),
-        write: impl Fn(&mut fs::File, &[u8]) -> io::Result<()>,
+        write: impl AsyncFn(&mut tokio::fs::File, &[u8]) -> io::Result<()>,
     ) -> Result<()> {
         let mut response = client.get(url).send().await?.error_for_status()?;
         // Dropping this future on cancellation also drops and unlinks the staging file.
-        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        let (file, tmp) = tempfile::NamedTempFile::new_in(path.parent().unwrap())?.into_parts();
+        let mut file = tokio::fs::File::from_std(file);
         let mut written = 0;
         let mut next = 1;
         let mut digest = Sha256::new();
         while let Some(chunk) = response.chunk().await? {
             written += chunk.len() as u64;
             ensure!(written <= self.size, "oversized model file");
-            write(tmp.as_file_mut(), &chunk)?;
+            write(&mut file, &chunk).await?;
             digest.update(&chunk);
             if written >= next && written < self.size {
                 progress(written);
@@ -99,7 +101,9 @@ impl Artifact {
         }
         ensure!(written == self.size, "truncated model file");
         ensure!(checksum(digest) == self.hash, "model checksum mismatch");
-        tmp.as_file().sync_all()?;
+        file.flush().await?;
+        file.sync_all().await?;
+        drop(file);
         tmp.persist(path).map_err(|e| e.error)?;
         Ok(())
     }
@@ -123,9 +127,9 @@ mod tests {
     const OFFLINE: &str = "503 Unavailable\r\nContent-Length: 0\r\n\r\n";
 
     fn client() -> Client {
-        Client::builder()
+        download_client()
+            .https_only(false)
             .no_proxy()
-            .timeout(Duration::from_secs(5))
             .build()
             .unwrap()
     }
@@ -194,6 +198,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn steady_download_outlives_ten_minutes() {
+        use tokio::time;
+        let artifact = Artifact {
+            remote: "model.bin",
+            size: 32,
+            hash: "c62e4615bd39e222572f3a1bf7c2132ea1e65b17ec805047bd6b2842c593493f",
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(artifact.remote);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let received = tokio::sync::Notify::new();
+        let serve = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            while stream.read_line(&mut line).await.unwrap() > 0 && line != "\r\n" {
+                line.clear();
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\nx")
+                .await
+                .unwrap();
+            for _ in 1..artifact.size {
+                received.notified().await;
+                // Advance only between chunks. Real socket and disk I/O need a running clock.
+                time::pause();
+                time::advance(Duration::from_secs(20)).await;
+                time::resume();
+                stream.write_all(b"x").await.unwrap();
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let client = client();
+        let start = time::Instant::now();
+        let download = artifact.transfer(&client, &url, &path, &|_| {}, async |f, data| {
+            f.write_all(data).await?;
+            received.notify_one();
+            Ok(())
+        });
+        tokio::try_join!(serve, download).unwrap();
+        assert!(start.elapsed() > Duration::from_secs(600));
+        assert_eq!(fs::read(path).unwrap(), [b'x'; 32]);
+    }
+
+    #[tokio::test]
+    async fn stalled_response_still_times_out_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = Mock::new("200 OK\r\nContent-Length: 3\r\n\r\na", GOOD).await;
+        let client = download_client()
+            .https_only(false)
+            .no_proxy()
+            .read_timeout(Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let path = dir.path().join("model.bin");
+        let err = FILE
+            .transfer(&client, &server.mirror, &path, &|_| {}, async |f, data| {
+                f.write_all(data).await
+            })
+            .await
+            .unwrap_err();
+        assert!(err.downcast::<reqwest::Error>().unwrap().is_timeout());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
     async fn only_mirror_available_and_valid_cache_reused() {
         let dir = tempfile::tempdir().unwrap();
         let server = Mock::new(GOOD, OFFLINE).await;
@@ -256,10 +327,17 @@ mod tests {
         let server = Mock::new(GOOD, OFFLINE).await;
         let path = dir.path().join("model.bin");
         let err = FILE
-            .transfer(&client(), &server.mirror, &path, &|_| {}, |f, data| {
-                f.write_all(&data[..1])?;
-                Err(io::ErrorKind::StorageFull.into())
-            })
+            .transfer(
+                &client(),
+                &server.mirror,
+                &path,
+                &|_| {},
+                async |f, data| {
+                    f.write_all(&data[..1]).await?;
+                    f.flush().await?;
+                    Err(io::ErrorKind::StorageFull.into())
+                },
+            )
             .await
             .unwrap_err();
         assert_eq!(
