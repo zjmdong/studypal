@@ -60,6 +60,11 @@ fn main() {
     let builder = tauri::Builder::default();
     let init_store = |app: &mut tauri::App| {
         app.manage(conversations::Database::open(app.path().app_data_dir()));
+        app.manage(embedding::Downloads::default());
+        let handle = app.handle().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = embedding::sync(&handle, false).await;
+        });
         Ok(())
     };
     let builder = builder.setup(init_store);
@@ -100,6 +105,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             embedding::prepare_memory_model,
+            embedding::memory_model_state,
             conversations::jobs::memory_finish,
             conversations::projects::projects_list,
             conversations::projects::project_create,
