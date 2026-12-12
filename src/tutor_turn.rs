@@ -294,6 +294,21 @@ pub async fn run(
             .register(Arc::new(tool))
             .map_err(|e| e.to_string())?;
     }
+    if selection.tools_with_json
+        && (options.turn.as_ref().is_some_and(|t| t.has_pdf)
+            || input
+                .scene
+                .attachments
+                .iter()
+                .any(|f| f.text.contains("用 read_pdf 读取")))
+    {
+        let source = crate::conversations::documents::Documents(options.turn.clone());
+        executor
+            .register(Arc::new(studypal_harness::pdf::ReadPdf::new(Arc::new(
+                source,
+            ))))
+            .map_err(|e| e.to_string())?;
+    }
     let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
         notify,
@@ -336,7 +351,11 @@ pub async fn run(
             audio: &*audio,
         }),
     };
-    let capability = tutor::capability();
+    let mut capability = tutor::capability();
+    if matches!(input.kind, Kind::Text) {
+        capability.budget.tools.tool_rounds = 20;
+        capability.budget.tools.tool_time = std::time::Duration::from_secs(120);
+    }
     let report = runner
         .run(
             &capability,

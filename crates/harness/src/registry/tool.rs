@@ -111,6 +111,8 @@ impl ToolError {
 pub struct ToolResult {
     /// For the model. The executor truncates it to the spec's `result_limit`.
     pub content: String,
+    /// Images follow the entire tool response group in a user message.
+    pub images: Vec<String>,
     /// For the student, beside the answer.
     pub card: Option<Card>,
     /// Pass to [`Executor::undo`](super::executor::Executor::undo) to reverse a write.

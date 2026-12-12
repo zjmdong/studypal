@@ -35,6 +35,7 @@ const MIGRATION: Migration = Migration {
 };
 
 mod context;
+pub mod documents;
 pub mod stats;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
@@ -239,7 +240,10 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
 // therefore leaves only recoverable, unreferenced files.
 fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
     tx.execute("DELETE FROM attachments WHERE 0", [])?; // Reserve the writer across processes before enumerating files.
-    let mut q = tx.prepare("SELECT path FROM attachments WHERE kind='desktop_file'")?;
+    let mut q = tx.prepare(
+        "SELECT path FROM attachments WHERE kind IN ('desktop_file','pdf')
+        UNION ALL SELECT 'history-'||id||'.pdf' FROM attachments WHERE kind='pdf'",
+    )?;
     let keep = q
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<HashSet<_>>>()?;
@@ -249,7 +253,7 @@ fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
         let Some(name) = name.to_str() else { continue };
         if name
             .strip_prefix("history-")
-            .and_then(|s| s.strip_suffix(".json"))
+            .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pdf")))
             .and_then(|s| uuid::Uuid::parse_str(s).ok())
             .is_some()
             && !keep.contains(name)
@@ -277,6 +281,7 @@ impl HistoryDb {
         migrations.push(context::MIGRATION);
         migrations.push(turn::MIGRATION);
         migrations.push(stats::MIGRATION);
+        migrations.push(documents::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -313,12 +318,16 @@ impl HistoryDb {
     }
 
     async fn save(&self, data: Save) -> DbResult<()> {
+        let staging = self.staging.clone();
         let dir = self.files.clone();
         let result = self
             .store
             .write(move |tx| {
                 let project = default_project(tx)?;
-                write_chat(tx, &project, &dir, data)
+                let files: Vec<_> = data.files.iter().map(|f| f.id.clone()).collect();
+                let chat = data.id.clone();
+                write_chat(tx, &project, &dir, data)?;
+                documents::install(tx, staging.path(), &dir, &chat, &files)
             })
             .await;
         if result.is_err() {
@@ -648,7 +657,7 @@ pub async fn delete_conversation(
 
 fn load_file(conn: &Connection, dir: &Path, chat: &str, id: &str) -> DbResult<Option<FileData>> {
     let file:Option<String>=conn.query_row("SELECT a.id FROM attachments a JOIN turns t ON a.turn_id=t.id
-        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind='desktop_file' LIMIT 1",
+        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind IN ('desktop_file','pdf') LIMIT 1",
         params![chat,id],|r|r.get(0)).optional()?;
     file.map(|id| {
         let file = fs::File::open(file_path(dir, &id)?)?;

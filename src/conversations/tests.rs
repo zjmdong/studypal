@@ -281,6 +281,8 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         .unwrap();
     let active = turn::Active {
         store: db.store.clone(),
+        files: db.files.clone(),
+        has_pdf: false,
         chat: "a".into(),
         anchor: anchor.clone(),
         settings: turn::Settings {
