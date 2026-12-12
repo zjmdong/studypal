@@ -37,6 +37,10 @@ const iconPaths = {
   "volume-off": "M3 3l18 18M3 9h4l5 5v5l-5-4H3Zm6.5-2.5L12 5v4m4 0q2 2 1.5 4m.5-7q4.5 4.5 2.3 9.5",
   eye: "M2 12q10-14 20 0-10 14-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   check: "m4 12 5 5L20 6",
+  bookmark: "M6 3h12v18l-6-4.5L6 21Z",
+  down: "m6 9 6 6 6-6",
+  minus: "M5 12h14",
+  restore: "M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5",
 };
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -53,6 +57,61 @@ document.querySelectorAll("[data-icon]").forEach((node) => {
   if (node.slot) svg.slot = node.slot;
   node.replaceWith(svg);
 });
+
+// Make `nodes` the children of `parent`, leaving the ones already in place alone.
+function syncChildren(parent, nodes) {
+  nodes.forEach((node, index) => {
+    const existing = parent.children[index];
+    if (existing !== node) parent.insertBefore(node, existing || null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild.remove();
+}
+// Build an element: `class` and `text`, on… handlers, then attributes. Empty children are skipped.
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node[key] = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...kids.flat().filter((kid) => kid || kid === 0));
+  return node;
+}
+function iconButton(glyph, label, onclick) {
+  const button = el("md-icon-button", { class: "icon-btn", "aria-label": label, title: label, onclick }, icon(glyph));
+  button.type = "button";
+  return button;
+}
+function textButton(kind, label, onclick) {
+  const button = el("md-" + kind + "-button", { onclick }, label);
+  button.type = "button";
+  return button;
+}
+// A small panel above its button. Native popovers close on Escape or an outside click.
+function showPop(pop, anchor, align = "start") {
+  pop.showPopover();
+  const a = anchor.getBoundingClientRect(), box = pop.getBoundingClientRect(), edge = 12;
+  const x = align === "end" ? a.right - box.width : a.left;
+  pop.style.left = Math.max(edge, Math.min(x, innerWidth - box.width - edge)) + "px";
+  pop.style.top = Math.max(edge, a.top - box.height - 8) + "px";
+}
+// The press that closes an open panel must not open it again on release.
+function popOn(trigger, pop, open) {
+  let closedAt = -Infinity;
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-expanded", "false");
+  pop.addEventListener("beforetoggle", (e) => {
+    if (e.target !== pop) return;
+    if (e.newState === "closed") closedAt = performance.now();
+    trigger.setAttribute("aria-expanded", String(e.newState === "open"));
+  });
+  trigger.onclick = () => {
+    if (performance.now() - closedAt > 250) open();
+  };
+  addEventListener("resize", () => pop.hidePopover());
+}
 
 function materialOption(label, value) {
   const option = document.createElement("md-select-option");

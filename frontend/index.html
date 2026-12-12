@@ -21,6 +21,8 @@
     <script defer src="wake-training.js"></script>
     <script defer src="settings.js"></script>
     <script defer src="composer.js"></script>
+    <script defer src="steps.js"></script>
+    <script defer src="models.js"></script>
     <script defer src="panes.js"></script>
     <script defer src="updates.js"></script>
     <script defer src="developer.js"></script>
@@ -234,6 +236,7 @@
             tabindex="0"
           ></div>
           <div class="compose-area">
+            <div class="compose-note" hidden id="slow-note" role="status"></div>
             <form class="composer" id="compose">
               <canvas aria-hidden="true" id="edge-light"></canvas>
               <div id="compose-fields">
@@ -289,6 +292,7 @@
                   >
                     <i data-icon="plus"></i>
                   </md-icon-button>
+                  <button class="pick" hidden id="model-pick" type="button"></button>
                   <md-icon-button
                     aria-label="开始学习"
                     id="start-live"
@@ -360,6 +364,9 @@
           </div>
         </section>
       </main>
+    </div>
+    <div class="sheet-pop" id="picker" popover role="dialog">
+      <div class="sheet-pop" id="model-list" popover role="menu"></div>
     </div>
     <md-dialog aria-labelledby="settings-title" id="settings">
       <div class="settings-shell" slot="content">
