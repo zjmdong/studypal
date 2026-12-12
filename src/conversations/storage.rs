@@ -23,6 +23,9 @@ pub(super) const MIGRATION: Migration = Migration {
           WHERE kind IN ('desktop_file','pdf');",
 };
 const GB: i64 = 1_000_000_000;
+// As with GB, use decimal MB. A smaller gap rarely fits another study photo.
+// Report it as full for both events and snapshots, without charging extra bytes.
+const FULL_RESERVE: i64 = 1_000_000;
 const WEEK: i64 = 7 * 86_400_000;
 const EXPIRY: Duration = Duration::from_secs(600);
 const FULL: CommandError = CommandError::Coded {
@@ -65,7 +68,7 @@ pub struct Stats {
 impl Stats {
     fn new(limit: i64, by_kind: Breakdown) -> Self {
         let used = by_kind.camera + by_kind.image + by_kind.pdf + by_kind.text;
-        let state = if used >= limit {
+        let state = if limit.saturating_sub(used) < FULL_RESERVE {
             "full"
         } else if used * 10 >= limit * 9 {
             "near"

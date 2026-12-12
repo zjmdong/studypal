@@ -14,7 +14,8 @@ fn frame(chat: &str, key: &str) -> Save {
         }],
         "files":[{
             "id":key, "name":"page.jpg", "camera":true,
-            "text":"", "images":["data:image/jpeg;base64,YQ=="]
+            // One frame must fit when empty even with the 1 MB full threshold.
+            "text":"", "images":[format!("data:image/jpeg;base64,{}", "YWFh".repeat(250_000))]
         }]
     }))
     .unwrap()

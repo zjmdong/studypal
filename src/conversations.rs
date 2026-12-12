@@ -40,6 +40,7 @@ mod context;
 pub mod documents;
 pub mod files;
 pub mod jobs;
+mod legacy;
 pub mod memory_stats;
 pub mod projects;
 #[cfg(test)]
@@ -372,6 +373,7 @@ impl HistoryDb {
         migrations.push(removal::MIGRATION);
         migrations.push(compact::NOTICE_MIGRATION);
         migrations.push(stats::BACKGROUND);
+        migrations.push(legacy::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -381,6 +383,7 @@ impl HistoryDb {
         let clean = files.clone();
         store.write_blocking(move |tx| {
             default_project(tx)?;
+            legacy::repair(tx, &clean)?;
             sweep(tx, &clean)
         })?;
         let vectors = if registry.modules().any(|m| m.id == "memory") {

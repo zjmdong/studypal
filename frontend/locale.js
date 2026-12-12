@@ -721,6 +721,7 @@ function tr(key, values) {
     : text;
 }
 function uiError(error) {
+  if (error && typeof error === "object" && typeof error.message === "string") error = error.message;
   const text = String(error);
   if (uiLanguage !== "en") return text;
   const doubaoError = /^豆包语音(识别|合成)失败（(.+)）$/.exec(text);

@@ -103,8 +103,10 @@ impl ToolError {
             | ToolError::Failed(m) => m.as_str().into(),
             Self::BadPages(m) => (*m).into(),
             Self::TooManyPages { max } => format!("每次最多 {max} 页，请分批读取").into(),
-            // Keep existing PDF tool responses on the wire. Only the UI needs more detail.
-            Self::FileMissing | Self::PageOutOfRange { .. } => "找不到此附件或所选页面".into(),
+            Self::FileMissing => "找不到这个附件，请重新添加。".into(),
+            Self::PageOutOfRange { page, total } => {
+                format!("这份 PDF 共 {total} 页，没有第 {page} 页。").into()
+            }
         }
     }
 

@@ -22,8 +22,26 @@ fn download_client() -> reqwest::ClientBuilder {
         .read_timeout(Duration::from_secs(30))
 }
 
+// The model downloader owns this version directory and runs one job at a time.
+// A hard exit bypasses NamedTempFile's cleanup. Never descend or follow links.
+async fn prepare_directory(dir: &Path) -> io::Result<()> {
+    tokio::fs::create_dir_all(dir).await?;
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_name().as_encoded_bytes().starts_with(b".tmp")
+            && entry.file_type().await?.is_file()
+        {
+            match tokio::fs::remove_file(entry.path()).await {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn fetch(dir: &Path, progress: impl Fn(u64) + Send + Sync) -> Result<()> {
-    fs::create_dir_all(dir)?;
+    prepare_directory(dir).await?;
     let client = download_client().build()?;
     let mut complete = 0;
     for (remote, size, hash) in FILES {
@@ -262,6 +280,38 @@ mod tests {
             .unwrap_err();
         assert!(err.downcast::<reqwest::Error>().unwrap().is_timeout());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn download_cleans_only_stale_temp_files_in_the_current_version() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(REV);
+        let nested = dir.join(".tmp-dir");
+        fs::create_dir_all(&nested).unwrap();
+        let stale = dir.join(".tmp4PNDTf");
+        fs::write(&stale, b"partial").unwrap();
+        let keep = [
+            root.path().join(".tmp-outside"),
+            nested.join(".tmp-child"),
+            dir.join("tokenizer.json"),
+            dir.join("model.tmp"),
+        ];
+        for path in &keep {
+            fs::write(path, b"keep").unwrap();
+        }
+        let server = Mock::new(GOOD, OFFLINE).await;
+        prepare_directory(&dir).await.unwrap();
+        server.fetch(&dir, |_| {}).await.unwrap();
+        assert!(!stale.exists());
+        for path in keep {
+            assert_eq!(fs::read(path).unwrap(), b"keep");
+        }
+        fs::write(&stale, b"another partial").unwrap();
+        prepare_directory(&dir).await.unwrap();
+        server.fetch(&dir, |_| {}).await.unwrap();
+        assert!(!stale.exists());
+        server.check(&["mirror"]);
+        assert_eq!(fs::read(dir.join("model.bin")).unwrap(), b"abc");
     }
 
     #[tokio::test]

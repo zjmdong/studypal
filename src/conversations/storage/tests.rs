@@ -10,15 +10,15 @@ fn exact_limits_and_warning_reset() {
     }
     let stats = |used| {
         Stats::new(
-            100,
+            100 * FULL_RESERVE,
             Breakdown {
-                text: used,
+                text: used * FULL_RESERVE,
                 ..Default::default()
             },
         )
     };
-    assert!(stats(99).allows(1));
-    assert!(!stats(99).allows(2));
+    assert!(stats(99).allows(FULL_RESERVE));
+    assert!(!stats(99).allows(FULL_RESERVE + 1));
     assert!(!stats(0).allows(-1));
     assert!(!stats(100).allows(0));
     let mut state = StateData::default();
@@ -31,6 +31,32 @@ fn exact_limits_and_warning_reset() {
     assert_eq!(event(90), Some(json!("near")));
     assert_eq!(event(100), Some(json!("full")));
     assert_eq!(event(101), None);
+}
+
+#[test]
+fn last_partial_megabyte_is_full_for_stats_and_events() {
+    let remaining = |bytes| {
+        Stats::new(
+            2 * GB,
+            Breakdown {
+                image: 2 * GB - bytes,
+                ..Default::default()
+            },
+        )
+    };
+    let mut state = StateData::default();
+    for (bytes, expected) in [
+        (1_000_000, "near"),
+        (1_911, "full"),
+        (2 * GB, "ok"),
+        (999_999, "full"),
+    ] {
+        let s = remaining(bytes);
+        assert_eq!(s.state, expected);
+        let event = state.event(s).unwrap();
+        assert_eq!(event["state"], expected);
+        assert_eq!(event["used"], 2 * GB - bytes);
+    }
 }
 
 fn seed(tx: &Transaction<'_>, now: i64) -> DbResult<()> {
