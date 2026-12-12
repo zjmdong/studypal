@@ -97,6 +97,10 @@ struct Bridge {
     captions: Mutex<Captions>,
     first: OnceLock<u64>,
     thinking: Mutex<u64>,
+    bill: Mutex<crate::conversations::stats::Bill>,
+    flash: bool,
+    en: bool,
+    bound: bool,
     error: Mutex<Option<String>>,
     turn: Arc<Mutex<String>>,
 }
@@ -115,6 +119,24 @@ impl EventSink for Bridge {
                 if !self.cancel.is_cancelled() {
                     (self.notify)("stage", json!({"text": "正在思考"}));
                 }
+            }
+            TurnEvent::RequestUsage {
+                usage,
+                requested_at,
+            } if self.bound => {
+                let data = self.bill.lock().unwrap().add(
+                    *usage,
+                    *requested_at,
+                    self.flash,
+                    self.en,
+                    &e.turn_id,
+                );
+                if !self.cancel.is_cancelled() {
+                    (self.notify)("usage", data);
+                }
+            }
+            TurnEvent::Context { data } if self.bound && !self.cancel.is_cancelled() => {
+                (self.notify)("context", data.clone());
             }
             TurnEvent::Reasoning { delta } if !self.cancel.is_cancelled() => {
                 (self.notify)("reasoning", json!({"turn_id":e.turn_id,"delta":delta}));
@@ -281,6 +303,11 @@ pub async fn run(
         captions: Mutex::new(Captions::new()),
         first: OnceLock::new(),
         thinking: Mutex::default(),
+        bill: Mutex::default(),
+        flash: selection.provider == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek)
+            && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
+        en: options.language == "en",
+        bound: options.turn.is_some(),
         error: Mutex::new(None),
         turn: turn.clone(),
     });
@@ -331,7 +358,8 @@ pub async fn run(
     }
     if let Some(turn) = &options.turn {
         let ms = *bridge.thinking.lock().unwrap();
-        turn.record(&report, &selection.model.id, ms).await?;
+        let bill = bridge.bill.lock().unwrap().clone();
+        turn.record(&report, &selection.model.id, ms, bill).await?;
     }
     let scene = input.scene;
     let photos = usize::from(scene.page.is_some())

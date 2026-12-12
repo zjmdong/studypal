@@ -4295,6 +4295,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "cc",
+ "chrono",
  "cpal",
  "eventsource-stream",
  "futures-util",

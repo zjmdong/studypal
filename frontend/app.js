@@ -393,7 +393,7 @@ function restartLive(cameraOff = false, micOff = false) {
   const options = cloudOptions(prefs, settings.keys);
   activeConfig = JSON.stringify(options);
   const config = {
-    options,
+    options: { ...options, language: uiLanguage },
     conversation_id: current.id,
     ...cameraOptions(prefs),
     microphone: prefs.microphone,
@@ -978,7 +978,7 @@ async function submitChat(event) {
         conversation_id: current.id,
         anchor: messageKeys.get(current.messages.at(-1)).anchor,
         speak: prefs.speak,
-        options: cloudOptions(prefs, settings.keys),
+        options: { ...cloudOptions(prefs, settings.keys), language: uiLanguage },
       },
       events,
     });

@@ -114,6 +114,13 @@ pub enum TurnEvent {
         from_seq: u64,
         to_seq: u64,
     },
+    Context {
+        data: Value,
+    },
+    RequestUsage {
+        usage: crate::llm::Usage,
+        requested_at: i64,
+    },
     /// Token counts only; quota fields come with H-60.
     Usage {
         input: u32,

@@ -35,6 +35,7 @@ const MIGRATION: Migration = Migration {
 };
 
 mod context;
+pub mod stats;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
@@ -275,6 +276,7 @@ impl HistoryDb {
         migrations.push(MIGRATION);
         migrations.push(context::MIGRATION);
         migrations.push(turn::MIGRATION);
+        migrations.push(stats::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
