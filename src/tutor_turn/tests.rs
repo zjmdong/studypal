@@ -122,7 +122,8 @@ async fn new_path(case: &Case) -> Recording {
     let ask = TextQuestion {
         question: QUESTION,
         scene: &scene,
-        history: &pairs,
+        history: &previous_turns(&pairs),
+        conversation: "text",
         speak: case.speak,
     };
     let result = answer_text(&cloud, ask, notify.clone(), None, &cancel).await;

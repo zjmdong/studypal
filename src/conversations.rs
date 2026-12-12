@@ -34,6 +34,7 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
+mod context;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
@@ -271,6 +272,7 @@ impl HistoryDb {
     ) -> Result<Self, OpenError> {
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(MIGRATION);
+        migrations.push(context::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -480,6 +482,14 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         tx.execute("INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
             params![new_id(),turn,role,c.message.to_string(),data.updated,c.id])?;
+        if matches!(role, "user" | "assistant") {
+            // Keep exactly the caption that reached the student, even on interruption.
+            tx.execute("INSERT INTO model_messages(id,turn_id,seq,role,content_json)
+              VALUES(?1,?2,?3,?4,?5) ON CONFLICT(turn_id,seq) DO UPDATE SET
+              content_json=json_patch(model_messages.content_json,excluded.content_json)",
+              params![new_id(),turn,i32::from(role=="assistant"),role,
+                serde_json::json!({"text":c.message["text"],"attachments":c.message["attachments"]}).to_string()])?;
+        }
         if role == "assistant" {
             tx.execute(
                 "UPDATE turns SET finished_at=?2,status='ok' WHERE id=?1",

@@ -5,6 +5,7 @@ use crate::llm::tokens::TokenEstimator;
 use crate::llm::*;
 use serde_json::{json, Value};
 
+pub const CONVERSATION_LIMIT: u32 = 256_000;
 pub const ANSWER_TOKENS: u32 = 8192;
 
 pub struct AnsweredTurn {
@@ -18,23 +19,12 @@ pub struct AnsweredTurn {
 impl AnsweredTurn {
     /// Record what was visible when this live question was answered.
     pub fn from_scene(seq: u64, question: String, answer: String, scene: &Scene) -> Self {
-        let mut attachments = Vec::new();
-        for (name, url) in [("本轮纸面", &scene.page), ("指尖局部", &scene.roi)] {
-            if let Some(url) = url {
-                attachments.push(Attachment {
-                    name: name.into(),
-                    images: vec![url.clone()],
-                    text: String::new(),
-                });
-            }
-        }
-        attachments.extend_from_slice(&scene.attachments);
         Self {
             seq,
             page_id: scene.page_id,
             question,
             answer,
-            attachments,
+            attachments: scene.attachments.clone(),
         }
     }
 }
@@ -75,7 +65,7 @@ pub struct Ledger {
     pub blocks: [BlockUsage; 7],
     pub turns: Vec<u64>,
     pub available: u32,
-    /// Budget trimming only; the live/text history windows apply first.
+    /// Number of entries removed to fit the shared conversation budget.
     pub trimmed: usize,
 }
 
@@ -120,21 +110,6 @@ fn parts(value: Value) -> Result<Vec<Part>, ContextError> {
         .collect()
 }
 
-fn window<'a>(ctx: &Context<'a>, live: bool) -> &'a [AnsweredTurn] {
-    let limit = if live { 5 } else { 10 };
-    let recent = &ctx.history[ctx.history.len().saturating_sub(limit)..];
-    if live {
-        let mut page = ctx.scene.page_id;
-        for (i, turn) in recent.iter().enumerate().rev() {
-            if page != 0 && turn.page_id != 0 && turn.page_id != page {
-                return &recent[i + 1..];
-            }
-            page = turn.page_id;
-        }
-    }
-    recent
-}
-
 struct Group {
     id: String,
     seq: Option<u64>,
@@ -174,23 +149,20 @@ impl Context<'_> {
         selection: &Selection,
         est: &TokenEstimator,
     ) -> Result<Assembled, ContextError> {
-        self.assemble_for(selection, est, self.purpose == Purpose::Live, ANSWER_TOKENS)
+        self.assemble_for(selection, est, ANSWER_TOKENS)
     }
 
     pub(crate) fn assemble_for(
         &self,
         selection: &Selection,
         est: &TokenEstimator,
-        live: bool,
         output_tokens: u32,
     ) -> Result<Assembled, ContextError> {
         let window_limit = match selection.model.context_window {
-            0 => self.max_context, // H-05 uses zero when the BYOK model's limit is unknown.
-            known => known.min(self.max_context),
+            0 => self.max_context,
+            known => known.saturating_sub(output_tokens),
         };
-        let available = window_limit
-            .saturating_sub(window_limit.div_ceil(20))
-            .saturating_sub(output_tokens);
+        let available = window_limit.min(self.max_context).min(CONVERSATION_LIMIT);
         let mut ledger = Ledger {
             blocks: Default::default(),
             turns: vec![],
@@ -215,7 +187,7 @@ impl Context<'_> {
         ledger.blocks[6].tokens = input_cost;
         ledger.blocks[5].tokens = est.message(&current) - input_cost;
 
-        let recent = window(self, live);
+        let recent = self.history;
         let latest = recent.iter().rposition(|t| !t.attachments.is_empty());
         let mut turns = Vec::new();
         for (i, turn) in recent.iter().enumerate() {

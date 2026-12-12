@@ -229,11 +229,10 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     };
     let est = TokenEstimator::default();
     let all = ctx.assemble(&selection, &est).unwrap();
-    assert_eq!(all.ledger.available, 30_000 - 1500 - 8192);
+    assert_eq!(all.ledger.available, 30_000 - 8192);
     let total = all.ledger.total();
     for (short, trimmed, turns) in [(1, 1, 3), (81, 2, 3), (161, 3, 2)] {
-        // floor(0.95 * window) - 8192 = target.
-        ctx.max_context = ((8192 + total - short) * 20).div_ceil(19) as u32;
+        ctx.max_context = (total - short) as u32;
         let out = ctx.assemble(&selection, &est).unwrap();
         assert_eq!(out.ledger.trimmed, trimmed);
         assert_eq!(
@@ -254,4 +253,45 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     assert_eq!(out.request.messages.first(), all.request.messages.first());
     assert_eq!(out.request.messages.last(), all.request.messages.last());
     assert!(out.ledger.total() > u64::from(out.ledger.available));
+}
+
+#[test]
+fn both_entries_use_the_remaining_conversation_budget_across_pages() {
+    let history: Vec<_> = (1..=16)
+        .map(|seq| {
+            AnsweredTurn::from_scene(
+                seq,
+                "问".into(),
+                "文".repeat(9000),
+                &Scene {
+                    page_id: seq,
+                    page: Some("old".into()),
+                    ..Scene::default()
+                },
+            )
+        })
+        .collect();
+    for purpose in [Purpose::Live, Purpose::Chat] {
+        let selection =
+            select_for_settings(&ChatSettings::default(), purpose, ModelNeed::default()).unwrap();
+        let out = Context {
+            system: "s",
+            extras: &ExtraBlocks::default(),
+            history: &history,
+            scene: &Scene {
+                page_id: 90,
+                page: Some("now".into()),
+                ..Scene::default()
+            },
+            question: "再讲讲",
+            purpose,
+            max_context: u32::MAX,
+        }
+        .assemble(&selection, &TokenEstimator::default())
+        .unwrap();
+        assert_eq!(out.ledger.available, 256_000);
+        assert!(out.ledger.total() <= 256_000);
+        assert_eq!(out.ledger.turns, (3..=16).collect::<Vec<_>>());
+        assert!(!out.request.body(&out.wire).to_string().contains("old"));
+    }
 }

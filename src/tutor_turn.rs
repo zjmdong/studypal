@@ -19,7 +19,9 @@
 //! student hears the passage, not the passage and a spoken answer.
 //! Nothing is sent after the turn was cancelled.
 
-use crate::cloud::{Attachment, Cloud, Previous, Scene};
+#[cfg(test)]
+use crate::cloud::Previous;
+use crate::cloud::{Attachment, Cloud, Scene};
 use crate::options::Options;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -177,7 +179,7 @@ pub struct TutorTurn<'a> {
     pub conversation: &'a str,
     pub question: &'a str,
     pub scene: &'a Scene,
-    /// What was answered before, already cut as the page or the live session cuts it.
+    /// What was answered before, newest answered turns in this conversation.
     pub history: &'a [AnsweredTurn],
     /// The voice, when the student's audio is on. `read_aloud` is offered only then.
     pub voice: Option<Voice>,
@@ -194,6 +196,7 @@ pub struct Answered {
 }
 
 /// The chat page's history pairs as answered turns.
+#[cfg(test)]
 pub fn previous_turns(pairs: &[Previous]) -> Vec<AnsweredTurn> {
     pairs
         .iter()
@@ -393,7 +396,8 @@ pub async fn answer(
 pub struct TextQuestion<'a> {
     pub question: &'a str,
     pub scene: &'a Scene,
-    pub history: &'a [Previous],
+    pub history: &'a [AnsweredTurn],
+    pub conversation: &'a str,
     /// The student's audio switch.
     pub speak: bool,
 }
@@ -406,14 +410,13 @@ pub async fn answer_text(
     recorder: Option<Arc<Recorder>>,
     cancel: &CancellationToken,
 ) -> Result<TurnStatus, String> {
-    let history = previous_turns(ask.history);
     let input = TutorTurn {
         options: cloud.options(),
         kind: Kind::Text,
-        conversation: "text",
+        conversation: ask.conversation,
         question: ask.question,
         scene: ask.scene,
-        history: &history,
+        history: ask.history,
         voice: ask.speak.then(|| Voice {
             queue: cloud.speech_queue(),
             mute: CancellationToken::new(),

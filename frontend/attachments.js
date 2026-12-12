@@ -26,7 +26,7 @@ async function fileTransaction(mode, work) {
 }
 function rememberFiles(chat, files) {
   for (const file of files) fileMemory.set(file.id, { ...file, chat });
-  return files.map(({ id, name }) => ({ id, name }));
+  return files.map(({ id, name, camera }) => ({ id, name, camera: !!camera }));
 }
 function toDataURL(file) {
   return new Promise((resolve, reject) => {
