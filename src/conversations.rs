@@ -38,6 +38,7 @@ pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
 struct HistoryDb {
+    vectors: modules::memory::vectors::Index,
     store: Store,
     files: PathBuf,
     staging: Arc<TempDir>,
@@ -87,12 +88,21 @@ impl Database {
         let path = crate::test_mode::data_dir().map_or(path, Ok);
         let opening = tauri::async_runtime::spawn_blocking(move || {
             let path = path.map_err(|_| UNAVAILABLE.to_string())?;
-            HistoryDb::open(&path).map_err(|error| {
+            let db = HistoryDb::open(&path).map_err(|error| {
                 if let OpenError::Modules(reason) = &error {
                     crate::diag!("modules", "modules registration failed: {reason:#}");
                 }
                 error.message()
-            })
+            })?;
+            if crate::embedding::cached(&path) {
+                let copy = db.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(model) = crate::embedding::load(path).await {
+                        copy.refresh(model);
+                    }
+                });
+            }
+            Ok(db)
         });
         Self(
             async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
@@ -100,6 +110,11 @@ impl Database {
                 .shared(),
         )
     }
+    pub async fn refresh(&self, model: Arc<crate::embedding::LocalModel>) -> Cmd<()> {
+        self.db().await?.refresh(model);
+        Ok(())
+    }
+
     async fn db(&self) -> Cmd<HistoryDb> {
         self.0.clone().await
     }
@@ -282,7 +297,13 @@ impl HistoryDb {
             default_project(tx)?;
             sweep(tx, &clean)
         })?;
+        let vectors = if registry.modules().any(|m| m.id == "memory") {
+            store.read(|c| modules::memory::vectors::Flat::load(c, crate::embedding::VERSION))?
+        } else {
+            Default::default()
+        };
         Ok(Self {
+            vectors: Arc::new(std::sync::RwLock::new(vectors)),
             store,
             files,
             staging: Arc::new(tempfile::tempdir()?),
@@ -299,6 +320,15 @@ impl HistoryDb {
             .await
             .map_err(|_| STORAGE_ERROR.to_string())?
             .map_err(|_| STORAGE_ERROR.into())
+    }
+
+    fn refresh(&self, model: Arc<crate::embedding::LocalModel>) {
+        let (store, index) = (self.store.clone(), self.vectors.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            if modules::memory::vectors::rebuild(&store, &index, model.as_ref()).is_err() {
+                crate::diag!("memory", "vector refresh deferred");
+            }
+        });
     }
 
     async fn clean(&self) -> DbResult<()> {

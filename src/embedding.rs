@@ -12,6 +12,7 @@ use studypal_harness::embedding::{normalize, Embedder, Input, Vector, DIM};
 use tauri::Manager;
 use tokenizers::{Tokenizer, TruncationParams};
 
+pub const VERSION: &str = "multilingual-e5-small:int8:761b726d";
 const REV: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
 const FILES: [(&str, u64, &str); 2] = [
     (
@@ -111,7 +112,7 @@ impl LocalModel {
 }
 impl Embedder for LocalModel {
     fn version(&self) -> &str {
-        "multilingual-e5-small:int8:761b726d"
+        VERSION
     }
     fn encode(&self, kind: Input, text: &str) -> Result<Vector> {
         let input = kind.prefixed(text);
@@ -153,19 +154,33 @@ impl Embedder for LocalModel {
 }
 static MODEL: tokio::sync::OnceCell<Arc<LocalModel>> = tokio::sync::OnceCell::const_new();
 
-#[tauri::command]
-pub async fn prepare_memory_model(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = crate::test_mode::data_dir()
-        .or_else(|| app.path().app_data_dir().ok())
-        .ok_or("无法打开模型目录")?;
-    let model = MODEL
+pub fn cached(dir: &Path) -> bool {
+    let path = dir.join("memory-model").join(REV);
+    FILES
+        .iter()
+        .all(|(f, _, _)| path.join(f.rsplit('/').next().unwrap()).is_file())
+}
+pub async fn load(dir: PathBuf) -> Result<Arc<LocalModel>, String> {
+    MODEL
         .get_or_try_init(|| async {
             install(dir.join("memory-model").join(REV))
                 .await
                 .map(Arc::new)
         })
         .await
-        .map_err(|_| "记忆模型未能下载或校验，请检查网络后重试。")?;
+        .cloned()
+        .map_err(|_| "记忆模型未能下载或校验，请检查网络后重试。".into())
+}
+
+#[tauri::command]
+pub async fn prepare_memory_model(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = crate::test_mode::data_dir()
+        .or_else(|| app.path().app_data_dir().ok())
+        .ok_or("无法打开模型目录")?;
+    let model = load(dir).await?;
+    app.state::<crate::conversations::Database>()
+        .refresh(model.clone())
+        .await?;
     Ok(model.version().into())
 }
 
