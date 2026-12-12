@@ -27,11 +27,13 @@ fn items(c: &Connection, kind: Option<&str>, project: Option<&str>) -> DbResult<
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn memory_list(
+    app: tauri::AppHandle,
     db: State<'_, Database>,
     r#type: Option<String>,
     query: Option<String>,
     project_id: Option<String>,
 ) -> Cmd<Vec<Value>> {
+    crate::embedding::sync(&app, false).await?;
     let db = db.db().await?;
     let index = db.vectors.clone();
     db.read(move |c| {
@@ -159,7 +161,11 @@ fn skip_past(tx: &Transaction<'_>) -> DbResult<()> {
 }
 
 #[tauri::command]
-pub async fn set_memory_enabled(db: State<'_, Database>, enabled: bool) -> Cmd<()> {
+pub async fn set_memory_enabled(
+    app: tauri::AppHandle,
+    db: State<'_, Database>,
+    enabled: bool,
+) -> Cmd<()> {
     let data = db.db().await?;
     data.store
         .write(move |tx| {
@@ -174,7 +180,8 @@ pub async fn set_memory_enabled(db: State<'_, Database>, enabled: bool) -> Cmd<(
             Ok(())
         })
         .await
-        .map_err(|_| STORAGE_ERROR.to_string())
+        .map_err(|_| STORAGE_ERROR.to_string())?;
+    crate::embedding::sync(&app, true).await
 }
 
 async fn clear(db: HistoryDb) -> Cmd<()> {

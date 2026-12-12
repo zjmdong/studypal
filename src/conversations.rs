@@ -104,14 +104,6 @@ impl Database {
                 }
                 error.message()
             })?;
-            if crate::embedding::cached(&path) {
-                let copy = db.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Ok(model) = crate::embedding::load(path).await {
-                        copy.refresh(model);
-                    }
-                });
-            }
             Ok(db)
         });
         Self(

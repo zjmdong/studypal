@@ -100,23 +100,47 @@ impl Flat {
 /// Run on a background thread. A concurrent edit must win over an older encoding.
 pub fn rebuild(store: &Store, index: &Index, model: &dyn Embedder) -> anyhow::Result<usize> {
     let version = model.version();
-    let pending=store.read(|c|{
-        let mut q=c.prepare("SELECT id,text,0 FROM memory_items WHERE embedding IS NULL OR embed_model IS NOT ?1
-            UNION ALL SELECT id,summary_json,1 FROM memory_episodes WHERE embedding IS NULL OR embed_model IS NOT ?1")?;
-        let rows=q.query_map([version],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?)))?;
+    struct Pending {
+        id: String,
+        text: String,
+        episode: bool,
+    }
+    let pending = store.read(|c| {
+        let mut q = c.prepare(
+            "SELECT id, text, 0 FROM memory_items
+             WHERE embedding IS NULL OR embed_model IS NOT ?1
+             UNION ALL
+             SELECT id, summary_json, 1 FROM memory_episodes
+             WHERE embedding IS NULL OR embed_model IS NOT ?1",
+        )?;
+        let rows = q.query_map([version], |r| {
+            Ok(Pending {
+                id: r.get(0)?,
+                text: r.get(1)?,
+                episode: r.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })?;
     let mut count = 0;
-    for (id, text, episode) in pending {
+    for Pending { id, text, episode } in pending {
+        if !store.read(|c| Ok(super::write::enabled(c)?))? {
+            break;
+        }
         let mut v = model.encode(Input::Passage, &text)?;
         normalize(&mut v)?;
         let version = version.to_string();
         let key = id.clone();
         let updated = store.write_blocking(move |tx| {
+            if !super::write::enabled(tx)? {
+                return Ok(None);
+            }
             let sql = if episode {
-                "UPDATE memory_episodes SET embedding=?,embed_model=? WHERE id=? AND summary_json=?"
+                "UPDATE memory_episodes SET embedding=?, embed_model=?
+                 WHERE id=? AND summary_json=?"
             } else {
-                "UPDATE memory_items SET embedding=?,embed_model=? WHERE id=? AND text=?"
+                "UPDATE memory_items SET embedding=?, embed_model=?
+                 WHERE id=? AND text=?"
             };
             if tx.execute(sql, params![blob(&v), version, id, text])? == 0 {
                 return Ok(None);
@@ -163,6 +187,21 @@ mod tests {
             Ok(())
         }).unwrap();
         let index = Index::default();
+        let toggle = |enabled: bool| {
+            store
+                .write_blocking(move |tx| {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO settings_kv VALUES ('memory.enabled', ?)",
+                        [enabled.to_string()],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        toggle(false);
+        assert_eq!(rebuild(&store, &index, &Model("1")).unwrap(), 0);
+        assert!(index.read().unwrap().ids.is_empty());
+        toggle(true);
         assert_eq!(rebuild(&store, &index, &Model("1")).unwrap(), 1);
         assert_eq!(rebuild(&store, &index, &Model("1")).unwrap(), 0);
         let load = |m: &str| store.read(|c| Flat::load(c, m)).unwrap();

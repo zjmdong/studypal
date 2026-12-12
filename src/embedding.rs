@@ -4,13 +4,18 @@ use ort::{session::Session, value::TensorRef};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use studypal_harness::embedding::{normalize, Embedder, Input, Vector, DIM};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
 use tokenizers::{Tokenizer, TruncationParams};
+
+mod download;
 
 pub const VERSION: &str = "multilingual-e5-small:int8:761b726d";
 const REV: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
@@ -50,37 +55,8 @@ fn verified(path: &Path, size: u64, hash: &str) -> Result<bool> {
     }
     Ok(checksum(digest) == hash)
 }
-async fn install(dir: PathBuf) -> Result<LocalModel> {
-    fs::create_dir_all(&dir)?;
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .timeout(std::time::Duration::from_secs(600))
-        .build()?;
-    for (remote, size, hash) in FILES {
-        let name = remote.rsplit('/').next().unwrap();
-        let path = dir.join(name);
-        let existing = path.clone();
-        if tokio::task::spawn_blocking(move || verified(&existing, size, hash)).await?? {
-            continue;
-        }
-        let url =
-            format!("https://huggingface.co/Xenova/multilingual-e5-small/resolve/{REV}/{remote}");
-        let mut response = client.get(url).send().await?.error_for_status()?;
-        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-        let mut written = 0;
-        let mut digest = Sha256::new();
-        while let Some(chunk) = response.chunk().await? {
-            written += chunk.len() as u64;
-            ensure!(written <= size, "invalid model length");
-            digest.update(&chunk);
-            tmp.write_all(&chunk)?;
-        }
-        ensure!(
-            written == size && checksum(digest) == hash,
-            "model checksum mismatch"
-        );
-        tmp.persist(path)?;
-    }
+async fn install(dir: PathBuf, progress: impl Fn(u64) + Send + Sync) -> Result<LocalModel> {
+    download::fetch(&dir, progress).await?;
     tokio::task::spawn_blocking(move || LocalModel::open(&dir)).await?
 }
 
@@ -157,34 +133,147 @@ static MODEL: tokio::sync::OnceCell<Arc<LocalModel>> = tokio::sync::OnceCell::co
 pub fn current() -> Option<&'static dyn Embedder> {
     MODEL.get().map(|m| m.as_ref() as &dyn Embedder)
 }
-pub fn cached(dir: &Path) -> bool {
-    let path = dir.join("memory-model").join(REV);
-    FILES
-        .iter()
-        .all(|(f, _, _)| path.join(f.rsplit('/').next().unwrap()).is_file())
+
+const TOTAL: u64 = FILES[0].1 + FILES[1].1;
+const UNAVAILABLE: &str = "记忆模型未能下载或校验，请检查网络和磁盘空间后重试。";
+
+#[derive(Clone, Copy, serde::Serialize, Debug, PartialEq)]
+pub struct Progress {
+    state: &'static str,
+    received: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
 }
-pub async fn load(dir: PathBuf) -> Result<Arc<LocalModel>, String> {
-    MODEL
-        .get_or_try_init(|| async {
-            install(dir.join("memory-model").join(REV))
-                .await
-                .map(Arc::new)
-        })
-        .await
-        .cloned()
-        .map_err(|_| "记忆模型未能下载或校验，请检查网络后重试。".into())
+
+impl Progress {
+    fn new(state: &'static str, received: u64) -> Self {
+        Self {
+            state,
+            received,
+            total: TOTAL,
+            error: (state == "failed").then_some(UNAVAILABLE),
+        }
+    }
+}
+
+pub struct Downloads {
+    // Order setting reads, cancellation and completion. Never hold this lock during I/O
+    // to the model host or while opening the ONNX session.
+    active: tokio::sync::Mutex<Option<CancellationToken>>,
+    status: watch::Sender<Progress>,
+}
+
+impl Default for Downloads {
+    fn default() -> Self {
+        Self {
+            active: Default::default(),
+            status: watch::channel(Progress::new("missing", 0)).0,
+        }
+    }
+}
+
+fn publish(app: &tauri::AppHandle, next: Progress) {
+    app.state::<Downloads>().status.send_replace(next);
+    let _ = app.emit("memory_model", next);
+}
+
+async fn run(app: tauri::AppHandle, token: CancellationToken) {
+    let load = async {
+        let root = crate::test_mode::data_dir()
+            .or_else(|| app.path().app_data_dir().ok())
+            .ok_or_else(|| anyhow!(UNAVAILABLE))?;
+        MODEL
+            .get_or_try_init(|| async {
+                let model = install(root.join("memory-model").join(REV), |bytes| {
+                    let state = app.state::<Downloads>();
+                    state.status.send_if_modified(|value| {
+                        if token.is_cancelled() {
+                            return false;
+                        }
+                        *value = Progress::new("downloading", bytes);
+                        let _ = app.emit("memory_model", *value);
+                        true
+                    });
+                })
+                .await?;
+                Ok::<_, anyhow::Error>(Arc::new(model))
+            })
+            .await
+    };
+    let result = tokio::select! {
+        biased;
+        _ = token.cancelled() => return,
+        value = load => value,
+    };
+    let downloads = app.state::<Downloads>();
+    let mut active = downloads.active.lock().await;
+    if token.is_cancelled() {
+        return;
+    }
+    *active = None;
+    match result {
+        Ok(model) => {
+            publish(&app, Progress::new("ready", TOTAL));
+            let db = app.state::<crate::conversations::Database>();
+            let _ = db.refresh(model.clone()).await;
+        }
+        Err(_) => {
+            let received = downloads.status.borrow().received;
+            publish(&app, Progress::new("failed", received));
+        }
+    }
+}
+
+/// Startup, opening the board and an explicit retry all share a single transfer.
+pub async fn sync(app: &tauri::AppHandle, setting_changed: bool) -> Result<(), String> {
+    let downloads = app.state::<Downloads>();
+    let mut active = downloads.active.lock().await;
+    let db = app.state::<crate::conversations::Database>();
+    if !crate::conversations::board::memory_enabled(db.clone()).await? {
+        if let Some(token) = active.take() {
+            token.cancel();
+        }
+        if MODEL.get().is_none() {
+            publish(app, Progress::new("missing", 0));
+        }
+        return Ok(());
+    }
+    if active.is_some() {
+        return Ok(());
+    }
+    if let Some(model) = MODEL.get() {
+        if setting_changed || downloads.status.borrow().state != "ready" {
+            publish(app, Progress::new("ready", TOTAL));
+            db.refresh(model.clone()).await?;
+        }
+        return Ok(());
+    }
+    let token = CancellationToken::new();
+    *active = Some(token.clone());
+    publish(app, Progress::new("downloading", 0));
+    tauri::async_runtime::spawn(run(app.clone(), token));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn memory_model_state(downloads: tauri::State<'_, Downloads>) -> Progress {
+    *downloads.status.borrow()
 }
 
 #[tauri::command]
 pub async fn prepare_memory_model(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = crate::test_mode::data_dir()
-        .or_else(|| app.path().app_data_dir().ok())
-        .ok_or("无法打开模型目录")?;
-    let model = load(dir).await?;
-    app.state::<crate::conversations::Database>()
-        .refresh(model.clone())
-        .await?;
-    Ok(model.version().into())
+    let mut rx = app.state::<Downloads>().status.subscribe();
+    sync(&app, false).await?;
+    let result = rx
+        .wait_for(|p| p.state != "downloading")
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    match result.state {
+        "ready" => Ok(VERSION.into()),
+        "missing" => Err("记忆已关闭".into()),
+        _ => Err(UNAVAILABLE.into()),
+    }
 }
 
 #[cfg(test)]
@@ -205,7 +294,7 @@ mod tests {
         for (remote, size, hash) in FILES {
             assert!(verified(&dir.join(remote.rsplit('/').next().unwrap()), size, hash).unwrap());
         }
-        let model = install(dir).await.unwrap();
+        let model = install(dir, |_| {}).await.unwrap();
         let cases = [
             ("一元二次方程如何求根", "解二次方程时我总忘记判别式"),
             ("怎样分解多项式", "因式分解先提公因式再套公式"),
