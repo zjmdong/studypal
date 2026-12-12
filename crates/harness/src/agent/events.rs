@@ -78,6 +78,13 @@ pub enum TurnEvent {
         capability: String,
         model: String,
     },
+    Reasoning {
+        delta: String,
+    },
+    ReasoningDone {
+        ms: u64,
+        tokens: Option<u32>,
+    },
     /// Caption text as it streams in.
     Text {
         delta: String,
@@ -106,6 +113,13 @@ pub enum TurnEvent {
     Compacted {
         from_seq: u64,
         to_seq: u64,
+    },
+    Context {
+        data: Value,
+    },
+    RequestUsage {
+        usage: crate::llm::Usage,
+        requested_at: i64,
     },
     /// Token counts only; quota fields come with H-60.
     Usage {
@@ -243,7 +257,7 @@ impl EventBus {
 
     /// Events sent from now on.
     pub fn subscribe(&self) -> Subscriber {
-        // Under the lock, so no event falls between x and last_seq.
+        // Under the lock, so no event falls between rx and last_seq.
         let state = lock(&self.shared.state);
         Subscriber {
             rx: self.shared.tx.subscribe(),

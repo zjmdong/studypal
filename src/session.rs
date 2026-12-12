@@ -1,5 +1,5 @@
-use crate::cloud::{validate_attachments, Attachment, Cloud, Previous, Scene};
-use crate::live_turn::{self, Live, LiveHistory, Outcome};
+use crate::cloud::{validate_attachments, Attachment, Cloud, Scene};
+use crate::live_turn::{self, Live, Outcome};
 use crate::options::Options;
 use crate::tutor_turn::{Notify, Voice};
 use anyhow::{Context, Result};
@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
-    AppHandle, Emitter, State,
+    AppHandle, Emitter, Manager, State,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -32,6 +32,7 @@ struct SensorCommand {
     turn: u32,
 }
 struct Running {
+    conversation: String,
     id: u32,
     cancel: CancellationToken,
     commands: mpsc::Sender<SensorCommand>,
@@ -69,9 +70,14 @@ pub(crate) fn speech_token(enabled: bool) -> CancellationToken {
 }
 
 /// Sends a turn's events with its number, the way every live event goes out.
-fn turn_notify(app: &AppHandle, id: u32, turn: u32) -> Notify {
+fn turn_notify(app: &AppHandle, id: u32, turn: u32, anchor: String) -> Notify {
     let app = app.clone();
-    Arc::new(move |kind: &str, data: Value| notify(&app, id, turn, kind, data))
+    Arc::new(move |kind: &str, mut data: Value| {
+        if kind == "transcript" {
+            data["anchor"] = json!(anchor);
+        }
+        notify(&app, id, turn, kind, data)
+    })
 }
 
 fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
@@ -148,7 +154,7 @@ pub struct LiveOptions {
     gesture_wake: bool,
     custom_wake: String,
     wake_profiles: Vec<crate::sensors::enrollment::WakeProfile>,
-    history: Vec<Previous>,
+    conversation_id: String,
 }
 
 #[tauri::command]
@@ -293,13 +299,28 @@ pub async fn start_session(
     let (commands, rx) = mpsc::channel(16);
     let cancel = CancellationToken::new();
     let token = cancel.clone();
+    let conversation = config.conversation_id.clone();
+    let db = app.state::<crate::conversations::Database>();
+    let active = db.bind(&conversation, String::new()).await?;
+    let mut probe = cloud.clone();
+    probe.bind(active);
+    if crate::tutor_turn::selection(probe.options())?
+        .reasoning
+        .enabled()
+    {
+        crate::conversations::turn::warn(&app, &conversation).await?;
+    }
     let job = tokio::spawn(async move {
         if let Err(e) = run(
             &app,
             id,
             child,
             cloud,
-            (config.history, speech_token(!config.tts_off), frames),
+            (
+                config.conversation_id,
+                speech_token(!config.tts_off),
+                frames,
+            ),
             rx,
             token,
         )
@@ -312,6 +333,7 @@ pub async fn start_session(
         }
     });
     *lock = Some(Running {
+        conversation,
         id,
         cancel,
         commands,
@@ -410,11 +432,7 @@ async fn run(
     id: u32,
     mut child: tokio::process::Child,
     cloud: Cloud,
-    context: (
-        Vec<Previous>,
-        CancellationToken,
-        Channel<InvokeResponseBody>,
-    ),
+    context: (String, CancellationToken, Channel<InvokeResponseBody>),
     mut commands: mpsc::Receiver<SensorCommand>,
     cancel: CancellationToken,
 ) -> Result<()> {
@@ -422,9 +440,7 @@ async fn run(
     let mut lines = BufReader::new(child.stdout.take().context("无法读取采集事件")?).lines();
     let mut turn = 0;
     let mut jobs: JoinSet<(u32, Outcome)> = JoinSet::new();
-    let (history, mut speech, frames) = context;
-    let mut history = LiveHistory::new(history);
-    let conversation = format!("live-{id}");
+    let (conversation, mut speech, frames) = context;
     // The running turn's own token. Ending a turn cancels it before its job is
     // dropped, so a passage being read aloud in the background stops with it.
     let mut turn_cancel = cancel.child_token();
@@ -465,8 +481,7 @@ async fn run(
                     if let Ok((tag, result)) = result {
                         if tag != turn { continue; }
                         match result {
-                            Ok(Some(answered)) => {
-                                history.push(answered);
+                            Ok(Some(_)) => {
                                 notify(app,id,turn,"complete",json!({}));
                             }
                             Ok(None) => {}
@@ -495,17 +510,27 @@ async fn run(
                             typed_reply=true;
                             let mut scene:Scene=serde_json::from_value(data["scene"].clone())?;
                             scene.attachments=typed_files.pop_front().unwrap_or_default();
-                            history.turn_page(scene.page_id);
                             let question=data["text"].as_str().unwrap_or("").to_owned();
                             notify(app,id,turn,"listening",json!({"wake":"text"}));
                             notify(app,id,turn,"scene",json!({"page":scene.page,"roi":scene.roi,"endpoint_ms":0}));
-                            notify(app,id,turn,"transcript",json!({"text":question,"ms":0}));
-                            let (client,prior,handle)=(cloud.clone(),history.snapshot(),app.clone());
+                            let anchor=studypal_harness::store::new_id();
+                            notify(app,id,turn,"transcript",json!({"text":question,"ms":0,"anchor":anchor}));
+                            let (client,handle)=(cloud.clone(),app.clone());
                             let voice = Voice { queue: cloud.speech_queue(), mute: speech.clone() };
                             let (tag, conversation) = (turn, conversation.clone());
                             jobs.spawn(async move {
                                 let recorder = crate::developer_panel::recorder(&handle, &client.keys());
-                                let live = Live { cloud: &client, conversation: &conversation, scene: &scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag), recorder: recorder.clone(), cancel: &token };
+                                let db = handle.state::<crate::conversations::Database>();
+                                let mut client=client;
+                                match db.bind(&conversation,anchor.clone()).await {
+                                    Ok(active)=>client.bind(active),
+                                    Err(e)=>return (tag,Err(e)),
+                                }
+                                let prior = match db.history(&conversation).await {
+                                    Ok(turns) => turns,
+                                    Err(e) => return (tag, Err(e)),
+                                };
+                                let live = Live { cloud: &client, conversation: &conversation, scene: &scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag,anchor), recorder: recorder.clone(), cancel: &token };
                                 let outcome = live_turn::typed(live, &question).await;
                                 if recorder.is_some() { let _ = handle.emit("developer-turn", ()); }
                                 (tag, outcome)
@@ -518,15 +543,25 @@ async fn run(
                         }
                         "utterance" => {
                             let clip:Utterance = serde_json::from_value(data)?;
-                            history.turn_page(clip.scene.page_id);
                             notify(app,id,turn,"scene",json!({"page":clip.scene.page,"roi":clip.scene.roi,"endpoint_ms":clip.endpoint_ms}));
+                            let anchor=studypal_harness::store::new_id();
                             let wav = STANDARD.decode(&clip.wav)?;
-                            let (client, prior, handle) = (cloud.clone(),history.snapshot(),app.clone());
+                            let (client, handle) = (cloud.clone(),app.clone());
                             let voice = Voice { queue: cloud.speech_queue(), mute: speech.clone() };
                             let (tag, conversation, token) = (turn, conversation.clone(), turn_cancel.clone());
                             jobs.spawn(async move {
                                 let recorder = crate::developer_panel::recorder(&handle, &client.keys());
-                                let live = Live { cloud: &client, conversation: &conversation, scene: &clip.scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag), recorder: recorder.clone(), cancel: &token };
+                                let db = handle.state::<crate::conversations::Database>();
+                                let mut client=client;
+                                match db.bind(&conversation,anchor.clone()).await {
+                                    Ok(active)=>client.bind(active),
+                                    Err(e)=>return (tag,Err(e)),
+                                }
+                                let prior = match db.history(&conversation).await {
+                                    Ok(turns) => turns,
+                                    Err(e) => return (tag, Err(e)),
+                                };
+                                let live = Live { cloud: &client, conversation: &conversation, scene: &clip.scene, history: &prior, voice: Some(voice), notify: turn_notify(&handle,id,tag,anchor), recorder: recorder.clone(), cancel: &token };
                                 let outcome = live_turn::spoken(live, wav, clip.endpoint_ms).await;
                                 if recorder.is_some() { let _ = handle.emit("developer-turn", ()); }
                                 (tag, outcome)
@@ -583,5 +618,15 @@ mod tests {
         assert!(matches!(jobs.join_next().await, Some(Err(e)) if e.is_cancelled()));
         session.cancel();
         assert!(next.is_cancelled() && token.is_cancelled());
+    }
+}
+
+impl Sessions {
+    pub async fn is_live(&self, chat: &str) -> bool {
+        self.0
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|r| r.conversation == chat && !r.cancel.is_cancelled())
     }
 }

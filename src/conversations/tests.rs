@@ -76,7 +76,7 @@ async fn imports_once_preserving_messages_and_exact_attachment_bytes() {
                 ("conversations", 3),
                 ("turns", 3),
                 ("attachments", 1),
-                ("model_messages", 0),
+                ("model_messages", 3),
             ] {
                 assert_eq!(
                     c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
@@ -226,4 +226,215 @@ fn a_module_that_cannot_register_says_so() {
     let message = error.message();
     assert!(message.starts_with("功能模块登记失败："), "{message}");
     assert_ne!(message, UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn shared_history_keeps_visible_partial_answers_and_only_uploaded_photos() {
+    let (_dir, db) = database().await;
+    let turns = json!([
+        {"role":"user","text":"typed","attachments":[{"id":"photo","camera":false}]},
+        {"role":"assistant","text":"first"},
+        {"role":"user","text":"spoken","attachments":[{"id":"page","camera":true}]},
+        {"role":"assistant","text":"partial"},
+        {"role":"event","text":"end"},
+        {"role":"user","text":"empty"}
+    ]);
+    db.import(
+        vec![chat("a", turns), chat("b", json!([]))],
+        vec![
+            stage(&db, "a", "photo", &["uploaded"]),
+            stage(&db, "a", "page", &["paper"]),
+        ],
+    )
+    .await
+    .unwrap();
+    db.store
+        .read(|conn| {
+            let read = |id| context::history(conn, &db.files, id);
+            assert!(read("b")?.is_empty());
+            let turns = read("a")?;
+            assert_eq!(turns.len(), 2);
+            assert_eq!(turns[0].attachments[0].images, ["uploaded"]);
+            assert!(turns[1].attachments.is_empty());
+            assert_eq!(turns[1].answer, "partial");
+            assert!(read("new")?.is_empty());
+            assert_eq!(read("a")?[0].question, "typed");
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn reasoning_and_tool_groups_survive_caption_writes() {
+    use studypal_harness::llm::{Effort, Message, Reasoning, Usage};
+    use studypal_harness::{agent::events::TurnStatus, runtime::turn::TurnReport};
+    let (_dir, db) = database().await;
+    db.import(
+        vec![chat("a", json!([{"role":"user","text":"read"}]))],
+        vec![],
+    )
+    .await
+    .unwrap();
+    let anchor = db
+        .store
+        .read(|c| Ok(read_rows(c, "a")?[0].anchor.clone()))
+        .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        has_pdf: false,
+        chat: "a".into(),
+        anchor: anchor.clone(),
+        settings: turn::Settings {
+            model: "deepseek-flash".into(),
+            effort: Some(Effort::High),
+        },
+    };
+    let mut options = crate::options::Options {
+        turn: Some(active.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::tutor_turn::selection(&options).unwrap().reasoning,
+        Reasoning::Effort(Effort::High)
+    );
+    options.apis.chat.url = "https://example.invalid".into();
+    assert!(!crate::tutor_turn::selection(&options)
+        .unwrap()
+        .reasoning
+        .enabled());
+    let report = TurnReport {
+        turn_id: "stream".into(),
+        status: TurnStatus::Completed,
+        ledgers: vec![],
+        usage: Usage {
+            reasoning: 9,
+            ..Default::default()
+        },
+        messages: vec![Message::Assistant {
+            reasoning_content: "original".into(),
+            content: Some("answer".into()),
+            tool_calls: vec![],
+        }],
+    };
+    active
+        .record(&report, "deepseek-flash", 17, Default::default())
+        .await
+        .unwrap();
+    db.save(serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
+        "changes":[{"id":"answer","anchor":anchor,"message":{"role":"assistant","text":"visible"}}]})).unwrap()).await.unwrap();
+    db.store
+        .read(|c| {
+            let turns = context::history(c, &db.files, "a")?;
+            assert_eq!(turns[0].answer, "visible");
+            assert_eq!(turns[0].replay, report.messages);
+            assert_eq!(
+                c.query_row(
+                    "SELECT thinking_tokens FROM turns WHERE runtime_id='stream'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                9
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn checkpoint_preserves_original_and_scopes_results() {
+    use studypal_harness::{
+        agent::context::AnsweredTurn,
+        llm::{catalog::*, *},
+        registry::tool::{CallInfo, ResultStore},
+        testing::{FakeProvider, Script},
+    };
+    let (_dir, db) = database().await;
+    db.import(
+        vec![
+            chat(
+                "A",
+                json!([{"role":"user","text":"Q"},{"role":"assistant","text":"original"}]),
+            ),
+            chat("B", json!([])),
+        ],
+        vec![],
+    )
+    .await
+    .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        has_pdf: false,
+        chat: "A".into(),
+        anchor: "1".into(),
+        settings: Default::default(),
+    };
+    let other = turn::Active {
+        chat: "B".into(),
+        ..active.clone()
+    };
+    let call = CallInfo {
+        conversation_id: "A".into(),
+        turn_id: "1".into(),
+        call_id: "c".into(),
+        tool: "read_pdf".into(),
+    };
+    let id = active.save(&call, &"例".repeat(8100)).await.unwrap();
+    assert!(other.load(&id).await.unwrap().is_none());
+    let read = compact::ReadTurns::new(active.clone());
+    assert_eq!(
+        read.fetch(&json!({"id":id,"offset":8000}))
+            .await
+            .unwrap()
+            .content,
+        "例".repeat(100)
+    );
+    let mut model = select_for_settings(
+        &ChatSettings::default(),
+        Purpose::Chat,
+        ModelNeed::default(),
+    )
+    .unwrap();
+    model.reasoning = Reasoning::Effort(Effort::High);
+    let turns: Vec<_> = (1..=120)
+        .map(|seq| AnsweredTurn {
+            seq,
+            page_id: 0,
+            question: "复习".repeat(1500),
+            answer: "代数".into(),
+            attachments: vec![],
+            replay: vec![
+                Message::Assistant {
+                    reasoning_content: "private-reasoning".into(),
+                    tool_calls: vec![],
+                    content: Some("done".into()),
+                },
+                Message::Tool {
+                    call_id: "t".into(),
+                    content: "result".into(),
+                },
+            ],
+        })
+        .collect();
+    let good = json!({"goal":{"seq":1,"text":"代数"},"student_state":{"seq":2,"text":"复习"},"open":[],"resolved":[],"attempts":[],"quotes":[],"refs":[]});
+    let fake = FakeProvider::with([Script::answer("{}"), Script::answer(&good.to_string())]);
+    let cancel = Default::default();
+    let first = active.plan(&fake, &model, &turns, 256000, &cancel).await;
+    assert!(first.outcome.unwrap().1 && first.history.len() < turns.len());
+    let plan = active.plan(&fake, &model, &turns, 256000, &cancel).await;
+    assert!(!plan.outcome.unwrap().1 && plan.history.len() >= 4);
+    assert_eq!(plan.extras.checkpoint.len(), 1);
+    assert!(fake.requests().iter().all(|r| r.purpose == Purpose::Compact
+        && !format!("{:?}", r.messages).contains("private-reasoning")));
+    assert!(read
+        .fetch(&json!({"seq":1}))
+        .await
+        .unwrap()
+        .content
+        .contains("original"));
+    assert!(compact::ReadTurns::new(other)
+        .fetch(&json!({"seq":1}))
+        .await
+        .is_none());
 }

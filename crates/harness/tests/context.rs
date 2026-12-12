@@ -83,6 +83,7 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
             .into_iter()
             .enumerate()
             .map(|(i, Pair(question, answer, attachments))| AnsweredTurn {
+                replay: vec![],
                 seq: i as u64 + 1,
                 page_id: 0,
                 question,
@@ -99,7 +100,7 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
             ));
         }
         let est = TokenEstimator::default();
-        let out = Context {
+        let mut out = Context {
             system,
             extras: &ExtraBlocks::default(),
             history: &history,
@@ -124,6 +125,13 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
                 .sum::<u64>(),
             "{case}"
         );
+        if case == "text-math-pdf-pages" {
+            out.request
+                .tools
+                .push(studypal_harness::registry::schema::tool_schema(
+                    &studypal_harness::pdf::ReadPdf::definition(),
+                ));
+        }
         let actual = serde_json::to_vec(&out.request.body(&out.wire)).unwrap();
         assert!(
             expected == actual,
@@ -179,6 +187,8 @@ fn estimates_and_response_usage_calibration() {
         100,
         Usage {
             input_tokens: 200,
+            reasoning: 0,
+            cache_miss: None,
             cached_tokens: 50,
             output_tokens: 10,
         },
@@ -204,6 +214,7 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     };
     let history: Vec<_> = (1..=3)
         .map(|seq| AnsweredTurn {
+            replay: vec![],
             seq,
             page_id: 0,
             question: "问题".into(),
@@ -229,11 +240,10 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     };
     let est = TokenEstimator::default();
     let all = ctx.assemble(&selection, &est).unwrap();
-    assert_eq!(all.ledger.available, 30_000 - 1500 - 8192);
+    assert_eq!(all.ledger.available, 30_000 - 8192);
     let total = all.ledger.total();
     for (short, trimmed, turns) in [(1, 1, 3), (81, 2, 3), (161, 3, 2)] {
-        // floor(0.95 * window) - 8192 = target.
-        ctx.max_context = ((8192 + total - short) * 20).div_ceil(19) as u32;
+        ctx.max_context = (total - short) as u32;
         let out = ctx.assemble(&selection, &est).unwrap();
         assert_eq!(out.ledger.trimmed, trimmed);
         assert_eq!(
@@ -254,4 +264,98 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     assert_eq!(out.request.messages.first(), all.request.messages.first());
     assert_eq!(out.request.messages.last(), all.request.messages.last());
     assert!(out.ledger.total() > u64::from(out.ledger.available));
+}
+
+#[test]
+fn both_entries_use_the_remaining_conversation_budget_across_pages() {
+    let history: Vec<_> = (1..=16)
+        .map(|seq| {
+            AnsweredTurn::from_scene(
+                seq,
+                "问".into(),
+                "文".repeat(9000),
+                &Scene {
+                    page_id: seq,
+                    page: Some("old".into()),
+                    ..Scene::default()
+                },
+            )
+        })
+        .collect();
+    for purpose in [Purpose::Live, Purpose::Chat] {
+        let selection =
+            select_for_settings(&ChatSettings::default(), purpose, ModelNeed::default()).unwrap();
+        let out = Context {
+            system: "s",
+            extras: &ExtraBlocks::default(),
+            history: &history,
+            scene: &Scene {
+                page_id: 90,
+                page: Some("now".into()),
+                ..Scene::default()
+            },
+            question: "再讲讲",
+            purpose,
+            max_context: u32::MAX,
+        }
+        .assemble(&selection, &TokenEstimator::default())
+        .unwrap();
+        assert_eq!(out.ledger.available, 256_000);
+        assert!(out.ledger.total() <= 256_000);
+        assert_eq!(out.ledger.turns, (3..=16).collect::<Vec<_>>());
+        assert!(!out.request.body(&out.wire).to_string().contains("old"));
+    }
+}
+
+#[test]
+fn context_parts_include_tool_costs_and_followup_results() {
+    let selection = select_for_settings(
+        &ChatSettings::default(),
+        Purpose::Chat,
+        ModelNeed::default(),
+    )
+    .unwrap();
+    let est = TokenEstimator::default();
+    let mut req = Context {
+        system: "sys",
+        extras: &Default::default(),
+        history: &[],
+        scene: &Default::default(),
+        question: "hello",
+        purpose: Purpose::Chat,
+        max_context: 256000,
+    }
+    .assemble(&selection, &est)
+    .unwrap();
+    let mut reports = vec![];
+    req.request.tools.push(ToolSchema {
+        name: "read".into(),
+        description: "Read".into(),
+        parameters: serde_json::json!({}),
+    });
+    let mut meter = Accounting {
+        previous_len: req.request.messages.len(),
+        ledger: req.ledger,
+        estimator: &est,
+        reports: &mut reports,
+    };
+    meter.prepare(&mut req.request).unwrap();
+    req.request.messages.push(Message::Tool {
+        call_id: "call".into(),
+        content: "answer".into(),
+    });
+    meter.prepare(&mut req.request).unwrap();
+    assert!(reports[0].tools > 0);
+    assert_eq!(reports[1].total() - reports[0].total(), est.text("answer"));
+    let data = reports[1].snapshot("c");
+    assert_eq!(data["window"], 1_000_000);
+    assert_eq!(
+        data["used"],
+        data["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["tokens"].as_u64().unwrap())
+            .sum::<u64>()
+    );
 }

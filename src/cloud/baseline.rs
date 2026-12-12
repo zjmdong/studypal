@@ -1,5 +1,5 @@
 //! The 0.2.0 request baseline: for a fixed set of inputs, the exact chat request body
-//! the app sends. Later versions must send the same bytes for the same inputs.
+//! the app sends. Conversation history was updated for shared, budget-based context.
 //!
 //! Each case is a pair of files in `tests/fixtures/baseline-0.2.0/`:
 //! `<case>.input.json` (what the app was given) and `<case>.request.json` (the body on
@@ -58,18 +58,16 @@ pub(super) fn wire(case: &Case) -> Result<Vec<u8>> {
 fn turns(case: &Case) -> Result<(Kind, Vec<AnsweredTurn>)> {
     Ok(match case.mode.as_str() {
         "live" => {
-            let mut history = crate::live_turn::LiveHistory::new(case.history.clone());
+            let mut history = crate::tutor_turn::previous_turns(&case.history);
             for event in &case.events {
-                history.turn_page(event.scene.page_id);
                 history.push(AnsweredTurn::from_scene(
-                    0,
+                    history.len() as u64 + 1,
                     event.question.clone(),
                     event.answer.clone(),
                     &event.scene,
                 ));
             }
-            history.turn_page(case.scene.page_id);
-            (Kind::Live, history.snapshot())
+            (Kind::Live, history)
         }
         "text" => (Kind::Text, crate::tutor_turn::previous_turns(&case.history)),
         other => anyhow::bail!("unknown mode {other}"),
@@ -358,63 +356,6 @@ fn baseline_requests_match() -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[test]
-fn live_history_rules() {
-    use crate::live_turn::LiveHistory;
-    let pair = |q: &str, files: usize| {
-        Previous(
-            q.into(),
-            "答".into(),
-            (0..files)
-                .map(|_| Attachment {
-                    name: "图".into(),
-                    images: vec![PHOTO.into()],
-                    text: String::new(),
-                })
-                .collect(),
-        )
-    };
-    let answered = |q: &str, files: usize| {
-        let Previous(question, answer, attachments) = pair(q, files);
-        AnsweredTurn {
-            seq: 0,
-            page_id: 0,
-            question,
-            answer,
-            attachments,
-        }
-    };
-    let questions = |history: &LiveHistory| -> Vec<String> {
-        history.turns().iter().map(|t| t.question.clone()).collect()
-    };
-    let mut history = LiveHistory::new((0..7).map(|i| pair(&i.to_string(), 0)).collect());
-    assert_eq!(questions(&history), ["2", "3", "4", "5", "6"]);
-    history.push(answered("7", 1));
-    assert_eq!(questions(&history), ["3", "4", "5", "6", "7"]);
-    history.push(answered("8", 1));
-    assert!(
-        history.turns()[3].attachments.is_empty(),
-        "older pictures are dropped"
-    );
-    assert_eq!(history.turns()[4].attachments.len(), 1);
-    history.push(answered("9", 0));
-    assert_eq!(
-        history.turns()[3].attachments.len(),
-        1,
-        "a reply without pictures keeps them"
-    );
-    history.turn_page(4);
-    history.turn_page(0);
-    history.turn_page(4);
-    assert_eq!(
-        history.turns().len(),
-        5,
-        "losing the page is not a new page"
-    );
-    history.turn_page(5);
-    assert!(history.turns().is_empty(), "a new page starts afresh");
 }
 
 /// With the student's audio on, DeepSeek's own API also gets `read_aloud` and keeps JSON

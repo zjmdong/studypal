@@ -10,9 +10,9 @@
 //!
 //! `ms` counts from the end of the spoken question (`endpoint_ms` on), or from the
 //! start of the reply for a typed one, as in 0.2.0. The session sends `complete` or
-//! `error` with the turn's number and keeps the history.
+//! `error` with the turn's number while the database owns conversation history.
 
-use crate::cloud::{Cloud, Previous, Scene};
+use crate::cloud::{Cloud, Scene};
 use crate::tutor_turn::{self, Notify, TutorTurn, Voice};
 use serde_json::json;
 use std::sync::Arc;
@@ -23,75 +23,6 @@ use studypal_harness::agent::events::TurnStatus;
 use studypal_harness::channels::listen;
 use studypal_harness::registry::capability::Kind;
 use tokio_util::sync::CancellationToken;
-
-/// Earlier questions a live session keeps for the next one.
-pub const LIVE_TURNS: usize = 5;
-
-/// The history a live session sends: the last few answered questions on the current
-/// page. Only the newest question with pictures keeps them. (The rules of 0.2.0; the
-/// turn runner applies the same window again, which changes nothing.)
-#[derive(Default)]
-pub struct LiveHistory {
-    turns: Vec<AnsweredTurn>,
-    page_id: u64,
-    seq: u64,
-}
-
-fn copy(turn: &AnsweredTurn) -> AnsweredTurn {
-    AnsweredTurn {
-        seq: turn.seq,
-        page_id: turn.page_id,
-        question: turn.question.clone(),
-        answer: turn.answer.clone(),
-        attachments: turn.attachments.clone(),
-    }
-}
-
-impl LiveHistory {
-    /// The history the page hands over when the session starts.
-    pub fn new(mut pairs: Vec<Previous>) -> Self {
-        pairs.drain(..pairs.len().saturating_sub(LIVE_TURNS));
-        let turns = tutor_turn::previous_turns(&pairs);
-        let seq = turns.len() as u64;
-        Self {
-            turns,
-            page_id: 0,
-            seq,
-        }
-    }
-
-    /// A question arrived about this page. Turning to another page starts afresh.
-    pub fn turn_page(&mut self, page_id: u64) {
-        if self.page_id != 0 && page_id != 0 && self.page_id != page_id {
-            self.turns.clear();
-        }
-        self.page_id = page_id;
-    }
-
-    /// A question was answered.
-    pub fn push(&mut self, mut turn: AnsweredTurn) {
-        if !turn.attachments.is_empty() {
-            for old in &mut self.turns {
-                old.attachments.clear();
-            }
-        }
-        self.seq += 1;
-        turn.seq = self.seq;
-        self.turns.push(turn);
-        if self.turns.len() > LIVE_TURNS {
-            self.turns.remove(0);
-        }
-    }
-
-    pub fn turns(&self) -> &[AnsweredTurn] {
-        &self.turns
-    }
-
-    /// A copy for a question answered in the background.
-    pub fn snapshot(&self) -> Vec<AnsweredTurn> {
-        self.turns().iter().map(copy).collect()
-    }
-}
 
 /// What a live question is answered with.
 pub struct Live<'a> {

@@ -202,3 +202,115 @@ async fn measure_turn_runner_overhead() {
     .unwrap();
     eprintln!("input to Provider.chat: {times:?}");
 }
+
+#[tokio::test]
+async fn read_pdf_in_fifteen_batches_then_get_a_scan_as_user_image() {
+    use studypal_harness::pdf::{PageSource, ReadPdf};
+    struct Fixture;
+    #[async_trait]
+    impl PageSource for Fixture {
+        async fn read(&self, id: &str, pages: &[u32], image: bool) -> Result<Vec<String>, String> {
+            assert_eq!(id, "lecture");
+            Ok(pages
+                .iter()
+                .map(|n| {
+                    if image {
+                        "data:image/jpeg;base64,YQ==".into()
+                    } else {
+                        format!("lesson {n}")
+                    }
+                })
+                .collect())
+        }
+    }
+    let mut executor = Executor::new();
+    executor
+        .register(Arc::new(ReadPdf::new(Arc::new(Fixture))))
+        .unwrap();
+    let ask = |pages: String, mode: &str| {
+        Script::call(
+            &format!("p{pages}"),
+            "read_pdf",
+            &json!({"attachment_id":"lecture","pages":pages,"mode":mode}).to_string(),
+        )
+    };
+    let mut scripts: Vec<_> = (0..15)
+        .map(|i| ask(format!("{}-{}", i * 20 + 1, i * 20 + 20), "text"))
+        .collect();
+    scripts.push(ask("57".into(), "image"));
+    scripts.push(Script::answer(turn::ANSWER));
+    let fake = FakeProvider::with(scripts);
+    let selection = select_for_settings(
+        &ChatSettings::default(),
+        Purpose::Chat,
+        ModelNeed::default(),
+    )
+    .unwrap();
+    let mut cap = turn::capability();
+    cap.tools = &["read_pdf"];
+    cap.budget.tools.tool_rounds = 20;
+    let report = turn::runner(
+        &fake,
+        &selection,
+        &executor,
+        &EventBus::default(),
+        &TokenEstimator::default(),
+    )
+    .run(&cap, turn::input(&Scene::default()), Default::default())
+    .await;
+    assert_eq!(report.status, TurnStatus::Completed);
+    assert_eq!(report.ledgers.len(), 17);
+    let requests = fake.requests();
+    let last = requests.last().unwrap().body(&selection.wire);
+    let messages = last["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["role"], "user");
+    assert_eq!(messages.last().unwrap()["content"][1]["type"], "image_url");
+    assert_eq!(messages[messages.len() - 2]["role"], "tool");
+    assert!(messages.iter().any(|v| v["content"]
+        .as_str()
+        .is_some_and(|s| s.contains("lesson 300"))));
+    assert!(messages.iter().any(|v| v["content"]
+        .as_str()
+        .is_some_and(|s| s.contains("lesson 57"))));
+}
+
+#[tokio::test]
+async fn context_error_retries_once_with_half_the_input() {
+    use studypal_harness::agent::context::AnsweredTurn;
+    let cap = turn::capability();
+    let model = select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let scene = Scene::default();
+    let history: Vec<_> = (1..=40)
+        .map(|seq| AnsweredTurn::from_scene(seq, "why".repeat(1500), "answer".repeat(100), &scene))
+        .collect();
+    for success in [true, false] {
+        let fail = || Script::refuse(ErrorCode::ContextTooLong, "too long");
+        let fake = FakeProvider::with([
+            fail(),
+            if success {
+                Script::answer(turn::ANSWER)
+            } else {
+                fail()
+            },
+        ]);
+        let report = turn::runner(
+            &fake,
+            &model,
+            &Executor::new(),
+            &EventBus::default(),
+            &TokenEstimator::default(),
+        )
+        .run(
+            &cap,
+            TurnInput {
+                history: &history,
+                ..turn::input(&scene)
+            },
+            Default::default(),
+        )
+        .await;
+        assert_eq!(report.status == TurnStatus::Completed, success);
+        assert_eq!(fake.requests().len(), 2);
+        assert!(report.ledgers[1].total() * 2 <= report.ledgers[0].total());
+    }
+}

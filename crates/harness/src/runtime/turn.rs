@@ -63,6 +63,7 @@ pub struct TurnReport {
     pub turn_id: String,
     pub status: TurnStatus,
     pub ledgers: Vec<Ledger>,
+    pub usage: Usage,
     /// Newly generated assistant and tool messages, including partial replies.
     pub messages: Vec<Message>,
 }
@@ -103,6 +104,7 @@ impl ReplyProcessor for JsonReply {
 pub struct TurnSteps<'a> {
     runner: &'a TurnRunner<'a>,
     input: &'a TurnInput<'a>,
+    extras: &'a ExtraBlocks,
     capability: &'a CapabilityManifest,
     turn: Arc<Mutex<Turn>>,
     cancel: &'a CancellationToken,
@@ -131,22 +133,13 @@ impl TurnSteps<'_> {
                 Prompt::Caller => self.input.system,
                 Prompt::Fixed(text) => text,
             },
-            extras: &ExtraBlocks::default(),
+            extras: self.extras,
             history: self.input.history,
             scene: self.input.scene,
             question,
             purpose: cap.purpose_for(self.input.kind),
             max_context: cap.recipe.max_context,
         };
-        let mut built = ctx
-            .assemble_for(
-                runner.selection,
-                runner.estimator,
-                self.input.kind == Kind::Live,
-                cap.budget.output_tokens,
-            )
-            .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
-        self.ledgers.push(built.ledger);
         let allowed = if runner.selection.tools_with_json {
             cap.tools
                 .iter()
@@ -155,6 +148,15 @@ impl TurnSteps<'_> {
         } else {
             Vec::new()
         };
+        let mut built = ctx
+            .assemble_for(
+                runner.selection,
+                runner.estimator,
+                cap.budget.output_tokens,
+                !allowed.is_empty(),
+            )
+            .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
+
         built.request.tools = allowed
             .iter()
             .map(|spec| crate::registry::schema::tool_schema(spec))
@@ -174,6 +176,12 @@ impl TurnSteps<'_> {
             }
         };
         AgentLoop {
+            accounting: Some(crate::agent::context::Accounting {
+                previous_len: built.request.messages.len(),
+                ledger: built.ledger,
+                estimator: runner.estimator,
+                reports: &mut self.ledgers,
+            }),
             provider: runner.provider,
             executor: runner.executor,
             results: runner.results.clone(),
@@ -202,6 +210,17 @@ impl TurnRunner<'_> {
         input: TurnInput<'_>,
         cancel: CancellationToken,
     ) -> TurnReport {
+        self.run_with(cap, input, cancel, &ExtraBlocks::default())
+            .await
+    }
+
+    pub async fn run_with(
+        &self,
+        cap: &CapabilityManifest,
+        input: TurnInput<'_>,
+        cancel: CancellationToken,
+        extras: &ExtraBlocks,
+    ) -> TurnReport {
         let turn = self
             .bus
             .start_turn(input.conversation_id, cap.id, &self.selection.model.id);
@@ -227,6 +246,7 @@ impl TurnRunner<'_> {
         });
         let mut steps = TurnSteps {
             runner: self,
+            extras,
             input: &input,
             capability: cap,
             turn: turn.clone(),
@@ -289,6 +309,7 @@ impl TurnRunner<'_> {
             status,
             messages: steps.messages.0,
             ledgers: steps.ledgers,
+            usage: steps.usage,
         }
     }
 }

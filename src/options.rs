@@ -32,7 +32,10 @@ pub struct Services {
 #[derive(Default, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Options {
+    #[serde(skip)]
+    pub turn: Option<crate::conversations::turn::Active>,
     pub apis: Services,
+    pub language: String,
     pub preferences: String,
     pub system_prompt: String,
     pub voice: String,

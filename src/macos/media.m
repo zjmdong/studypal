@@ -183,13 +183,14 @@ void sp_close(void *handle) {
     }
 }
 
-char *sp_pdf(const uint8_t *bytes, size_t len) {
+char *sp_pdf(const uint8_t *bytes, size_t len, const uint32_t *numbers, size_t count) {
     @autoreleasepool {
         PDFDocument *document = [[PDFDocument alloc] initWithData:[NSData dataWithBytes:bytes length:len]];
         if (!document || [document isLocked]) return NULL;
-        if (document.pageCount < 1 || document.pageCount > 6) return strdup("每份 PDF 支持 1–6 页，请选取需要讨论的页面。");
         NSMutableArray *pages = [NSMutableArray array];
-        for (NSUInteger i=0; i<document.pageCount; ++i) @autoreleasepool {
+        for (size_t k=0; k<count; ++k) @autoreleasepool {
+            if (numbers[k] == 0 || numbers[k] > document.pageCount) return NULL;
+            NSUInteger i=numbers[k]-1;
             CGPDFPageRef page = [document pageAtIndex:i].pageRef;
             if (!page) return NULL;
             CGRect box = CGPDFPageGetBoxRect(page,kCGPDFCropBox);

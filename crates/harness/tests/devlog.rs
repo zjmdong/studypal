@@ -46,6 +46,7 @@ async fn retains_only_safe_request_data_ledger_events_and_timings() {
     .assemble(&sel, &TokenEstimator::default())
     .unwrap();
     built.request.messages.push(Message::Assistant {
+        reasoning_content: String::new(),
         content: None,
         tool_calls: vec![ToolCall {
             id: "id".into(),

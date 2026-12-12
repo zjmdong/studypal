@@ -141,6 +141,7 @@ impl Case {
         let turn = EventBus::new(64, vec![self.events.clone()]).start_turn("conv", "tutor", "fake");
         let allowed: Vec<_> = self.tools.iter().map(|tool| tool.spec()).collect();
         let mut agent = AgentLoop {
+            accounting: None,
             provider: &self.fake,
             executor: &self.executor,
             allowed: &allowed,
@@ -291,7 +292,7 @@ async fn a_tool_round_appends_messages_and_accumulates_usage() {
     assert_ne!(requests[0].request_id, requests[1].request_id);
     assert_eq!(requests[1].messages[1..], c.history.0[..2]);
     assert!(
-        matches!(&requests[1].messages[1], Message::Assistant{content:Some(t),tool_calls} if t=="checking" && tool_calls[0].arguments=="{}")
+        matches!(&requests[1].messages[1], Message::Assistant{content:Some(t),tool_calls,..} if t=="checking" && tool_calls[0].arguments=="{}")
     );
     assert!(
         matches!(&requests[1].messages[2], Message::Tool{call_id,content} if call_id=="a" && content=="result a")
@@ -456,4 +457,56 @@ async fn parallel_reads_join_in_model_order_and_writes_are_barriers() {
         })
         .collect();
     assert_eq!(ids, ["a", "b", "c", "d"]);
+}
+
+#[tokio::test]
+async fn private_reasoning_survives_tool_rounds_but_never_becomes_a_caption() {
+    use studypal_harness::llm::{Effort, ReasoningField, Wire};
+    for purpose in [Purpose::Live, Purpose::Chat] {
+        for level in [Effort::Low, Effort::High, Effort::Max] {
+            let mut c = Case::new([
+                Script::new()
+                    .reasoning("private")
+                    .tool_call(0, "r", "read", &["{}"])
+                    .done(FinishReason::ToolCalls),
+                Script::new()
+                    .reasoning("second")
+                    .text(r#"{"sentences":[{"display":"完成","speech":"完成"}]}"#)
+                    .done(FinishReason::Stop),
+            ]);
+            c.sentences = true;
+            c.request.reasoning = Reasoning::Effort(level);
+            c.request.purpose = purpose;
+            c.run(TurnStatus::Completed).await;
+            let wire = Wire {
+                reasoning: ReasoningField::Thinking,
+                include_usage: false,
+            };
+            let mut sent = c.fake.requests().pop().unwrap();
+            let body = sent.body(&wire);
+            assert_eq!(body["reasoning_effort"], json!(level));
+            assert_eq!(body["messages"][1]["reasoning_content"], "private");
+            assert_eq!(body["response_format"]["type"], "json_object");
+            assert_eq!(
+                sent.reasoning.output(8192),
+                if level == Effort::Max { 131072 } else { 65536 }
+            );
+            sent.tools.clear();
+            assert!(sent.body(&wire)["messages"][1]
+                .get("reasoning_content")
+                .is_none());
+            let events = c.events.0.lock().unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, TurnEvent::ReasoningDone { .. }))
+                    .count(),
+                2
+            );
+            assert!(events.iter().any(|e|matches!(e,TurnEvent::Sentence{display,speech} if display=="完成" && speech=="完成")));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e,TurnEvent::Text{delta} if delta.contains("private"))));
+        }
+    }
 }

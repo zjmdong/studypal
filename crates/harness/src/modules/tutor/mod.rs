@@ -79,7 +79,7 @@ pub fn system_prompt(style: &str, wake_words: &[String], preferences: &str) -> S
 
 /// The tools the tutor may offer. `read_aloud` reaches the model only where the
 /// provider takes JSON mode and tools together (`json_with_tools`).
-pub const TOOLS: &[&str] = &[read_aloud::NAME];
+pub const TOOLS: &[&str] = &[read_aloud::NAME, crate::pdf::NAME, "read_turns"];
 
 /// The tutor capability: the default for both the live and the text entry. The caller
 /// supplies [`system_prompt`]; whether it speaks follows the student's audio switch
@@ -175,7 +175,7 @@ mod tests {
         let store = Store::open_with(dir.path().join("app.db"), &migrations).unwrap();
         let registry = ModuleRegistry::with_store(store, modules, &overrides).unwrap();
         let cap = registry.capability(ID).unwrap();
-        assert_eq!(cap.tools, ["read_aloud"]);
+        assert_eq!(cap.tools, TOOLS);
         let mut active = registry.modules().map(|m| m.id);
         assert_eq!(active.next(), Some(ID));
     }
@@ -188,7 +188,7 @@ mod tests {
         }
         let cap = capability();
         assert!(matches!(cap.output, OutputMode::Sentences));
-        assert_eq!(cap.tools, ["read_aloud"]);
+        assert_eq!(cap.tools, TOOLS);
         assert_eq!(cap.purpose_for(Kind::Live), Purpose::Live);
         assert_eq!(cap.purpose_for(Kind::Text), Purpose::Chat);
     }

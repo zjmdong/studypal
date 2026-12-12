@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
 
-pub fn render(bytes: &[u8]) -> Result<Vec<String>> {
-    let response =
-        crate::native::owned_text(unsafe { crate::native::sp_pdf(bytes.as_ptr(), bytes.len()) })
-            .context("PDF 页面读取不完整")?;
+pub fn render(bytes: &[u8], pages: &[u32]) -> Result<Vec<String>> {
+    let response = crate::native::owned_text(unsafe {
+        crate::native::sp_pdf(bytes.as_ptr(), bytes.len(), pages.as_ptr(), pages.len())
+    })
+    .context("PDF 页面读取不完整")?;
     if !response.starts_with('[') {
         bail!("{response}");
     }
@@ -61,8 +62,8 @@ mod tests {
     }
 
     #[test]
-    fn renders_rotated_jpegs_and_enforces_page_limit() {
-        let pages = render(&document(6)).unwrap();
+    fn renders_rotated_jpegs_and_checks_requested_pages() {
+        let pages = render(&document(6), &[1, 2, 3, 4, 5, 6]).unwrap();
         assert_eq!(pages.len(), 6);
         for data in pages {
             let bytes = STANDARD
@@ -92,10 +93,8 @@ mod tests {
                 assert!(luma(x, y) > 200, "expected paper at {x},{y}");
             }
         }
-        assert!(render(&document(7))
-            .unwrap_err()
-            .to_string()
-            .contains("1–6"));
-        assert!(render(b"invalid").is_err());
+        assert_eq!(render(&document(7), &[7]).unwrap().len(), 1);
+        assert!(render(&document(6), &[7]).is_err());
+        assert!(render(b"invalid", &[1]).is_err());
     }
 }

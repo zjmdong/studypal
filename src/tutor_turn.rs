@@ -19,7 +19,9 @@
 //! student hears the passage, not the passage and a spoken answer.
 //! Nothing is sent after the turn was cancelled.
 
-use crate::cloud::{Attachment, Cloud, Previous, Scene};
+#[cfg(test)]
+use crate::cloud::Previous;
+use crate::cloud::{Attachment, Cloud, Scene};
 use crate::options::Options;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -63,10 +65,19 @@ pub fn selection(options: &Options) -> Result<Selection, String> {
     let chat = &options.apis.chat;
     let settings = ChatSettings {
         url: chat.url.clone(),
-        model: chat.model.clone(),
+        model: options
+            .turn
+            .as_ref()
+            .map(|t| t.settings.model.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| chat.model.clone()),
     };
-    select_for_settings(&settings, Purpose::Chat, tutor::capability().model)
-        .map_err(|e| tutor_error(&e))
+    let mut model = select_for_settings(&settings, Purpose::Chat, tutor::capability().model)
+        .map_err(|e| tutor_error(&e))?;
+    if let Some(turn) = &options.turn {
+        turn.apply(&mut model);
+    }
+    Ok(model)
 }
 
 fn tutor_error(error: &LlmError) -> String {
@@ -85,6 +96,11 @@ struct Bridge {
     cancel: CancellationToken,
     captions: Mutex<Captions>,
     first: OnceLock<u64>,
+    thinking: Mutex<u64>,
+    bill: Mutex<crate::conversations::stats::Bill>,
+    flash: bool,
+    en: bool,
+    bound: bool,
     error: Mutex<Option<String>>,
     turn: Arc<Mutex<String>>,
 }
@@ -102,6 +118,36 @@ impl EventSink for Bridge {
                 *self.turn.lock().unwrap_or_else(|p| p.into_inner()) = e.turn_id.clone();
                 if !self.cancel.is_cancelled() {
                     (self.notify)("stage", json!({"text": "正在思考"}));
+                }
+            }
+            TurnEvent::RequestUsage {
+                usage,
+                requested_at,
+            } if self.bound => {
+                let data = self.bill.lock().unwrap().add(
+                    *usage,
+                    *requested_at,
+                    self.flash,
+                    self.en,
+                    &e.turn_id,
+                );
+                if !self.cancel.is_cancelled() {
+                    (self.notify)("usage", data);
+                }
+            }
+            TurnEvent::Context { data } if self.bound && !self.cancel.is_cancelled() => {
+                (self.notify)("context", data.clone());
+            }
+            TurnEvent::Reasoning { delta } if !self.cancel.is_cancelled() => {
+                (self.notify)("reasoning", json!({"turn_id":e.turn_id,"delta":delta}));
+            }
+            TurnEvent::ReasoningDone { ms, tokens } => {
+                *self.thinking.lock().unwrap() += ms;
+                if !self.cancel.is_cancelled() {
+                    (self.notify)(
+                        "reasoning_done",
+                        json!({"turn_id":e.turn_id,"ms":ms,"tokens":tokens}),
+                    );
                 }
             }
             TurnEvent::Sentence { display, .. } if !self.cancel.is_cancelled() => {
@@ -177,7 +223,7 @@ pub struct TutorTurn<'a> {
     pub conversation: &'a str,
     pub question: &'a str,
     pub scene: &'a Scene,
-    /// What was answered before, already cut as the page or the live session cuts it.
+    /// What was answered before, newest answered turns in this conversation.
     pub history: &'a [AnsweredTurn],
     /// The voice, when the student's audio is on. `read_aloud` is offered only then.
     pub voice: Option<Voice>,
@@ -194,11 +240,13 @@ pub struct Answered {
 }
 
 /// The chat page's history pairs as answered turns.
+#[cfg(test)]
 pub fn previous_turns(pairs: &[Previous]) -> Vec<AnsweredTurn> {
     pairs
         .iter()
         .enumerate()
         .map(|(i, Previous(question, answer, files))| AnsweredTurn {
+            replay: vec![],
             seq: i as u64 + 1,
             page_id: 0,
             question: question.clone(),
@@ -213,6 +261,7 @@ fn images(attachments: &[Attachment]) -> usize {
 }
 
 /// Runs one question. `Ok` with how the turn ended, or the error to show.
+#[cfg(test)]
 pub async fn run(
     provider: &dyn Provider,
     selection: &Selection,
@@ -220,6 +269,18 @@ pub async fn run(
     notify: Notify,
     recorder: Option<Arc<Recorder>>,
     cancel: &CancellationToken,
+) -> Result<Answered, String> {
+    run_inner(provider, selection, input, notify, recorder, cancel, None).await
+}
+
+async fn run_inner(
+    provider: &dyn Provider,
+    selection: &Selection,
+    input: TutorTurn<'_>,
+    notify: Notify,
+    recorder: Option<Arc<Recorder>>,
+    cancel: &CancellationToken,
+    background: Option<studypal_harness::llm::ByokProvider>,
 ) -> Result<Answered, String> {
     let options = input.options;
     let system = system_prompt(options);
@@ -246,6 +307,50 @@ pub async fn run(
             .register(Arc::new(tool))
             .map_err(|e| e.to_string())?;
     }
+    if selection.tools_with_json
+        && (options.turn.as_ref().is_some_and(|t| t.has_pdf)
+            || input
+                .scene
+                .attachments
+                .iter()
+                .any(|f| f.text.contains("用 read_pdf 读取")))
+    {
+        let source = crate::conversations::documents::Documents(options.turn.clone());
+        executor
+            .register(Arc::new(studypal_harness::pdf::ReadPdf::new(Arc::new(
+                source,
+            ))))
+            .map_err(|e| e.to_string())?;
+    }
+    let estimator = TokenEstimator::default();
+    let mut plan = None;
+    let results: Arc<dyn studypal_harness::registry::tool::ResultStore> =
+        if let Some(active) = &options.turn {
+            let prepared = active
+                .plan(
+                    provider,
+                    selection,
+                    input.history,
+                    estimator.text(&system) + estimator.text(input.question),
+                    cancel,
+                )
+                .await;
+            if selection.tools_with_json
+                && (!prepared.extras.checkpoint.is_empty()
+                    || prepared.history.len() > 2
+                    || active.has_pdf)
+            {
+                executor
+                    .register(Arc::new(crate::conversations::compact::ReadTurns::new(
+                        active.clone(),
+                    )))
+                    .map_err(|e| e.to_string())?;
+            }
+            plan = Some(prepared);
+            Arc::new(active.clone())
+        } else {
+            Arc::new(MemoryResults::default())
+        };
     let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
         notify,
@@ -254,6 +359,12 @@ pub async fn run(
         cancel: cancel.clone(),
         captions: Mutex::new(Captions::new()),
         first: OnceLock::new(),
+        thinking: Mutex::default(),
+        bill: Mutex::default(),
+        flash: selection.wire.include_usage
+            && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
+        en: options.language == "en",
+        bound: options.turn.is_some(),
         error: Mutex::new(None),
         turn: turn.clone(),
     });
@@ -267,12 +378,11 @@ pub async fn run(
         recorder: recorder.as_deref(),
         turn,
     };
-    let estimator = TokenEstimator::default();
     let runner = TurnRunner {
         provider: &recorded,
         selection,
         executor: &executor,
-        results: Arc::new(MemoryResults::default()),
+        results,
         bus: &bus,
         estimator: &estimator,
         speech: voice.as_ref().map(|v| SpeechOutput {
@@ -282,24 +392,57 @@ pub async fn run(
             audio: &*audio,
         }),
     };
-    let capability = tutor::capability();
+    let mut capability = tutor::capability();
+    if matches!(input.kind, Kind::Text) {
+        capability.budget.tools.tool_rounds = 20;
+        capability.budget.tools.tool_time = std::time::Duration::from_secs(120);
+    }
+    let empty = Default::default();
     let report = runner
-        .run(
+        .run_with(
             &capability,
             TurnInput {
                 conversation_id: input.conversation,
                 kind: input.kind,
                 system: &system,
-                history: input.history,
+                history: plan.as_ref().map_or(input.history, |p| &p.history),
                 scene: input.scene,
                 question: input.question,
             },
             cancel.clone(),
+            plan.as_ref().map_or(&empty, |p| &p.extras),
         )
         .await;
     if let Some(recorder) = &recorder {
+        if let Some((to, failed)) = plan.as_ref().and_then(|p| p.outcome) {
+            recorder.compaction(&report.turn_id, to, failed);
+        }
         for ledger in &report.ledgers {
             recorder.ledger(&report.turn_id, ledger);
+        }
+    }
+    if let Some(turn) = &options.turn {
+        let ms = *bridge.thinking.lock().unwrap();
+        let bill = bridge.bill.lock().unwrap().clone();
+        turn.record(&report, &selection.model.id, ms, bill).await?;
+        if let (Some(plan), Some(provider), Some(ledger)) =
+            (plan, background, report.ledgers.last())
+        {
+            if report.status == TurnStatus::Completed
+                && plan.outcome.is_none()
+                && (ledger.total() + u64::from(report.usage.output_tokens)) * 10 >= plan.limit * 7
+            {
+                let (active, model, id) = (
+                    turn.clone(),
+                    selection.model.id.clone(),
+                    report.turn_id.clone(),
+                );
+                tokio::spawn(async move {
+                    active
+                        .background(&provider, &model, plan, recorder, id)
+                        .await;
+                });
+            }
         }
     }
     let scene = input.scene;
@@ -386,14 +529,24 @@ pub async fn answer(
             return Err(e.to_string());
         }
     };
-    run(&provider, &selection, input, notify, recorder, cancel).await
+    run_inner(
+        &provider,
+        &selection,
+        input,
+        notify,
+        recorder,
+        cancel,
+        Some(provider.clone()),
+    )
+    .await
 }
 
 /// What the chat page asks.
 pub struct TextQuestion<'a> {
     pub question: &'a str,
     pub scene: &'a Scene,
-    pub history: &'a [Previous],
+    pub history: &'a [AnsweredTurn],
+    pub conversation: &'a str,
     /// The student's audio switch.
     pub speak: bool,
 }
@@ -406,14 +559,13 @@ pub async fn answer_text(
     recorder: Option<Arc<Recorder>>,
     cancel: &CancellationToken,
 ) -> Result<TurnStatus, String> {
-    let history = previous_turns(ask.history);
     let input = TutorTurn {
         options: cloud.options(),
         kind: Kind::Text,
-        conversation: "text",
+        conversation: ask.conversation,
         question: ask.question,
         scene: ask.scene,
-        history: &history,
+        history: ask.history,
         voice: ask.speak.then(|| Voice {
             queue: cloud.speech_queue(),
             mute: CancellationToken::new(),

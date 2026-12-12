@@ -26,7 +26,7 @@ async function fileTransaction(mode, work) {
 }
 function rememberFiles(chat, files) {
   for (const file of files) fileMemory.set(file.id, { ...file, chat });
-  return files.map(({ id, name }) => ({ id, name }));
+  return files.map(({ id, name, camera }) => ({ id, name, camera: !!camera }));
 }
 function toDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -37,6 +37,13 @@ function toDataURL(file) {
   });
 }
 async function prepareFile(file) {
+  if (/\.pdf$/i.test(file.name)) {
+    if (file.size > 20 * 1024 * 1024) throw Error("PDF 最大为 20 MB");
+    return invoke("prepare_pdf", { name: file.name, chat: current.id,
+      url: cloudOptions(prefs, settings.keys).apis.chat.url || "",
+      data: (await toDataURL(file)).split(",")[1],
+    });
+  }
   if (file.size > 10 * 1024 * 1024) throw Error("单个附件最大为 10 MB");
   const item = { id: makeId(), name: file.name, images: [], text: "" };
   if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
@@ -58,10 +65,6 @@ async function prepareFile(file) {
     } finally {
       bitmap.close();
     }
-  } else if (/\.pdf$/i.test(file.name)) {
-    item.images = await invoke("pdf_pages", {
-      data: (await toDataURL(file)).split(",")[1],
-    });
   } else if (/\.(md|txt|csv)$/i.test(file.name)) {
     item.text = new TextDecoder("utf-8", { fatal: true }).decode(
       await file.arrayBuffer(),

@@ -73,6 +73,7 @@ impl Default for Budget {
 }
 
 pub struct AgentLoop<'a> {
+    pub accounting: Option<super::context::Accounting<'a>>,
     pub provider: &'a dyn Provider,
     pub executor: &'a Executor,
     /// From the tools registered in the executor.
@@ -112,6 +113,9 @@ impl RunningTurn<'_> {
 
 #[derive(Default)]
 struct Response {
+    reasoning: String,
+    thinking: Option<Instant>,
+    tokens: Option<u32>,
     text: String,
     calls: ToolCallAssembler,
     expired: bool,
@@ -174,7 +178,7 @@ impl AgentLoop<'_> {
             speech,
             cancel: cancel.clone(),
             usage: *usage,
-            deadline: Instant::now() + self.budget.tool_time.min(Budget::default().tool_time),
+            deadline: Instant::now() + self.budget.tool_time.min(Duration::from_secs(120)),
         };
         let result = self
             .rounds(&mut state, request)
@@ -189,8 +193,9 @@ impl AgentLoop<'_> {
         state: &mut RunningTurn<'_>,
         mut request: ChatRequest,
     ) -> Result<(), TurnFailure> {
-        let mut rounds_left = self.budget.tool_rounds.min(Budget::default().tool_rounds);
+        let mut rounds_left = self.budget.tool_rounds.min(20);
         let mut forced = false;
+        let mut retried = false;
         loop {
             if !forced
                 && !request.tools.is_empty()
@@ -206,13 +211,46 @@ impl AgentLoop<'_> {
                 }
                 forced = true;
             }
-            // The common tools-off path can send the owned request (including images)
-            // directly. Only a tool-enabled call needs a copy for the next round.
+            if let Some(meter) = self.accounting.as_mut() {
+                meter.prepare(&mut request)?;
+                let mut turn = state.turn.lock().unwrap();
+                let data = meter.ledger.snapshot(turn.conversation_id());
+                turn.emit(TurnEvent::Context { data });
+            }
             let can_call =
                 !forced && !request.tools.is_empty() && request.tool_choice != ToolChoice::None;
-            let previous = can_call.then(|| request.clone());
+            let previous =
+                (can_call || (!retried && self.accounting.is_some())).then(|| request.clone());
             let mut response = Response::default();
             let result = self.stream(state, request, &mut response, can_call).await;
+            if !retried
+                && matches!(result, Err(TurnFailure::Model(ErrorCode::ContextTooLong)))
+                && response.text.is_empty()
+                && response.reasoning.is_empty()
+            {
+                if let (Some(meter), Some(mut retry)) =
+                    (self.accounting.as_mut(), previous.as_ref().cloned())
+                {
+                    // Keep this step's tool groups intact. Do not re-execute any calls.
+                    let from = meter.ledger.turns.first().copied().unwrap_or_default();
+                    let before = meter.ledger.turns.clone();
+                    meter.ledger.available = (meter.ledger.total() / 2) as u32;
+                    meter.prepare(&mut retry)?;
+                    meter.reports.pop();
+                    if let Some(&to_seq) =
+                        before.get(before.len().saturating_sub(meter.ledger.turns.len() + 1))
+                    {
+                        state.turn.lock().unwrap().emit(TurnEvent::Compacted {
+                            from_seq: from,
+                            to_seq,
+                        });
+                    }
+                    retried = true;
+                    retry.request_id = new_request_id();
+                    request = retry;
+                    continue;
+                }
+            }
             let text = (!response.text.is_empty()).then_some(response.text);
             // An interrupted tool argument is not an executable call.
             let calls = if result.is_ok() && !response.expired {
@@ -221,10 +259,11 @@ impl AgentLoop<'_> {
                 Vec::new()
             };
             let assistant = Message::Assistant {
+                reasoning_content: response.reasoning,
                 content: text,
                 tool_calls: calls.clone(),
             };
-            if !matches!(&assistant, Message::Assistant { content: None, tool_calls } if tool_calls.is_empty())
+            if !matches!(&assistant, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty())
             {
                 self.history.record(&assistant);
             }
@@ -267,6 +306,8 @@ impl AgentLoop<'_> {
         response: &mut Response,
         can_call: bool,
     ) -> Result<(), TurnFailure> {
+        let requested_at = crate::store::now_ms();
+        let thinking = request.reasoning.enabled();
         let cancel = state.cancel.child_token();
         let mut stream = tokio::select! {
             biased;
@@ -293,7 +334,17 @@ impl AgentLoop<'_> {
                     Some(Err(error)) => return Err(error.into()),
                 },
             };
+            if matches!(event,StreamEvent::Text(_)|StreamEvent::ToolCallDelta{..}) {
+                response.finish_thinking(state);
+            }
             match event {
+                StreamEvent::Reasoning(delta)=>{
+                    if thinking {
+                        response.thinking.get_or_insert_with(Instant::now);
+                        response.reasoning.push_str(&delta);
+                        state.turn.lock().unwrap().emit(TurnEvent::Reasoning{delta});
+                    }
+                }
                 StreamEvent::Text(delta) => {
                     response.text.push_str(&delta);
                     state.turn.lock().unwrap().emit(TurnEvent::Text {
@@ -304,6 +355,11 @@ impl AgentLoop<'_> {
                     parsed.map_err(|error| TurnFailure::reply(ErrorCode::Internal, error))?;
                 }
                 StreamEvent::Usage(usage) => {
+                    if self.accounting.is_some(){
+                        state.turn.lock().unwrap().emit(TurnEvent::RequestUsage{usage,requested_at});
+                    }
+                    response.tokens=Some(usage.reasoning);
+                    state.usage.reasoning=state.usage.reasoning.saturating_add(usage.reasoning);
                     state.usage.input_tokens =
                         state.usage.input_tokens.saturating_add(usage.input_tokens);
                     state.usage.cached_tokens = state
@@ -334,6 +390,7 @@ impl AgentLoop<'_> {
             }
         }
         }.await;
+        response.finish_thinking(state);
         let final_answer = response.calls.is_empty() && !response.expired;
         let end = outcome.as_ref().copied().unwrap_or_default();
         // A tool-only stream contains no sentence document to validate.
@@ -374,6 +431,7 @@ impl AgentLoop<'_> {
                 .iter()
                 .any(|s| s.name == call.name && s.permission == Permission::Read)
         };
+        let mut pictures = Vec::new();
         let mut rest = calls;
         let mut messages = Vec::with_capacity(calls.len());
         while !rest.is_empty() {
@@ -411,10 +469,22 @@ impl AgentLoop<'_> {
                         reason
                     })
                 };
-                Message::Tool { call_id: call.id.clone(), content: result.content }
+                (call.id.clone(),result)
             });
-            messages.extend(join_all(group).await);
+            for (call_id, result) in join_all(group).await {
+                if !result.images.is_empty() {
+                    pictures.push(crate::llm::Part::Text(result.content.clone()));
+                    pictures.extend(result.images.into_iter().map(crate::llm::Part::Image));
+                }
+                messages.push(Message::Tool {
+                    call_id,
+                    content: result.content,
+                });
+            }
             rest = remaining;
+        }
+        if !pictures.is_empty() {
+            messages.push(Message::User(Content::Parts(pictures)));
         }
         messages
     }
@@ -445,5 +515,16 @@ pub(crate) fn finish_turn(
     } else {
         turn.finish(TurnStatus::Completed);
         TurnStatus::Completed
+    }
+}
+
+impl Response {
+    fn finish_thinking(&mut self, state: &RunningTurn<'_>) {
+        if let Some(start) = self.thinking.take() {
+            state.turn.lock().unwrap().emit(TurnEvent::ReasoningDone {
+                ms: start.elapsed().as_millis() as u64,
+                tokens: self.tokens,
+            });
+        }
     }
 }

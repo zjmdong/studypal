@@ -34,6 +34,11 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
+pub mod compact;
+mod context;
+pub mod documents;
+pub mod stats;
+pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
@@ -251,7 +256,10 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
 // therefore leaves only recoverable, unreferenced files.
 fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
     tx.execute("DELETE FROM attachments WHERE 0", [])?; // Reserve the writer across processes before enumerating files.
-    let mut q = tx.prepare("SELECT path FROM attachments WHERE kind='desktop_file'")?;
+    let mut q = tx.prepare(
+        "SELECT path FROM attachments WHERE kind IN ('desktop_file','pdf')
+        UNION ALL SELECT 'history-'||id||'.pdf' FROM attachments WHERE kind='pdf'",
+    )?;
     let keep = q
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<HashSet<_>>>()?;
@@ -261,7 +269,7 @@ fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
         let Some(name) = name.to_str() else { continue };
         if name
             .strip_prefix("history-")
-            .and_then(|s| s.strip_suffix(".json"))
+            .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pdf")))
             .and_then(|s| uuid::Uuid::parse_str(s).ok())
             .is_some()
             && !keep.contains(name)
@@ -286,6 +294,11 @@ impl HistoryDb {
     ) -> Result<Self, OpenError> {
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(MIGRATION);
+        migrations.push(context::MIGRATION);
+        migrations.push(turn::MIGRATION);
+        migrations.push(stats::MIGRATION);
+        migrations.push(documents::MIGRATION);
+        migrations.push(compact::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -337,12 +350,16 @@ impl HistoryDb {
     }
 
     async fn save(&self, data: Save) -> DbResult<()> {
+        let staging = self.staging.clone();
         let dir = self.files.clone();
         let result = self
             .store
             .write(move |tx| {
                 let project = default_project(tx)?;
-                write_chat(tx, &project, &dir, data)
+                let files: Vec<_> = data.files.iter().map(|f| f.id.clone()).collect();
+                let chat = data.id.clone();
+                write_chat(tx, &project, &dir, data)?;
+                documents::install(tx, staging.path(), &dir, &chat, &files)
             })
             .await;
         if result.is_err() {
@@ -479,6 +496,8 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
             params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
+        tx.execute("UPDATE conversations SET chat_settings=(SELECT value_json FROM settings_kv WHERE key='chat.last')
+            WHERE client_id=? AND chat_settings IS NULL",[&data.id])?;
     }
     let chat: String = tx.query_row(
         "SELECT id FROM conversations WHERE client_id=?",
@@ -510,9 +529,17 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         tx.execute("INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
             VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
             params![new_id(),turn,role,c.message.to_string(),data.updated,c.id])?;
+        if matches!(role, "user" | "assistant") {
+            // Keep exactly the caption that reached the student, even on interruption.
+            tx.execute("INSERT INTO model_messages(id,turn_id,seq,role,content_json)
+              VALUES(?1,?2,?3,?4,?5) ON CONFLICT(turn_id,seq) DO UPDATE SET
+              content_json=json_patch(model_messages.content_json,excluded.content_json)",
+              params![new_id(),turn,i32::from(role=="assistant"),role,
+                serde_json::json!({"text":c.message["text"],"attachments":c.message["attachments"]}).to_string()])?;
+        }
         if role == "assistant" {
             tx.execute(
-                "UPDATE turns SET finished_at=?2,status='ok' WHERE id=?1",
+                "UPDATE turns SET finished_at=?2,status=coalesce(status,'ok') WHERE id=?1",
                 params![turn, data.updated],
             )?;
         }
@@ -662,7 +689,7 @@ pub async fn delete_conversation(
 
 fn load_file(conn: &Connection, dir: &Path, chat: &str, id: &str) -> DbResult<Option<FileData>> {
     let file:Option<String>=conn.query_row("SELECT a.id FROM attachments a JOIN turns t ON a.turn_id=t.id
-        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind='desktop_file' LIMIT 1",
+        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind IN ('desktop_file','pdf') LIMIT 1",
         params![chat,id],|r|r.get(0)).optional()?;
     file.map(|id| {
         let file = fs::File::open(file_path(dir, &id)?)?;

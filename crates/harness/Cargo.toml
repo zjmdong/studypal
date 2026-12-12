@@ -21,6 +21,7 @@ testing = []
 [dependencies]
 chrono = {version="0.4",default-features=false,features=["clock"]}
 jieba-rs = "0.12"
+lopdf = { version = "0.48", default-features = false }
 anyhow = "1"
 async-trait = "0.1"
 # The speech channel: the same crates and versions the app already uses.

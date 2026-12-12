@@ -9,6 +9,7 @@ pub mod channels;
 pub mod embedding;
 pub mod llm;
 pub mod modules;
+pub mod pdf;
 pub mod registry;
 pub mod runtime;
 pub mod store;

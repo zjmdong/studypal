@@ -38,7 +38,7 @@ pub struct ContextRecipe {
 impl Default for ContextRecipe {
     fn default() -> Self {
         Self {
-            max_context: 32_000,
+            max_context: crate::agent::context::CONVERSATION_LIMIT,
         }
     }
 }

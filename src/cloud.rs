@@ -6,6 +6,7 @@ mod speech;
 use crate::options::{Endpoint, Options, SpeechProvider};
 use anyhow::{ensure, Result};
 use reqwest::Client;
+#[cfg(test)]
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 // channel). What is left here is the student's settings turned into those services.
 pub use studypal_harness::channels::scene::{validate_attachments, Attachment, Scene};
 /// The third field is optional for clients with legacy text-only histories.
+#[cfg(test)]
 #[derive(Clone, Deserialize)]
 pub struct Previous(
     pub String,
@@ -130,6 +132,10 @@ impl Cloud {
             listen,
             speech: Arc::new(SpeechQueue::new(voice)),
         })
+    }
+
+    pub fn bind(&mut self, turn: crate::conversations::turn::Active) {
+        self.options.turn = Some(turn);
     }
 
     pub fn options(&self) -> &Options {

@@ -5,10 +5,13 @@ use crate::llm::tokens::TokenEstimator;
 use crate::llm::*;
 use serde_json::{json, Value};
 
+pub const CONVERSATION_LIMIT: u32 = 256_000;
 pub const ANSWER_TOKENS: u32 = 8192;
 
+#[derive(Clone)]
 pub struct AnsweredTurn {
     pub seq: u64,
+    pub replay: Vec<Message>,
     pub page_id: u64,
     pub question: String,
     pub answer: String,
@@ -18,23 +21,13 @@ pub struct AnsweredTurn {
 impl AnsweredTurn {
     /// Record what was visible when this live question was answered.
     pub fn from_scene(seq: u64, question: String, answer: String, scene: &Scene) -> Self {
-        let mut attachments = Vec::new();
-        for (name, url) in [("本轮纸面", &scene.page), ("指尖局部", &scene.roi)] {
-            if let Some(url) = url {
-                attachments.push(Attachment {
-                    name: name.into(),
-                    images: vec![url.clone()],
-                    text: String::new(),
-                });
-            }
-        }
-        attachments.extend_from_slice(&scene.attachments);
         Self {
             seq,
+            replay: vec![],
             page_id: scene.page_id,
             question,
             answer,
-            attachments,
+            attachments: scene.attachments.clone(),
         }
     }
 }
@@ -63,19 +56,23 @@ pub struct Context<'a> {
     pub max_context: u32,
 }
 
-#[derive(Default, Debug, serde::Serialize)]
+#[derive(Clone, Default, Debug, serde::Serialize)]
 pub struct BlockUsage {
     pub tokens: u64,
     pub entries: Vec<String>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Ledger {
     /// Stable prefix, profile, recall, checkpoint, recent turns, scene, student input.
     pub blocks: [BlockUsage; 7],
     pub turns: Vec<u64>,
     pub available: u32,
-    /// Budget trimming only; the live/text history windows apply first.
+    pub tools: u64,
+    pub window: u32,
+    #[serde(skip)]
+    groups: Vec<(usize, u64)>,
+    /// Number of entries removed to fit the shared conversation budget.
     pub trimmed: usize,
 }
 
@@ -84,7 +81,7 @@ impl Ledger {
         self.blocks
             .iter()
             .map(|b| b.tokens)
-            .fold(0, u64::saturating_add)
+            .fold(self.tools, u64::saturating_add)
     }
 }
 
@@ -118,21 +115,6 @@ fn parts(value: Value) -> Result<Vec<Part>, ContextError> {
             }
         })
         .collect()
-}
-
-fn window<'a>(ctx: &Context<'a>, live: bool) -> &'a [AnsweredTurn] {
-    let limit = if live { 5 } else { 10 };
-    let recent = &ctx.history[ctx.history.len().saturating_sub(limit)..];
-    if live {
-        let mut page = ctx.scene.page_id;
-        for (i, turn) in recent.iter().enumerate().rev() {
-            if page != 0 && turn.page_id != 0 && turn.page_id != page {
-                return &recent[i + 1..];
-            }
-            page = turn.page_id;
-        }
-    }
-    recent
 }
 
 struct Group {
@@ -174,27 +156,29 @@ impl Context<'_> {
         selection: &Selection,
         est: &TokenEstimator,
     ) -> Result<Assembled, ContextError> {
-        self.assemble_for(selection, est, self.purpose == Purpose::Live, ANSWER_TOKENS)
+        self.assemble_for(selection, est, ANSWER_TOKENS, false)
     }
 
     pub(crate) fn assemble_for(
         &self,
         selection: &Selection,
         est: &TokenEstimator,
-        live: bool,
         output_tokens: u32,
+        with_tools: bool,
     ) -> Result<Assembled, ContextError> {
+        let output_tokens = selection.reasoning.output(output_tokens);
         let window_limit = match selection.model.context_window {
-            0 => self.max_context, // H-05 uses zero when the BYOK model's limit is unknown.
-            known => known.min(self.max_context),
+            0 => self.max_context,
+            known => known.saturating_sub(output_tokens),
         };
-        let available = window_limit
-            .saturating_sub(window_limit.div_ceil(20))
-            .saturating_sub(output_tokens);
+        let available = window_limit.min(self.max_context).min(CONVERSATION_LIMIT);
         let mut ledger = Ledger {
             blocks: Default::default(),
             turns: vec![],
             available,
+            tools: 0,
+            window: selection.model.context_window,
+            groups: vec![],
             trimmed: 0,
         };
         let system = Message::System(self.system.into());
@@ -215,7 +199,7 @@ impl Context<'_> {
         ledger.blocks[6].tokens = input_cost;
         ledger.blocks[5].tokens = est.message(&current) - input_cost;
 
-        let recent = window(self, live);
+        let recent = self.history;
         let latest = recent.iter().rposition(|t| !t.attachments.is_empty());
         let mut turns = Vec::new();
         for (i, turn) in recent.iter().enumerate() {
@@ -228,18 +212,27 @@ impl Context<'_> {
             };
             let answer =
                 json!({"sentences":[{"display":turn.answer,"speech":turn.answer}]}).to_string();
-            turns.push(Group::new(
-                turn.seq.to_string(),
-                Some(turn.seq),
-                vec![
-                    Message::User(user),
-                    Message::Assistant {
-                        content: Some(answer),
-                        tool_calls: Vec::new(),
-                    },
-                ],
-                est,
-            ));
+            let mut group = vec![Message::User(user)];
+            if with_tools && !turn.replay.is_empty() {
+                for mut msg in turn.replay.clone() {
+                    if !selection.reasoning.enabled() {
+                        if let Message::Assistant {
+                            reasoning_content, ..
+                        } = &mut msg
+                        {
+                            reasoning_content.clear();
+                        }
+                    }
+                    group.push(msg);
+                }
+            } else {
+                group.push(Message::Assistant {
+                    content: Some(answer),
+                    tool_calls: vec![],
+                    reasoning_content: String::new(),
+                });
+            }
+            turns.push(Group::new(turn.seq.to_string(), Some(turn.seq), group, est));
         }
         // The lowest-priority end of each removable block is at its tail.
         turns.reverse();
@@ -250,7 +243,7 @@ impl Context<'_> {
             turns,
         ];
         let mut total = ledger.total() + blocks.iter().flatten().map(|g| g.cost).sum::<u64>();
-        for index in [1, 0, 3] {
+        for index in [1, 0, 3, 2] {
             while total > u64::from(available) {
                 let Some(group) = blocks[index].pop() else {
                     break;
@@ -267,6 +260,7 @@ impl Context<'_> {
                 block.tokens += group.cost;
                 block.entries.push(group.id);
                 if let Some(seq) = group.seq {
+                    ledger.groups.push((group.messages.len(), group.cost));
                     ledger.turns.push(seq)
                 }
                 messages.extend(group.messages);
@@ -288,5 +282,78 @@ impl Context<'_> {
             wire: selection.wire,
             ledger,
         })
+    }
+}
+
+impl Ledger {
+    pub fn snapshot(&self, conversation: &str) -> Value {
+        let b = &self.blocks;
+        let parts = [
+            ("system", b[0].tokens),
+            ("tools", self.tools),
+            ("memory", b[1].tokens + b[2].tokens),
+            ("summary", b[3].tokens),
+            ("history", b[4].tokens),
+            ("scene", b[5].tokens),
+            ("input", b[6].tokens),
+        ];
+        json!({"conversation_id":conversation,"used":self.total(),"limit":self.available,
+            "window":self.window,"compact_at":self.available*7/10,
+            "parts":parts.map(|(key,tokens)|json!({"key":key,"tokens":tokens}))})
+    }
+}
+
+pub struct Accounting<'a> {
+    pub ledger: Ledger,
+    pub previous_len: usize,
+    pub estimator: &'a TokenEstimator,
+    pub reports: &'a mut Vec<Ledger>,
+}
+
+impl Accounting<'_> {
+    /// Each tool round extends the current request. Evict complete old groups only.
+    pub fn prepare(&mut self, request: &mut ChatRequest) -> Result<(), LlmError> {
+        let ledger = &mut self.ledger;
+        let est = self.estimator;
+        ledger.tools = if request.tools.is_empty() {
+            0
+        } else {
+            est.text(
+                &Value::Array(request.tools.iter().map(ToolSchema::to_json).collect()).to_string(),
+            )
+        };
+        ledger.blocks[4].tokens += request
+            .messages
+            .iter()
+            .skip(self.previous_len)
+            .map(|m| est.message(m))
+            .sum::<u64>();
+        let start = 1 + ledger.blocks[1..4]
+            .iter()
+            .map(|b| b.entries.len())
+            .sum::<usize>();
+        let mut remove = 0;
+        let mut count = 0;
+        while ledger.total() > ledger.available.into() {
+            let Some(&(len, cost)) = ledger.groups.get(count) else {
+                return Err(LlmError::new(
+                    ErrorCode::ContextTooLong,
+                    "当前输入超出模型可用窗口",
+                ));
+            };
+            ledger.blocks[4].tokens -= cost;
+            ledger.trimmed += 1;
+            count += 1;
+            remove += len;
+        }
+        if count > 0 {
+            request.messages.drain(start..start + remove);
+            ledger.blocks[4].entries.drain(..count);
+            ledger.turns.drain(..count);
+            ledger.groups.drain(..count);
+        }
+        self.previous_len = request.messages.len();
+        self.reports.push(ledger.clone());
+        Ok(())
     }
 }
