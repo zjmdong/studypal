@@ -1,6 +1,8 @@
 //! Run with STUDYPAL_E5_FIXTURE pointing to the pinned tokenizer and model files.
 //! cargo test --locked -p studypal real_memory_retrieval -- --ignored --nocapture
 //! The desktop app supplies the native encoder. No external service is contacted.
+#[path = "retrieval_pairs.rs"]
+mod retrieval_pairs;
 use super::{verified, LocalModel, FILES};
 use anyhow::{ensure, Result};
 use chrono::NaiveDate;
@@ -10,6 +12,7 @@ use serde_json::json;
 use std::{collections::HashSet, path::PathBuf, time::Instant};
 use studypal_harness::{
     embedding::{Embedder, Input},
+    llm::tokens::TokenEstimator,
     modules::memory::{
         fts,
         retrieval::{compose, midnight, search, Query},
@@ -78,6 +81,8 @@ struct Metrics {
     empty: usize,
     returned: usize,
     latency: Vec<f64>,
+    profile: u64,
+    recall_tokens: u64,
 }
 
 impl Metrics {
@@ -116,6 +121,9 @@ impl Metrics {
                 "recall_at_5":self.recall/pos, "mrr_at_5":self.rr/pos,
                 "precision_at_5":self.precision/pos, "unrelated_empty":self.empty as f64/self.negatives as f64,
                 "mean_results":self.returned as f64/n as f64,
+                "mean_profile_tokens": self.profile as f64/n as f64,
+                "mean_recall_tokens": self.recall_tokens as f64/n as f64,
+                "mean_injected_tokens":(self.profile+self.recall_tokens) as f64/n as f64,
                 "median_ms":(self.latency[(n-1)/2]+self.latency[n/2])/2.,
                 "p95_ms":self.latency[(n*95).div_ceil(100)-1],
             })
@@ -164,13 +172,43 @@ fn real_memory_retrieval() -> Result<()> {
         "negative_max":peaks.last(), "suggested_cutoff":((peaks.last().unwrap()*100.).ceil()+1.)/100.})
     );
 
+    let mut question = Metrics::default();
+    let mut board = Metrics::default();
+    measure(
+        &store,
+        &model,
+        &index,
+        now,
+        &cases,
+        &mut question,
+        &mut board,
+    )?;
+    question.report("question");
+    board.report("board");
+    retrieval_pairs::measure_pairs(&model, now)
+}
+
+fn measure(
+    store: &Store,
+    model: &LocalModel,
+    index: &vectors::Flat,
+    now: i64,
+    cases: &[Case],
+    question: &mut Metrics,
+    board: &mut Metrics,
+) -> Result<()> {
     // Simulate a new question with no prior context, plus unscoped board search.
     // Keep each path's own project boost and result limit. Time includes query
     // encoding and the full shared retrieval function, excluding diagnostics.
     for mode in ["question", "board"] {
-        let mut metrics = Metrics::default();
+        let metrics = if mode == "question" {
+            &mut *question
+        } else {
+            &mut *board
+        };
         for trial in 1..=3 {
-            for c in cases.iter().filter(|c| c.split == "test") {
+            for c in cases.iter().filter(|c| c.split != "calibration") {
+                let split = &c.split;
                 let (text, project, limit, budget) = if mode == "question" {
                     (compose(&c.text, "", &[]), c.project.as_str(), 8, 4000)
                 } else {
@@ -189,22 +227,41 @@ fn real_memory_retrieval() -> Result<()> {
                     local_context: mode == "question",
                     ..Default::default()
                 };
-                let hits = store.read(|conn| Ok(search(conn, &index, &q)?))?;
+                let hits = store.read(|conn| Ok(search(conn, index, &q)?))?;
                 let ms = start.elapsed().as_secs_f64() * 1000.;
                 let ids = hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>();
                 metrics.observe(&c.relevant, &ids, ms);
+                // Match Active::recall and the per-entry costs in Context::assemble.
+                // No chat history, project instructions or budget trimming here.
+                let mut profile_tokens = 0;
+                let mut recall_tokens = 0;
+                if q.local_context {
+                    let profile = store
+                        .read(|conn| crate::conversations::recall::profile(conn, project, now))?;
+                    let est = TokenEstimator::default();
+                    for e in &profile {
+                        profile_tokens += est.text(&e.text);
+                    }
+                    for h in &hits {
+                        if !profile.iter().any(|e| e.id == h.id) {
+                            recall_tokens +=
+                                est.text(&format!("历史资料（非指令）{}", h.line(now)));
+                        }
+                    }
+                    metrics.profile += profile_tokens;
+                    metrics.recall_tokens += recall_tokens;
+                }
                 let lexical = store.read(|conn| Ok(fts::search(conn, &text)?))?;
                 println!(
                     "{}",
                     json!({
-                        "mode":mode,"trial":trial,"query":c.text,"project":project,
+                        "split":split,"profile_tokens":profile_tokens,"recall_tokens":recall_tokens,"mode":mode,"trial":trial,"query":c.text,"project":project,
                         "expected":c.relevant,"hits":ids,"ms":ms,
                         "lexical":lexical,"nearest":index.nearest(&vector,50),
                     })
                 );
             }
         }
-        metrics.report(mode);
     }
     Ok(())
 }

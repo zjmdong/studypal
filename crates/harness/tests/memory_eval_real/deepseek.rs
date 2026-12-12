@@ -3,6 +3,10 @@
 //! at a new JSONL file outside the checkout. Run with DEEPSEEK_API_KEY in the environment:
 //! cargo test --locked -p studypal memory_eval_deepseek -- --ignored --nocapture
 //! python crates/harness/tests/memory_eval_real/score_live.py path/to/results.jsonl
+#[path = "confirmation.rs"]
+mod confirmation;
+#[path = "pairs.rs"]
+mod pairs;
 use crate::{
     conversations::{turn::Active, Database},
     options::Options,
@@ -230,8 +234,9 @@ impl Evaluation {
                 ensure!((1..=20).contains(&src.len()), "invalid extraction batch");
                 active.chat = new_id();
                 seed(&active, project, &src).await?;
+                let trace = pairs::Trace::new(&self.provider);
                 let writer = Writer {
-                    provider: &self.provider,
+                    provider: &trace,
                     model: &self.selection.model.id,
                     store: &active.store,
                     index: &active.vectors,
@@ -245,7 +250,7 @@ impl Evaluation {
                     round,
                     "extract",
                     json!({
-                        "week":week, "project":project, "applied":result.ok(),
+                        "week":week, "project":project, "applied":result.ok(), "trace":trace.take(),
                         "items":items(&active)?,
                     }),
                 )?;
@@ -574,7 +579,7 @@ async fn remember_repeat_request_reports_existing_id() -> Result<()> {
     let body = requests[2].body(&selection.wire);
     assert_eq!(
         body["messages"].as_array().unwrap().last().unwrap()["content"],
-        format!("已经记着了：{id}")
+        format!("这条之前已经记着了，没有重复保存。编号：{id}")
     );
     let encoded = serde_json::to_string(&body)?.replace(id, "synthetic-memory-id");
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

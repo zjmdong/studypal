@@ -594,7 +594,10 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
     let existing = recall::tools(&active, "请记住：我周末看书。")[1]
         .call(&ctx, json!({"text":"我周末看书"}))
         .await;
-    assert_eq!(existing.content, "已经记着了：legacy");
+    assert_eq!(
+        existing.content,
+        "这条之前已经记着了，没有重复保存。编号：legacy"
+    );
     assert!(existing.undo_token.is_none());
     let mut id = Value::Null;
     for (i, q) in [
@@ -618,7 +621,10 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
             assert_eq!(id, card["id"]);
             assert_eq!(
                 result.content,
-                format!("已经记着了：{}", id.as_str().unwrap())
+                format!(
+                    "这条之前已经记着了，没有重复保存。编号：{}",
+                    id.as_str().unwrap()
+                )
             );
             assert!(result.undo_token.is_none() && card.get("undo_token").is_none());
         }

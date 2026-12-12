@@ -8,7 +8,7 @@ use crate::llm::{
     new_request_id, ChatRequest, Content, ErrorCode, FinishReason, Language, LlmError, Message,
     Provider, StreamEvent, ToolCall, ToolCallAssembler, ToolChoice, Usage,
 };
-use crate::registry::executor::Executor;
+use crate::registry::executor::ScopedExecutor;
 use crate::registry::tool::{Permission, ResultStore, ToolContext, ToolSpec};
 use futures_util::{future::join_all, StreamExt};
 use std::sync::{Arc, Mutex};
@@ -73,7 +73,7 @@ impl Default for Budget {
 pub struct AgentLoop<'a> {
     pub accounting: Option<super::context::Accounting<'a>>,
     pub provider: &'a dyn Provider,
-    pub executor: &'a Executor,
+    pub executor: &'a ScopedExecutor<'a>,
     /// From the tools registered in the executor.
     pub allowed: &'a [&'a ToolSpec],
     /// From the selected provider preset.
@@ -194,6 +194,20 @@ impl AgentLoop<'_> {
         let mut rounds_left = self.budget.tool_rounds.min(20);
         let mut forced = false;
         let mut retried = false;
+        // Constrain the first request only. Use the actual reduced tool list
+        // for context accounting, retries and permission checks.
+        let mut restore = None;
+        if let Some(name) = self.executor.first {
+            if request.tool_choice == ToolChoice::Auto
+                && self.tool_choices.contains(&ToolChoice::Required)
+                && !request.reasoning.enabled()
+                && request.tools.iter().any(|s| s.name == name)
+            {
+                restore = Some(request.tools.clone());
+                request.tools.retain(|s| s.name == name);
+                request.tool_choice = ToolChoice::Required;
+            }
+        }
         loop {
             if !forced
                 && !request.tools.is_empty()
@@ -293,6 +307,10 @@ impl AgentLoop<'_> {
             if state.cancel.is_cancelled() {
                 return Err(TurnFailure::Model(ErrorCode::Cancelled));
             }
+            if let Some(tools) = restore.take() {
+                next.tool_choice = ToolChoice::Auto;
+                next.tools = tools;
+            }
             (self.next_request)(&mut next, messages);
             next.request_id = new_request_id();
             request = next;
@@ -309,6 +327,8 @@ impl AgentLoop<'_> {
     ) -> Result<(), TurnFailure> {
         let requested_at = crate::store::now_ms();
         let thinking = request.reasoning.enabled();
+        let require_call =
+            request.tool_choice == ToolChoice::Required && self.executor.first.is_some();
         let cancel = state.cancel.child_token();
         let mut stream = tokio::select! {
             biased;
@@ -346,6 +366,9 @@ impl AgentLoop<'_> {
                         state.turn.lock().unwrap().emit(TurnEvent::Reasoning{delta});
                     }
                 }
+                // A provider may send prose before a required call. It
+                // cannot be a receipt until the tool has actually run.
+                StreamEvent::Text(_) if require_call => continue,
                 StreamEvent::Text(delta) => {
                     response.text.push_str(&delta);
                     state.turn.lock().unwrap().emit(TurnEvent::Text {
@@ -405,6 +428,9 @@ impl AgentLoop<'_> {
         emit_lines(state, &mut lines);
         let end = outcome?;
         let disconnected = !end.complete && !response.expired;
+        if require_call && final_answer && end.complete {
+            return Err(TurnFailure::Model(ErrorCode::Internal));
+        }
         if final_answer {
             let code = if disconnected {
                 ErrorCode::Network

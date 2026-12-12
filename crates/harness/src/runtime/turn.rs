@@ -13,7 +13,7 @@ use crate::llm::{
 };
 use crate::registry::{
     capability::{CapabilityManifest, Kind, OutputMode, Prompt, RunMode},
-    executor::Executor,
+    executor::ScopedExecutor,
     tool::ResultStore,
 };
 use anyhow::ensure;
@@ -43,7 +43,7 @@ pub struct SpeechOutput<'a> {
 pub struct TurnRunner<'a> {
     pub provider: &'a dyn Provider,
     pub selection: &'a Selection,
-    pub executor: &'a Executor,
+    pub executor: &'a ScopedExecutor<'a>,
     pub results: Arc<dyn ResultStore>,
     pub bus: &'a EventBus,
     pub estimator: &'a TokenEstimator,

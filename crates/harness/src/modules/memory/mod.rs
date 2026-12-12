@@ -47,6 +47,14 @@ pub const MIGRATIONS: &[Migration] = &[
             key: "turn_id",
         }],
     },
+    // Byte range in the normalized student utterance, never a second copy
+    // of the text. A paraphrase may have merged into a differently worded row.
+    Migration {
+        id: "memory/0004_remembered_span",
+        sql: "ALTER TABLE memory_remembered ADD COLUMN quote_start INTEGER;
+             ALTER TABLE memory_remembered ADD COLUMN quote_end INTEGER;",
+        logged: &[],
+    },
 ];
 
 pub fn module() -> Module {

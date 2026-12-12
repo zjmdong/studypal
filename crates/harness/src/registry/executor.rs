@@ -23,25 +23,35 @@ pub enum RegisterError {
     Spec(#[from] SpecError),
 }
 
-struct Entry {
-    tool: Arc<dyn Tool>,
+struct Entry<'a> {
+    tool: Arc<dyn Tool + 'a>,
     validator: ArgsValidator,
 }
 
-/// The registered tools and how to run them.
+/// An executor for tools that own all their dependencies.
+pub type Executor = ScopedExecutor<'static>;
+
+/// Tools for one turn can borrow its provider.
 #[derive(Default)]
-pub struct Executor {
-    tools: BTreeMap<&'static str, Entry>,
+pub struct ScopedExecutor<'a> {
+    tools: BTreeMap<&'static str, Entry<'a>>,
     external_allowed: HashSet<String>,
+    pub(crate) first: Option<&'static str>,
 }
 
-impl Executor {
-    pub fn new() -> Executor {
-        Executor::default()
+impl<'a> ScopedExecutor<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Request a specific first tool for an unambiguous user command. The
+    /// runner still checks model support and the capability's allowed tools.
+    pub fn require_first(&mut self, name: &'static str) {
+        self.first = Some(name);
     }
 
     /// Adds a tool, checking its spec. Fails on a duplicate name or a bad spec.
-    pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), RegisterError> {
+    pub fn register(&mut self, tool: Arc<dyn Tool + 'a>) -> Result<(), RegisterError> {
         let spec = tool.spec();
         if self.tools.contains_key(spec.name) {
             return Err(RegisterError::Duplicate(spec.name.to_owned()));
@@ -319,4 +329,29 @@ async fn truncate(ctx: &ToolContext, tool: &str, limit: usize, result: &mut Tool
         .map_or(result.content.len(), |(at, _)| at);
     result.content.truncate(end);
     result.content.push_str(&notice);
+}
+
+#[test]
+fn turn_tool_can_borrow_its_spec() {
+    use super::tool::ToolSpec;
+
+    struct Borrowed<'a>(&'a ToolSpec);
+    #[async_trait::async_trait]
+    impl Tool for Borrowed<'_> {
+        fn spec(&self) -> &ToolSpec {
+            self.0
+        }
+        async fn call(&self, _: &ToolContext, _: Value) -> ToolResult {
+            ToolResult::ok(self.0.name)
+        }
+    }
+    let spec = ToolSpec::new(
+        "borrowed",
+        "Test",
+        json!({"type":"object"}),
+        Permission::Read,
+    );
+    let mut executor = ScopedExecutor::new();
+    executor.register(Arc::new(Borrowed(&spec))).unwrap();
+    assert!(std::ptr::eq(executor.spec("borrowed").unwrap(), &spec));
 }

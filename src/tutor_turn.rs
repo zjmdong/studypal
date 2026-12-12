@@ -44,7 +44,7 @@ use studypal_harness::llm::{
 };
 use studypal_harness::modules::tutor;
 use studypal_harness::registry::capability::Kind;
-use studypal_harness::registry::executor::Executor;
+use studypal_harness::registry::executor::ScopedExecutor;
 use studypal_harness::registry::read_aloud::{AudioSink, Failure, ReadAloud};
 use studypal_harness::registry::tool::MemoryResults;
 use studypal_harness::runtime::turn::{SpeechOutput, TurnInput, TurnRunner};
@@ -406,7 +406,13 @@ async fn run_inner(
         })
     };
     let speaking = voice.as_ref().map(|v| v.mute.clone()).unwrap_or_default();
-    let mut executor = Executor::new();
+    let turn = Arc::new(Mutex::new(String::new()));
+    let recorded = Recorded {
+        provider,
+        recorder: recorder.as_deref(),
+        turn: turn.clone(),
+    };
+    let mut executor = ScopedExecutor::new();
     if let Some(Voice { queue: speech, .. }) = &voice {
         let failed: Failure =
             Arc::new(|error: &str| crate::diag!("speech", "read aloud failed: {error}"));
@@ -498,10 +504,24 @@ async fn run_inner(
         if active.recall(&mut prepared, input.question, &scene).await && selection.tools_with_json {
             system.push_str(concat!(
                 "\n记忆规则：学生明确要求记住、记下某件事时，必须先调用 remember，",
-                "原样摘录要记住的内容，不要先回复或承诺。仅在工具返回成功后才说已记住。",
+                "原样摘录要记住的内容，不要先回复或承诺。成功后按结果说明，之前记过就说之前已记着，没有重复保存。只有工具确实替换了旧内容才说已更新。",
                 "未调用或未成功时必须如实说明没有保存。没有明确要求时不要调用 remember。"
             ));
-            for tool in crate::conversations::recall::tools(active, input.question) {
+            if scene.attachments.is_empty()
+                && crate::conversations::recall::direct_request(input.question)
+            {
+                executor.require_first("remember");
+            }
+            let comparison = crate::conversations::recall::Comparison {
+                provider: &recorded,
+                model: &selection.model.id,
+                flash,
+                notify: notify.clone(),
+                recorder: recorder.as_deref(),
+            };
+            for tool in
+                crate::conversations::recall::for_turn(active, input.question, Some(comparison))
+            {
                 executor.register(tool).map_err(|e| e.to_string())?;
             }
         }
@@ -541,7 +561,6 @@ async fn run_inner(
     } else {
         Arc::new(MemoryResults::default())
     };
-    let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
         omissions: options
             .turn
@@ -570,11 +589,6 @@ async fn run_inner(
         sinks.push(recorder.clone());
     }
     let bus = EventBus::new(DEFAULT_CAPACITY, sinks);
-    let recorded = Recorded {
-        provider,
-        recorder: recorder.as_deref(),
-        turn,
-    };
     let runner = TurnRunner {
         provider: &recorded,
         selection,
@@ -609,6 +623,7 @@ async fn run_inner(
             plan.as_ref().map_or(&empty, |p| &p.extras),
         )
         .await;
+    drop(executor);
     if let Some(recorder) = &recorder {
         if let Some(plan) = &plan {
             if let Some(usage) = plan.usage {
