@@ -16,6 +16,7 @@ struct Filter {
     kind: Option<String>,
     origin: Option<String>,
     project: Option<String>,
+    conversation_id: Option<String>,
     query: Option<String>,
     offset: u32,
     limit: u32,
@@ -40,21 +41,23 @@ fn list(c: &Connection, f: Filter) -> DbResult<Vec<Value>> {
                AND (?2 IS NULL OR c.project_id = ?2)
                AND (?3 IS NULL OR instr(lower(a.description), lower(?3)) > 0
                                OR instr(lower(c.title), lower(?3)) > 0)
+               AND (?4 IS NULL OR c.client_id = ?4)
          )
          SELECT files.*,
                 CASE WHEN category = 'pdf' THEN
                     (SELECT nullif(count(*), 0) FROM pdf_pages p WHERE p.attachment_id = files.id)
                 END AS pages
          FROM files
-         WHERE ?4 IS NULL OR category = ?4
+         WHERE ?5 IS NULL OR category = ?5
          ORDER BY started_at DESC, id
-         LIMIT ?5 OFFSET ?6",
+         LIMIT ?6 OFFSET ?7",
     )?;
     let rows = stmt.query_map(
         params![
             f.origin,
             f.project,
             f.query,
+            f.conversation_id,
             f.kind,
             f.limit.min(100),
             f.offset
@@ -79,11 +82,13 @@ fn list(c: &Connection, f: Filter) -> DbResult<Vec<Value>> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)] // Keep the existing flat IPC arguments.
 pub async fn list_files(
     db: State<'_, Database>,
     kind: Option<String>,
     origin: Option<String>,
     project_id: Option<String>,
+    conversation_id: Option<String>,
     query: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
@@ -92,6 +97,7 @@ pub async fn list_files(
         kind,
         origin,
         project: project_id,
+        conversation_id,
         query,
         offset: offset.unwrap_or(0),
         limit: limit.unwrap_or(40),
@@ -166,7 +172,14 @@ pub async fn camera_sessions(
     db.read(move |c| sessions(c, filter)).await
 }
 
-fn get(c: &Connection, dir: &Path, id: &str, thumb: bool) -> DbResult<Value> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadMode {
+    Open,
+    Preview,
+    Thumbnail,
+}
+
+fn get(c: &Connection, dir: &Path, id: &str, mode: ReadMode) -> DbResult<Value> {
     let (pdf, chat): (bool, String) = c.query_row(
         "SELECT a.kind = 'pdf', c.client_id
          FROM attachments a
@@ -177,9 +190,15 @@ fn get(c: &Connection, dir: &Path, id: &str, thumb: bool) -> DbResult<Value> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut f = material(dir, id)?;
+    if mode == ReadMode::Preview {
+        return Ok(json!({
+            "id": id, "name": f.name, "conversation_id": chat,
+            "text": f.text.chars().take(400).collect::<String>(),
+        }));
+    }
     if pdf {
         let bytes = fs::read(file_path(dir, id)?.with_extension("pdf"))?;
-        if !thumb {
+        if mode == ReadMode::Open {
             return Ok(json!({
                 "id": id, "name": f.name, "conversation_id": chat,
                 "data_url": format!("data:application/pdf;base64,{}", STANDARD.encode(bytes)),
@@ -189,7 +208,7 @@ fn get(c: &Connection, dir: &Path, id: &str, thumb: bool) -> DbResult<Value> {
             f.images = crate::pdf::render(&bytes, &[1]).map_err(|_| invalid())?;
         }
     }
-    if !thumb {
+    if mode == ReadMode::Open {
         return Ok(json!({
             "id": id, "name": f.name, "conversation_id": chat,
             "images": f.images, "text": f.text,
@@ -214,11 +233,11 @@ fn get(c: &Connection, dir: &Path, id: &str, thumb: bool) -> DbResult<Value> {
     )))
 }
 
-async fn read(db: HistoryDb, id: String, thumb: bool) -> Cmd<Value> {
+async fn read(db: HistoryDb, id: String, mode: ReadMode) -> Cmd<Value> {
     let dir = db.files.clone();
     let key = id.clone();
-    let data = db.read(move |c| get(c, &dir, &key, thumb)).await?;
-    if !thumb {
+    let data = db.read(move |c| get(c, &dir, &key, mode)).await?;
+    if mode == ReadMode::Open {
         storage::touch(&db.store, id)
             .await
             .map_err(|_| STORAGE_ERROR)?;
@@ -227,13 +246,18 @@ async fn read(db: HistoryDb, id: String, thumb: bool) -> Cmd<Value> {
 }
 
 #[tauri::command]
-pub async fn open_file(db: State<'_, Database>, id: String) -> Cmd<Value> {
-    read(db.db().await?, id, false).await
+pub async fn open_file(db: State<'_, Database>, id: String, preview: Option<bool>) -> Cmd<Value> {
+    let mode = if preview.unwrap_or(false) {
+        ReadMode::Preview
+    } else {
+        ReadMode::Open
+    };
+    read(db.db().await?, id, mode).await
 }
 
 #[tauri::command]
 pub async fn file_thumbnail(db: State<'_, Database>, id: String) -> Cmd<Value> {
-    read(db.db().await?, id, true).await
+    read(db.db().await?, id, ReadMode::Thumbnail).await
 }
 
 const PREVIEW_LIFETIME: Duration = Duration::from_secs(5 * 60);
@@ -387,8 +411,8 @@ mod tests {
                 )?;
                 assert_eq!(rows.len(), 1);
                 let id = rows[0]["id"].as_str().unwrap();
-                assert_eq!(get(tx, &files, id, false)?["text"], "one");
-                assert!(get(tx, &files, id, true)?.is_null());
+                assert_eq!(get(tx, &files, id, ReadMode::Open)?["text"], "one");
+                assert!(get(tx, &files, id, ReadMode::Thumbnail)?.is_null());
                 removal::remove_many(tx, &[id.into()])?;
                 for table in ["display_messages", "model_messages"] {
                     let row: String =
@@ -399,7 +423,7 @@ mod tests {
                     assert_eq!(data["text"], "题目\n附件已删除");
                     assert_eq!(data["attachments"], json!([{"id":"b"}]));
                 }
-                assert!(get(tx, &files, id, false).is_err());
+                assert!(get(tx, &files, id, ReadMode::Open).is_err());
                 assert!(removal::remove_many(tx, &["../bad".into()]).is_err());
                 Ok(())
             })
@@ -585,51 +609,133 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn camera_pages_filter_by_public_conversation_id_before_pagination() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = HistoryDb::open(dir.path()).unwrap();
+        db.store
+            .write_blocking(|tx| {
+                seed(tx)?;
+                // Interleave two conversations in the same project, even at tied timestamps.
+                tx.execute_batch(
+                    "UPDATE conversations SET project_id='p1' WHERE id='b';
+                     UPDATE turns SET started_at=2 WHERE id='b1';
+                     WITH RECURSIVE n(i) AS (
+                         SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201
+                     )
+                     INSERT INTO attachments(
+                         id, turn_id, kind, mime, path, description, origin, disk_bytes, last_used_at
+                     )
+                     SELECT printf('frame-%03d-%s', i, t.id), t.id, 'desktop_file', 'image/jpeg',
+                            printf('frame-%03d-%s', i, t.id), 'Page.jpg', 'camera', 10, 2
+                     FROM n CROSS JOIN turns t
+                     WHERE t.id IN ('a2','b1');",
+                )?;
+                let page = |chat: Option<&str>, offset| {
+                    list(
+                        tx,
+                        Filter {
+                            conversation_id: chat.map(str::to_owned),
+                            origin: Some("camera".into()),
+                            limit: 100,
+                            offset,
+                            ..Default::default()
+                        },
+                    )
+                };
+                let all = page(None, 0)?;
+                assert!(all.iter().any(|row| row["conversation_id"] == "chat-a"));
+                assert!(all.iter().any(|row| row["conversation_id"] == "chat-b"));
+                assert!(page(Some("a"), 0)?.is_empty());
+                assert!(page(Some("chat-c"), 0)?.is_empty());
+
+                let mut ids = Vec::new();
+                for (offset, count) in [(0, 100), (100, 100), (200, 4), (204, 0)] {
+                    let rows = page(Some("chat-a"), offset)?;
+                    assert_eq!(rows.len(), count);
+                    for row in rows {
+                        assert_eq!(row["conversation_id"], "chat-a");
+                        assert_eq!(row["origin"], "camera");
+                        ids.push(row["id"].as_str().unwrap().to_owned());
+                    }
+                }
+                let mut expected = vec!["2".to_owned(), "3".to_owned()];
+                expected.extend((1..=201).map(|i| format!("frame-{i:03}-a2")));
+                expected.push("1".to_owned());
+                assert_eq!(ids, expected);
+                Ok(())
+            })
+            .unwrap();
+    }
+
     #[tokio::test]
-    async fn opening_updates_last_use_but_thumbnail_does_not() {
+    async fn only_open_updates_last_use_and_preview_is_character_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_owned();
         let db = tokio::task::spawn_blocking(move || HistoryDb::open(&path))
             .await
             .unwrap()
             .unwrap();
-        let files = db.files.clone();
-        let id = db
-            .store
-            .write(move |tx| {
-                seed(tx)?;
-                let id = new_id();
-                let data = json!({
-                    "id":"upload", "name":"note.txt", "text":"hello", "images":[], "camera":false
-                });
-                fs::write(file_path(&files, &id)?, data.to_string())?;
-                tx.execute(
-                    "INSERT INTO attachments(
-                     id, turn_id, kind, mime, path, description, origin, disk_bytes, last_used_at
-                 )
-                 VALUES (?, 'a1', 'desktop_file', 'text/plain', 'note', 'note', 'upload', 5, 1)",
-                    [&id],
-                )?;
-                Ok(id)
-            })
-            .await
-            .unwrap();
-        let last_used = || {
-            db.store
-                .read(|c| {
-                    Ok(c.query_row(
-                        "SELECT last_used_at FROM attachments WHERE id = ?",
-                        [&id],
-                        |row| row.get::<_, i64>(0),
+        db.store.write(seed).await.unwrap();
+        let prefix = format!("{}📚", "汉".repeat(399));
+        for text in [
+            String::new(),
+            "短文\n第二行".to_owned(),
+            prefix.clone(),
+            format!("{prefix}看板上不应出现这一段"),
+        ] {
+            let files = db.files.clone();
+            let file = FileData {
+                id: new_id(),
+                name: "笔记.txt".into(),
+                camera: false,
+                images: vec![],
+                text: text.clone(),
+            };
+            let id: String = db
+                .store
+                .write(move |tx| {
+                    save_file(tx, &files, "a1", &file)?;
+                    Ok(tx.query_row(
+                        "SELECT id FROM attachments WHERE client_id=?",
+                        [file.id],
+                        |row| row.get(0),
                     )?)
                 })
+                .await
+                .unwrap();
+            let last_used = || {
+                db.store
+                    .read(|c| {
+                        Ok(c.query_row(
+                            "SELECT last_used_at FROM attachments WHERE id=?",
+                            [&id],
+                            |row| row.get::<_, i64>(0),
+                        )?)
+                    })
+                    .unwrap()
+            };
+            assert_eq!(last_used(), 1);
+            assert!(read(db.clone(), id.clone(), ReadMode::Thumbnail)
+                .await
                 .unwrap()
-        };
-        assert!(read(db.clone(), id.clone(), true).await.unwrap().is_null());
-        assert_eq!(last_used(), 1);
-        let file = read(db.clone(), id.clone(), false).await.unwrap();
-        assert_eq!(file["text"], "hello");
-        assert!(last_used() > 1);
+                .is_null());
+            assert_eq!(last_used(), 1);
+            let preview = read(db.clone(), id.clone(), ReadMode::Preview)
+                .await
+                .unwrap();
+            let expected = if text.chars().count() > 400 {
+                &prefix
+            } else {
+                &text
+            };
+            assert_eq!(preview["text"], *expected);
+            assert!(preview.get("images").is_none());
+            assert_eq!(last_used(), 1);
+            let opened = read(db.clone(), id.clone(), ReadMode::Open).await.unwrap();
+            assert_eq!(opened["text"], text);
+            assert!(last_used() > 1);
+        }
     }
 
     #[test]
