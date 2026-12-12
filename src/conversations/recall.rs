@@ -11,7 +11,7 @@ use studypal_harness::{
         fts,
         retrieval::{self, Hit, Query},
         vectors::decode,
-        write::{enabled, key, Change, Fact},
+        write::{enabled, key, Change, Fact, Remembered},
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
 };
@@ -234,6 +234,32 @@ pub fn tools(active: &Active, question: &str) -> Vec<Arc<dyn Tool>> {
     list
 }
 
+// Verify the unmodified quote first. Only remove a request at its start,
+// never edit the fact's own punctuation, numbers, or internal spacing.
+fn without_request(text: &str) -> &str {
+    let rest = ["麻烦你", "麻烦", "请"]
+        .into_iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text)
+        .trim_start();
+    let rest = rest.strip_prefix("帮我").unwrap_or(rest).trim_start();
+    let english = rest
+        .get(..8)
+        .filter(|word| word.eq_ignore_ascii_case("remember"))
+        .map(|_| &rest[8..])
+        .filter(|s| !s.starts_with(|c: char| c.is_ascii_alphabetic()));
+    ["记住", "记一下", "记下"]
+        .into_iter()
+        .find_map(|p| rest.strip_prefix(p))
+        .or(english)
+        .map(|s| {
+            s.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，')
+            })
+        })
+        .unwrap_or(text)
+}
+
 impl MemoryTool {
     async fn run(&self, args: Value) -> anyhow::Result<ToolResult> {
         let active = self.active.clone();
@@ -274,6 +300,8 @@ impl MemoryTool {
             "别记住",
             "别记下",
             "不要记下",
+            "别记一下",
+            "不要记一下",
             "不要忘",
             "别忘",
             "不要删除",
@@ -285,14 +313,16 @@ impl MemoryTool {
         .iter()
         .any(|w| question.contains(&key(w)));
         anyhow::ensure!(requested && !negated, "no explicit request");
-        let text = args["text"].as_str().unwrap_or_default().trim().to_string();
+        let text = args["text"].as_str().unwrap_or_default().trim();
         if save {
-            let quoted = key(&text);
+            let quoted = key(text);
             anyhow::ensure!(
                 text.chars().count() <= 120 && !quoted.is_empty() && question.contains(&quoted),
                 "not quoted"
-            )
+            );
         }
+        let text = without_request(text).to_owned();
+        anyhow::ensure!(!save || !key(&text).is_empty(), "empty fact");
         let vector = if save {
             tokio::task::spawn_blocking({
                 let text = text.clone();
@@ -356,13 +386,16 @@ impl MemoryTool {
                         scope: format!("project:{project}"),
                         embedding: vector,
                     };
-                    let id = change.apply(tx)?.ok_or_else(invalid)?;
+                    let id = match change.remember(tx)?.ok_or_else(invalid)? {
+                        Remembered::Created(id) => id,
+                        Remembered::Existing(id) => return Ok((id, String::new(), None)),
+                    };
                     let revision: i64 = tx.query_row(
                         "SELECT updated_at FROM memory_items WHERE id=?",
                         [&id],
                         |r| r.get(0),
                     )?;
-                    Ok((id, String::new(), revision))
+                    Ok((id, String::new(), Some(revision)))
                 } else {
                     let id = args["id"].as_str().ok_or_else(invalid)?;
                     let prior: String = tx.query_row(
@@ -376,10 +409,20 @@ impl MemoryTool {
                         params![now, id],
                     )?;
                     tx.execute("DELETE FROM memory_fts WHERE ref_id=?", [id])?;
-                    Ok((id.into(), prior, now))
+                    Ok((id.into(), prior, Some(now)))
                 }
             })
             .await?;
+        // Confirming an existing item is a no-op. In particular, do not issue
+        // an undo token that could delete an earlier turn's memory.
+        let Some(revision) = revision else {
+            let mut result = ToolResult::ok(format!("已经记着了：{id}"));
+            result.card = Some(Card {
+                kind: "memory".into(),
+                data: json!({"id":id,"action":op}),
+            });
+            return Ok(result);
+        };
         self.active
             .vectors
             .write()

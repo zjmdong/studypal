@@ -181,6 +181,10 @@ pub async fn memory_pin(db: State<'_, Database>, id: String, pinned: bool) -> Cm
 pub async fn memory_delete(db: State<'_, Database>, id: String) -> Cmd<()> {
     edit(db.db().await?, id, Edit::Delete).await
 }
+#[cfg(test)]
+pub(crate) async fn delete_for_probe(db: &Database, id: String) -> Cmd<()> {
+    edit(db.db().await?, id, Edit::Delete).await
+}
 #[tauri::command]
 pub async fn memory_enabled(db: State<'_, Database>) -> Cmd<bool> {
     db.db().await?.read(|c| Ok(enabled(c)?)).await

@@ -32,6 +32,21 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("dates.sql"),
         logged: &[],
     },
+    // An explicit confirmation can refer to an existing item without editing it.
+    // Keep only the association needed to deduplicate this turn's later extraction.
+    Migration {
+        id: "memory/0003_remembered",
+        sql: "CREATE TABLE memory_remembered (
+                turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+                item_id TEXT NOT NULL REFERENCES memory_items(id) ON DELETE CASCADE,
+                PRIMARY KEY(turn_id,item_id)
+              );
+              CREATE INDEX remembered_item ON memory_remembered(item_id);",
+        logged: &[Logged {
+            table: "memory_remembered",
+            key: "turn_id",
+        }],
+    },
 ];
 
 pub fn module() -> Module {
