@@ -45,6 +45,7 @@ mod effort {
 #[derive(Clone)]
 pub struct Active {
     pub store: Store,
+    pub vectors: modules::memory::vectors::Index,
     pub(super) files: PathBuf,
     pub has_pdf: bool,
     pub chat: String,
@@ -73,6 +74,7 @@ impl Database {
         let (settings,has_pdf)=db.read(move|c|Ok((settings(c,&id)?,c.query_row("SELECT EXISTS(SELECT 1 FROM attachments a JOIN turns t ON a.turn_id=t.id JOIN conversations c ON t.conversation_id=c.id WHERE c.client_id=? AND a.kind='pdf')",[id],|r|r.get(0))?))).await?;
         Ok(Active {
             store: db.store,
+            vectors: db.vectors,
             files: db.files,
             has_pdf,
             chat: chat.into(),

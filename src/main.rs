@@ -6,6 +6,7 @@ mod conversations;
 mod credentials;
 mod developer_panel;
 mod diagnostics;
+mod embedding;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
@@ -98,6 +99,26 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            embedding::prepare_memory_model,
+            conversations::jobs::memory_finish,
+            conversations::projects::projects_list,
+            conversations::projects::project_create,
+            conversations::projects::project_rename,
+            conversations::projects::project_archive,
+            conversations::projects::conversation_move,
+            conversations::files::list_files,
+            conversations::files::open_file,
+            conversations::files::file_thumbnail,
+            conversations::files::delete_file,
+            conversations::board::memory_list,
+            conversations::board::memory_update,
+            conversations::board::memory_pin,
+            conversations::board::memory_delete,
+            conversations::board::memory_enabled,
+            conversations::board::set_memory_enabled,
+            conversations::board::memory_clear,
+            conversations::board::memory_export,
+            conversations::board::memory_sources,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,
             conversations::list_conversations,

@@ -19,6 +19,8 @@ testing = []
 # baseline (tests/fixtures/baseline-0.2.0) depends on it. Check with
 # `cargo tree -e features -i serde_json` after adding a dependency.
 [dependencies]
+chrono = {version="0.4",default-features=false,features=["clock"]}
+jieba-rs = "0.12"
 lopdf = { version = "0.48", default-features = false }
 anyhow = "1"
 async-trait = "0.1"

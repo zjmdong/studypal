@@ -613,6 +613,8 @@ async function switchChat(nextId) {
       catch (err) { toast(String(err)); return; }
       if (visit !== navigation || !chats.has(nextId)) return;
     }
+    const finishedChat = current.id;
+    historyWork(() => invoke("memory_finish", { id: finishedChat })).catch(() => {});
     deferredRefresh.delete(current.id);
     endStudy();
     cancelText();

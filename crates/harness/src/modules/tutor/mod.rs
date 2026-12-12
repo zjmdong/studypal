@@ -79,7 +79,14 @@ pub fn system_prompt(style: &str, wake_words: &[String], preferences: &str) -> S
 
 /// The tools the tutor may offer. `read_aloud` reaches the model only where the
 /// provider takes JSON mode and tools together (`json_with_tools`).
-pub const TOOLS: &[&str] = &[read_aloud::NAME, crate::pdf::NAME, "read_turns"];
+pub const TOOLS: &[&str] = &[
+    read_aloud::NAME,
+    crate::pdf::NAME,
+    "read_turns",
+    "search_memory",
+    "remember",
+    "forget",
+];
 
 /// The tutor capability: the default for both the live and the text entry. The caller
 /// supplies [`system_prompt`]; whether it speaks follows the student's audio switch

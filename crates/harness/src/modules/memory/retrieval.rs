@@ -1,0 +1,272 @@
+//! Fuse lexical and semantic candidates, then apply recency, project and diversity.
+use super::{
+    fts,
+    vectors::{cosine, decode, Flat},
+};
+use crate::{embedding::Vector, llm::tokens::TokenEstimator};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
+use rusqlite::{params, Connection, Transaction};
+use serde::Serialize;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Query<'a> {
+    pub text: &'a str,
+    pub vector: Option<&'a Vector>,
+    pub project: &'a str,
+    pub only_project: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub now: i64,
+    pub limit: usize,
+    pub offset: usize,
+    pub budget: u64,
+}
+
+pub fn compose(question: &str, scene: &str, recent: &[&str]) -> String {
+    std::iter::once(question)
+        .chain([scene])
+        .chain(recent.iter().rev().take(2).copied())
+        .map(|s| s.chars().take(512).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+pub fn midnight(date: NaiveDate) -> Option<i64> {
+    Some(
+        Local
+            .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
+            .earliest()?
+            .timestamp_millis(),
+    )
+}
+pub fn range(text: &str, now: i64) -> Option<(i64, i64)> {
+    let today = DateTime::from_timestamp_millis(now)?
+        .with_timezone(&Local)
+        .date_naive();
+    let (end, n) = if text.contains("昨天") {
+        (today, 1)
+    } else if text.contains("上周") || text.contains("上星期") {
+        (
+            today.checked_sub_days(Days::new(today.weekday().num_days_from_monday().into()))?,
+            7,
+        )
+    } else {
+        return None;
+    };
+    Some((
+        midnight(end.checked_sub_days(Days::new(n))?)?,
+        midnight(end)?,
+    ))
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Hit {
+    pub id: String,
+    pub text: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub scope: String,
+    pub pinned: bool,
+    pub at: i64,
+    pub score: f64,
+    #[serde(skip)]
+    pub vector: Option<Vector>,
+}
+impl Hit {
+    pub fn line(&self, now: i64) -> String {
+        let date = DateTime::from_timestamp_millis(self.at)
+            .map(|d| d.with_timezone(&Local).format("%m-%d").to_string())
+            .unwrap_or_default();
+        let days = now.saturating_sub(self.at).max(0) / 86_400_000;
+        let label = match self.kind.as_str() {
+            "profile" => "档案",
+            "goal" => "目标",
+            "preference" => "偏好",
+            "habit" => "习惯",
+            "weakness" => "薄弱点",
+            "strength" => "强项",
+            "event" => "事件",
+            "note" => "笔记",
+            "episode" => "学习片段",
+            _ => "记忆",
+        };
+        format!(
+            "[{} · {date} · {days} 天前 · {label}] {}",
+            self.id, self.text
+        )
+    }
+}
+
+pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<Vec<Hit>> {
+    let mut ranks = HashMap::<String, f64>::new();
+    let mut add =
+        |rank: usize, id: String| *ranks.entry(id).or_default() += 1. / (61 + rank) as f64;
+    for (rank, (_, id)) in fts::search(c, q.text)?.into_iter().enumerate() {
+        add(rank, id);
+    }
+    if let Some(v) = q.vector {
+        for (rank, (id, cosine)) in index.nearest(v, 50).into_iter().enumerate() {
+            // Orthogonal and opposing vectors give no positive evidence. A lexical
+            // match can still nominate the same document on its own.
+            if cosine > 0. {
+                add(rank, id);
+            }
+        }
+    }
+    let ids = serde_json::json!(ranks.keys().collect::<Vec<_>>()).to_string();
+    let (mut since, mut until) = (q.since, q.until);
+    if let Some((a, b)) = range(q.text.lines().next().unwrap_or_default(), q.now) {
+        since.get_or_insert(a);
+        until.get_or_insert(b);
+    }
+    let mut stmt = c.prepare(
+        "WITH candidates AS (SELECT value FROM json_each(?1))
+        SELECT id,text,type,scope,status='pinned',created_at,importance,embedding FROM memory_items
+        WHERE status IN ('active','pinned') AND (status='pinned' OR id IN candidates)
+        AND valid_from<=?2 AND (valid_to IS NULL OR valid_to>?2)
+        UNION ALL SELECT id,summary_json,'episode','project:'||project_id,0,ended_at,0.5,embedding
+        FROM memory_episodes WHERE id IN candidates",
+    )?;
+    let mut rows = stmt.query(params![ids, q.now])?;
+    let mut hits = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mut h = Hit {
+            id: row.get(0)?,
+            text: row.get(1)?,
+            kind: row.get(2)?,
+            scope: row.get(3)?,
+            pinned: row.get(4)?,
+            at: row.get(5)?,
+            score: 0.,
+            vector: row
+                .get::<_, Option<Vec<u8>>>(7)?
+                .and_then(|bytes| decode(&bytes)),
+        };
+        let project = h.scope.strip_prefix("project:");
+        if q.only_project.is_some_and(|p| Some(p) != project)
+            || q.kind.is_some_and(|k| k != h.kind)
+            || since.is_some_and(|a| h.at < a)
+            || until.is_some_and(|b| h.at >= b)
+        {
+            continue;
+        }
+        let mut score =
+            ranks.get(&h.id).copied().unwrap_or_default() * (0.5 + row.get::<_, f64>(6)?);
+        if project == Some(q.project) {
+            score *= 1.2;
+        }
+        if matches!(h.kind.as_str(), "event" | "note") {
+            score *= 0.5f64.powf(q.now.saturating_sub(h.at).max(0) as f64 / (90. * 86_400_000.));
+        }
+        h.score = score;
+        hits.push(h);
+    }
+    hits.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.score.total_cmp(&a.score))
+            .then_with(|| b.at.cmp(&a.at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let mut unique = Vec::<Hit>::new();
+    for h in hits {
+        if !h.pinned
+            && unique.iter().any(|p| {
+                p.text == h.text
+                    || p.vector
+                        .as_ref()
+                        .zip(h.vector.as_ref())
+                        .is_some_and(|(a, b)| cosine(a, b) > 0.92)
+            })
+        {
+            continue;
+        }
+        unique.push(h);
+    }
+    let est = TokenEstimator::default();
+    let mut left = q.budget;
+    let mut result = Vec::new();
+    for hit in unique.into_iter().skip(q.offset) {
+        let cost = est.text(&hit.line(q.now));
+        if !hit.pinned && (left < cost || result.len() >= q.limit) {
+            continue;
+        }
+        left = left.saturating_sub(cost);
+        result.push(hit);
+    }
+    Ok(result)
+}
+
+pub fn used(tx: &Transaction<'_>, ids: &[String], now: i64) -> rusqlite::Result<()> {
+    let mut stmt=tx.prepare("UPDATE memory_items SET use_count=use_count+1,last_used_at=? WHERE id=? AND status IN ('active','pinned')")?;
+    for id in ids {
+        stmt.execute(params![now, id])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embedding::DIM;
+    use crate::modules::memory::vectors::blob;
+    #[test]
+    fn duplicate_vectors_keep_the_recent_project_match() {
+        let (_dir, store) = super::super::database();
+        store.write_blocking(|tx|{
+            let now=200*86_400_000_i64;
+            let mut index=Flat::default();
+            for (id,project,at) in [("a","q",now),("b","p",1),("c","p",now)]{
+                let v=[1.;DIM];index.upsert(id.into(),Some(v));
+                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,embedding,scope)
+                   VALUES(?1,?1,'event','[1]',1,?3,?3,?4,'project:'||?2)",params![id,project,at,blob(&v)])?;
+            }
+            let q=Query{now,project:"p",vector:Some(&[1.;DIM]),budget:512,limit:5,..Default::default()};
+            let hits=search(tx,&index,&q)?;
+            assert_eq!(hits.len(),1);assert_eq!(hits[0].id,"c");
+            assert_eq!(search(tx,&index,&Query{until:Some(now),..q})?[0].id,"b");
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn time_and_mixed_recall() {
+        let now = midnight(NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()).unwrap();
+        assert_eq!(range("昨天", now).unwrap().1, now);
+        assert_eq!(
+            range("上周", now).unwrap().0,
+            midnight(NaiveDate::from_ymd_opt(2026, 11, 30).unwrap()).unwrap()
+        );
+        assert_eq!(compose("q", "s", &["a", "b", "c"]), "q\ns\nc\nb");
+        let (_dir, store) = super::super::database();
+        store.write_blocking(move|tx|{
+            let mut index=Flat::default();
+            let words=["因式分解","英语听力","三角函数","光合作用","化学方程式","机械能","编程","分式","古诗","概率"];
+            for (i,text) in words.iter().enumerate(){
+                let mut v=[0.;DIM];v[i]=1.;
+                let id=i.to_string();index.upsert(id.clone(),Some(v));
+                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,embedding,scope)
+                   VALUES(?1,?2,'note','[1]',1,?3,?3,?4,'project:p')",params![id,text,now-1000,blob(&v)])?;
+                fts::index(tx,"item",&id,text)?;
+            }
+            let mut found=0;
+            for (i,text) in words.iter().enumerate(){
+                let mut v=[0.;DIM];v[i]=1.;
+                let q=Query{text,now,vector:Some(&v),project:"p",limit:5,budget:1024,..Default::default()};
+                let hits=search(tx,&index,&q)?;
+                found+=usize::from(hits.iter().any(|h|h.id==i.to_string()));
+                assert!(hits[0].line(now).contains("笔记"));
+                used(tx,&[hits[0].id.clone()],now)?;
+                assert!(search(tx,&index,&Query{kind:Some("goal"),..q})?.is_empty());
+            }
+            println!("fixed-vector smoke Recall@5={found}/10");assert!(found>=9);
+            tx.execute_batch("UPDATE memory_items SET status='pinned' WHERE id='0';
+                UPDATE memory_items SET status='deleted' WHERE id='1';")?;
+            let hits=search(tx,&index,&Query{now,text:"英语听力",limit:0,..Default::default()})?;
+            assert_eq!(hits.len(),1);assert_eq!(hits[0].id,"0");
+            assert_eq!(tx.query_row("SELECT sum(use_count) FROM memory_items",[],|r|r.get::<_,i64>(0))?,10);
+            Ok(())
+        }).unwrap();
+    }
+}

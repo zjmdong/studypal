@@ -162,6 +162,7 @@ async fn failed_import_rolls_back_rows_marker_changelog_and_files_then_retries()
 async fn overlapping_window_appends_and_replayed_stream_updates_keep_both_turns() {
     let (_dir, db) = database().await;
     let save = |id: &str, anchor: &str, role: &str, text: &str, create: bool| Save {
+        project_id: None,
         id: "chat".into(),
         title: "old".into(),
         updated: 1,
@@ -280,6 +281,7 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         .read(|c| Ok(read_rows(c, "a")?[0].anchor.clone()))
         .unwrap();
     let active = turn::Active {
+        vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
@@ -363,6 +365,7 @@ async fn checkpoint_preserves_original_and_scopes_results() {
     .await
     .unwrap();
     let active = turn::Active {
+        vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
         has_pdf: false,
@@ -437,4 +440,151 @@ async fn checkpoint_preserves_original_and_scopes_results() {
         .fetch(&json!({"seq":1}))
         .await
         .is_none());
+}
+
+#[tokio::test]
+async fn memory_tools_require_intent_undo_and_respect_the_switch() {
+    use studypal_harness::registry::tool::{MemoryResults, ToolContext};
+    let (_dir, db) = database().await;
+    db.import(vec![chat("test", json!([]))], vec![])
+        .await
+        .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        vectors: db.vectors.clone(),
+        has_pdf: false,
+        chat: "test".into(),
+        anchor: "s".into(),
+        settings: Default::default(),
+    };
+    let tools = recall::tools(&active, "记住我喜欢代数");
+    let ctx = ToolContext::new(
+        "test",
+        "1",
+        Arc::new(|_| {}),
+        Default::default(),
+        Arc::new(MemoryResults::default()),
+    );
+    assert!(!tools[1]
+        .call(&ctx, json!({"text":"喜欢几何"}))
+        .await
+        .is_ok());
+    let result = tools[1].call(&ctx, json!({"text":"我喜欢代数"})).await;
+    let id = result.card.unwrap().data["id"].clone();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    assert!(!tools[2].call(&ctx, json!({"id":id})).await.is_ok());
+    let forget = recall::tools(&active, "请忘掉这个偏好");
+    let deleted = forget[2].call(&ctx, json!({"id":id})).await;
+    assert!(!tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    forget[2]
+        .undo(&ctx, &deleted.undo_token.unwrap())
+        .await
+        .unwrap();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    let next = recall::tools(&active, "记住下周有考试");
+    let second = next[1].call(&ctx, json!({"text":"下周有考试"})).await;
+    next[1]
+        .undo(&ctx, &second.undo_token.unwrap())
+        .await
+        .unwrap();
+    db.store
+        .write(|tx| {
+            tx.execute("UPDATE memory_items SET type='preference'", [])?;
+            let project = default_project(tx)?;
+            assert_eq!(recall::profile(tx, &project, now_ms())?.len(), 1);
+            tx.execute("UPDATE memory_items SET valid_to=0", [])?;
+            assert!(recall::profile(tx, &project, now_ms())?.is_empty());
+            tx.execute(
+                "INSERT INTO settings_kv VALUES('memory.enabled','false')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .is_empty());
+    assert!(!next[1]
+        .call(&ctx, json!({"text":"下周有考试"}))
+        .await
+        .is_ok());
+}
+
+#[tokio::test]
+async fn tool_bridge_reports_titles_duration_and_safe_previews() {
+    use crate::tutor_turn::{run, selection, TutorTurn};
+    use studypal_harness::{
+        channels::scene::Scene,
+        registry::capability::Kind,
+        testing::{FakeProvider, Script},
+    };
+    let (_dir, db) = database().await;
+    db.import(vec![chat("a", json!([]))], vec![]).await.unwrap();
+    let active = turn::Active {
+        vectors: db.vectors.clone(),
+        store: db.store.clone(),
+        files: db.files.clone(),
+        has_pdf: false,
+        chat: "a".into(),
+        anchor: "question".into(),
+        settings: Default::default(),
+    };
+    let options = crate::options::Options {
+        turn: Some(active),
+        ..Default::default()
+    };
+    let model = selection(&options).unwrap();
+    let provider = FakeProvider::with([
+        Script::call("call", "search_memory", r#"{"query":"private"}"#),
+        Script::answer(r#"{"sentences":[{"display":"完成","speech":"完成"}]}"#),
+    ]);
+    let events = Arc::new(std::sync::Mutex::new(vec![]));
+    let observed = events.clone();
+    let input = TutorTurn {
+        options: &options,
+        kind: Kind::Text,
+        conversation: "a",
+        question: "查一下",
+        scene: &Scene::default(),
+        history: &[],
+        voice: None,
+        started: std::time::Instant::now(),
+        offset_ms: 0,
+    };
+    run(
+        &provider,
+        &model,
+        input,
+        Arc::new(move |name, v| {
+            if name.starts_with("tool_") {
+                observed.lock().unwrap().push((name.to_string(), v))
+            }
+        }),
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].1["title"], "搜索学习记忆");
+    assert_eq!(events[1].1["ok"], true);
+    assert!(events[1].1["ms"].is_number());
+    assert!(!format!("{events:?}").contains("private"));
 }

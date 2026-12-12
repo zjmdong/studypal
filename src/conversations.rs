@@ -34,15 +34,21 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
+pub mod board;
 pub mod compact;
 mod context;
 pub mod documents;
+pub mod files;
+pub mod jobs;
+pub mod projects;
+pub mod recall;
 pub mod stats;
 pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
 struct HistoryDb {
+    vectors: modules::memory::vectors::Index,
     store: Store,
     files: PathBuf,
     staging: Arc<TempDir>,
@@ -92,12 +98,21 @@ impl Database {
         let path = crate::test_mode::data_dir().map_or(path, Ok);
         let opening = tauri::async_runtime::spawn_blocking(move || {
             let path = path.map_err(|_| UNAVAILABLE.to_string())?;
-            HistoryDb::open(&path).map_err(|error| {
+            let db = HistoryDb::open(&path).map_err(|error| {
                 if let OpenError::Modules(reason) = &error {
                     crate::diag!("modules", "modules registration failed: {reason:#}");
                 }
                 error.message()
-            })
+            })?;
+            if crate::embedding::cached(&path) {
+                let copy = db.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(model) = crate::embedding::load(path).await {
+                        copy.refresh(model);
+                    }
+                });
+            }
+            Ok(db)
         });
         Self(
             async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
@@ -105,6 +120,11 @@ impl Database {
                 .shared(),
         )
     }
+    pub async fn refresh(&self, model: Arc<crate::embedding::LocalModel>) -> Cmd<()> {
+        self.db().await?.refresh(model);
+        Ok(())
+    }
+
     async fn db(&self) -> Cmd<HistoryDb> {
         self.0.clone().await
     }
@@ -165,6 +185,8 @@ pub struct Change {
 
 #[derive(Deserialize)]
 pub struct Save {
+    #[serde(default, alias = "projectId")]
+    project_id: Option<String>,
     id: String,
     title: String,
     updated: i64,
@@ -180,6 +202,7 @@ pub struct Save {
 
 #[derive(Serialize, Deserialize)]
 pub struct Summary {
+    project_id: String,
     id: String,
     title: String,
     updated: i64,
@@ -295,7 +318,13 @@ impl HistoryDb {
             default_project(tx)?;
             sweep(tx, &clean)
         })?;
+        let vectors = if registry.modules().any(|m| m.id == "memory") {
+            store.read(|c| modules::memory::vectors::Flat::load(c, crate::embedding::VERSION))?
+        } else {
+            Default::default()
+        };
         Ok(Self {
+            vectors: Arc::new(std::sync::RwLock::new(vectors)),
             store,
             files,
             staging: Arc::new(tempfile::tempdir()?),
@@ -312,6 +341,15 @@ impl HistoryDb {
             .await
             .map_err(|_| STORAGE_ERROR.to_string())?
             .map_err(|_| STORAGE_ERROR.into())
+    }
+
+    fn refresh(&self, model: Arc<crate::embedding::LocalModel>) {
+        let (store, index) = (self.store.clone(), self.vectors.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            if modules::memory::vectors::rebuild(&store, &index, model.as_ref()).is_err() {
+                crate::diag!("memory", "vector refresh deferred");
+            }
+        });
     }
 
     async fn clean(&self) -> DbResult<()> {
@@ -412,6 +450,7 @@ impl HistoryDb {
                         &project,
                         &dir,
                         Save {
+                            project_id: None,
                             id: chat.id,
                             title: chat.title,
                             named: chat.named,
@@ -463,6 +502,8 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         return Err(invalid());
     }
     if data.create {
+        let project = data.project_id.as_deref().unwrap_or(project);
+        projects::available(tx, project)?;
         tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
             params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
@@ -581,9 +622,9 @@ pub async fn import_legacy_history(
 pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
     db.db().await?.read(|conn|{
         let mut q=conn.prepare("SELECT c.client_id,c.title,c.updated_at,c.named,EXISTS(SELECT 1 FROM turns t
-            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user')
+            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user'),c.project_id
             FROM conversations c WHERE c.client_id IS NOT NULL ORDER BY c.updated_at DESC,c.rowid")?;
-        let rows=q.query_map([],|r|Ok(Summary{id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
+        let rows=q.query_map([],|r|Ok(Summary{project_id:r.get(5)?,id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }).await
 }
