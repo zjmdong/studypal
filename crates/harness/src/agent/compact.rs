@@ -51,6 +51,19 @@ pub fn validate(data: &Value, end: u64) -> bool {
             })
 }
 
+/// A provider can bill a request even if its JSON, checkpoint or later write fails.
+#[derive(Clone, Copy)]
+pub struct Receipt {
+    pub requested_at: i64,
+    pub usage: Usage,
+}
+
+pub struct Generation<T> {
+    pub receipt: Option<Receipt>,
+    // Use only fixed codes. Provider messages and model output can contain private data.
+    pub result: Result<T, &'static str>,
+}
+
 /// Shared bounded, non-speaking structured generation for background jobs.
 pub async fn structured(
     provider: &dyn Provider,
@@ -59,7 +72,7 @@ pub async fn structured(
     system: &str,
     parts: Vec<Part>,
     cancel: &CancellationToken,
-) -> Option<Value> {
+) -> Generation<Value> {
     let request = ChatRequest {
         model: model.into(),
         messages: vec![
@@ -75,24 +88,57 @@ pub async fn structured(
         request_id: new_request_id(),
     };
     let child = cancel.child_token();
+    let requested_at = crate::store::now_ms();
+    let mut receipt = None;
     let work = async {
-        let mut stream = provider.chat(request, child.clone()).await.ok()?;
+        let mut stream = provider
+            .chat(request, child.clone())
+            .await
+            .map_err(|e| e.code.as_str())?;
         let mut body = String::new();
+        let mut invalid = None;
         while let Some(event) = stream.next().await {
-            match event.ok()? {
-                StreamEvent::Text(s) if body.len() + s.len() <= 65536 => body.push_str(&s),
-                StreamEvent::Done {
-                    finish: FinishReason::Stop,
-                } => return serde_json::from_str(&body).ok(),
-                StreamEvent::Usage(_) | StreamEvent::Reasoning(_) => (),
-                _ => return None,
+            match event.map_err(|e| e.code.as_str())? {
+                StreamEvent::Usage(usage) => {
+                    receipt = Some(Receipt {
+                        requested_at,
+                        usage,
+                    })
+                }
+                StreamEvent::Reasoning(_) => (),
+                StreamEvent::Text(s) if invalid.is_none() && body.len() + s.len() <= 65536 => {
+                    body.push_str(&s)
+                }
+                // Drain rejected responses too. Usage normally arrives just before Done.
+                StreamEvent::Text(_) => {
+                    invalid.get_or_insert("response_too_large");
+                }
+                StreamEvent::Done { finish } => {
+                    if let Some(reason) = invalid {
+                        return Err(reason);
+                    }
+                    return match finish {
+                        FinishReason::Stop => {
+                            serde_json::from_str(&body).map_err(|_| "invalid_json")
+                        }
+                        FinishReason::Length => Err("output_limit"),
+                        FinishReason::ContentFilter => Err("content_blocked"),
+                        _ => Err("unexpected_finish"),
+                    };
+                }
+                _ => invalid = Some("unexpected_event"),
             }
         }
-        None
+        Err("incomplete_stream")
     };
-    let result = tokio::select! {biased; _=cancel.cancelled()=>None,r=tokio::time::timeout(std::time::Duration::from_secs(60),work)=>r.ok().flatten()};
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("cancelled"),
+        r = tokio::time::timeout(std::time::Duration::from_secs(60), work) =>
+            r.unwrap_or(Err("timeout")),
+    };
     child.cancel();
-    result
+    Generation { receipt, result }
 }
 
 pub async fn summarize(
@@ -101,7 +147,7 @@ pub async fn summarize(
     old: &str,
     turns: &[AnsweredTurn],
     cancel: &CancellationToken,
-) -> Option<String> {
+) -> Generation<String> {
     let mut parts = vec![Part::Text(format!("旧检查点：{old}"))];
     for t in turns {
         let tools: Vec<_> = t
@@ -126,7 +172,7 @@ pub async fn summarize(
             parts.extend(file.images.iter().take(2).cloned().map(Part::Image));
         }
     }
-    let data = structured(
+    let call = structured(
         provider,
         model,
         Purpose::Compact,
@@ -140,8 +186,17 @@ pub async fn summarize(
         parts,
         cancel,
     )
-    .await?;
-    validate(&data, turns.last()?.seq).then(|| data.to_string())
+    .await;
+    Generation {
+        receipt: call.receipt,
+        result: call.result.and_then(|data| {
+            turns
+                .last()
+                .filter(|last| validate(&data, last.seq))
+                .map(|_| data.to_string())
+                .ok_or("invalid_checkpoint")
+        }),
+    }
 }
 #[cfg(test)]
 mod tests {

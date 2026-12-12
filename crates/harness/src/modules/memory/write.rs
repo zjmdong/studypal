@@ -5,7 +5,7 @@ use super::{
     vectors::{blob, cosine, decode, Index},
 };
 use crate::{
-    agent::compact::structured,
+    agent::compact::{structured, Generation, Receipt},
     embedding::{Embedder, Input, Vector},
     llm::{Part, Provider, Purpose},
     store::{new_id, now_ms, Store},
@@ -228,7 +228,13 @@ impl Change {
     }
 }
 
+#[async_trait::async_trait]
+pub trait Accounting: Send + Sync {
+    async fn record(&self, receipt: Receipt);
+}
+
 pub struct Writer<'a> {
+    pub accounting: Option<&'a dyn Accounting>,
     pub provider: &'a dyn Provider,
     pub model: &'a str,
     pub store: &'a Store,
@@ -238,8 +244,15 @@ pub struct Writer<'a> {
     pub cancel: &'a CancellationToken,
 }
 impl Writer<'_> {
+    pub(super) async fn generated(&self, call: Generation<Value>) -> anyhow::Result<Value> {
+        if let (Some(accounting), Some(receipt)) = (self.accounting, call.receipt) {
+            accounting.record(receipt).await;
+        }
+        call.result.map_err(anyhow::Error::msg)
+    }
+
     async fn ask(&self, instructions: &str, data: Value) -> anyhow::Result<Value> {
-        structured(
+        let call = structured(
             self.provider,
             self.model,
             Purpose::Memory,
@@ -247,8 +260,8 @@ impl Writer<'_> {
             vec![Part::Text(data.to_string())],
             self.cancel,
         )
-        .await
-        .ok_or_else(|| anyhow::anyhow!("memory generation failed"))
+        .await;
+        self.generated(call).await
     }
     fn related(&self, text: &str) -> anyhow::Result<Vec<Hit>> {
         let vector = self
@@ -430,6 +443,7 @@ mod tests {
             Script::answer(r#"{"op":"ADD"}"#),
         ]);
         let writer = Writer {
+            accounting: None,
             provider: &provider,
             store: &store,
             project: "p",

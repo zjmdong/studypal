@@ -177,16 +177,79 @@ impl Tool for ReadTurns {
     }
 }
 
+// Only live requests occupy the registry. The profile path keeps independent
+// databases with the same client ids separate, including in concurrent tests.
+type Key = (PathBuf, String);
+type Running = std::sync::Mutex<HashMap<Key, CancellationToken>>;
+static RUNNING: std::sync::LazyLock<Running> = std::sync::LazyLock::new(Running::default);
+
+struct Flight(Key);
+
+impl Flight {
+    fn claim(active: &Active) -> Result<Self, CancellationToken> {
+        let key = (active.files.clone(), active.chat.clone());
+        let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(done) = running.get(&key) {
+            return Err(done.clone());
+        }
+        running.insert(key.clone(), CancellationToken::new());
+        Ok(Self(key))
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        let done = RUNNING
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.0);
+        if let Some(done) = done {
+            done.cancel();
+        }
+    }
+}
+
+pub struct Background {
+    plan: Plan,
+    ledger: Ledger,
+    output: u64,
+    flight: Flight,
+}
+
 pub struct Plan {
     pub extras: ExtraBlocks,
     pub history: Vec<AnsweredTurn>,
     pub outcome: Option<(u64, bool)>,
+    pub failure: Option<&'static str>,
+    pub usage: Option<studypal_harness::llm::Usage>,
     pub limit: u64,
     pending: Vec<AnsweredTurn>,
     prior: String,
+    through: u64,
+    before_send: bool,
+    flight: Option<Flight>,
 }
 
 impl Plan {
+    // Claim before spawning so five quick replies cannot enqueue five jobs.
+    pub fn background(
+        self,
+        active: &Active,
+        ledger: &Ledger,
+        output_tokens: u32,
+    ) -> Option<Background> {
+        let output = u64::from(output_tokens);
+        if self.before_send || (ledger.total() + output) * 10 < self.limit * 7 {
+            return None;
+        }
+        Some(Background {
+            flight: Flight::claim(active).ok()?,
+            plan: self,
+            ledger: ledger.clone(),
+            output,
+        })
+    }
+
     pub fn all_turns(&mut self) -> impl Iterator<Item = &mut AnsweredTurn> {
         self.pending.iter_mut().chain(&mut self.history)
     }
@@ -200,9 +263,9 @@ fn entry(to: u64, summary: &str) -> Entry {
 }
 
 impl Active {
-    pub async fn prepare(&self, sel: &Selection, history: &[AnsweredTurn], current: u64) -> Plan {
+    async fn checkpoint(&self) -> Option<(u64, String)> {
         let (store, chat) = (self.store.clone(), self.chat.clone());
-        let (end, prior): (u64, String) = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             store.read(|c| {
                 let last = c
                     .query_row(
@@ -220,19 +283,62 @@ impl Active {
         .await
         .ok()
         .and_then(Result::ok)
-        .unwrap_or_default();
-        let mut history: Vec<_> = history.iter().filter(|t| t.seq > end).cloned().collect();
+    }
+
+    pub async fn prepare(
+        &self,
+        sel: &Selection,
+        history: &[AnsweredTurn],
+        current: u64,
+        cancel: &CancellationToken,
+    ) -> Plan {
         let limit = u64::from(match sel.model.context_window {
             0 => CONVERSATION_LIMIT,
             w => w
                 .saturating_sub(sel.reasoning.output(ANSWER_TOKENS))
                 .min(CONVERSATION_LIMIT),
         });
-        let (cut, cost) = compact::retain_from(&history, limit);
-        let used = cost + current + TokenEstimator::default().text(&prior);
-        let pending = if cut > 0 && used * 10 >= limit * 9 {
-            history.drain(..cut).collect()
+        let (mut end, mut prior) = self.checkpoint().await.unwrap_or_default();
+        let mut history: Vec<_> = history.iter().filter(|t| t.seq > end).cloned().collect();
+        let split = |turns: &[AnsweredTurn], previous: &str| {
+            let (cut, cost) = compact::retain_from(turns, limit);
+            let used = cost + current + TokenEstimator::default().text(previous);
+            if used * 10 >= limit * 9 {
+                cut
+            } else {
+                0
+            }
+        };
+        let mut cut = split(&history, &prior);
+        let before_send = cut > 0;
+        let mut flight = None;
+        if before_send {
+            match Flight::claim(self) {
+                Ok(slot) => flight = Some(slot),
+                Err(done) => tokio::select! {
+                    _ = cancel.cancelled() => (),
+                    _ = done.cancelled() => (),
+                },
+            }
+            // The earlier checkpoint may have committed while we were planning.
+            // A waiter adopts it and never starts a second request on this turn.
+            if let Some((to, text)) = self.checkpoint().await {
+                if to > end {
+                    (end, prior) = (to, text);
+                    history.retain(|t| t.seq > end);
+                    cut = split(&history, &prior);
+                }
+            } else {
+                flight = None;
+            }
+        }
+        // If the shared request failed, use the normal budget fallback without
+        // recording a second failure or re-requesting a summary after this reply.
+        let omitted = history.drain(..cut);
+        let pending = if flight.is_some() {
+            omitted.collect()
         } else {
+            drop(omitted);
             vec![]
         };
         let mut extras = ExtraBlocks::default();
@@ -270,9 +376,14 @@ impl Active {
             extras,
             history,
             outcome: None,
+            failure: None,
+            usage: None,
             limit,
             pending,
             prior,
+            through: end,
+            before_send,
+            flight,
         }
     }
 
@@ -299,6 +410,7 @@ impl Active {
 }
 
 pub struct Reporter<'a> {
+    pub flash: bool,
     pub active: &'a Active,
     pub provider: &'a dyn Provider,
     pub model: &'a str,
@@ -314,6 +426,9 @@ impl Reporter<'_> {
         plan: &mut Plan,
         measure: impl Fn(&ExtraBlocks, &[AnsweredTurn]) -> Option<Ledger>,
     ) {
+        let Some(flight) = plan.flight.take() else {
+            return;
+        };
         let Some(last) = plan.pending.last() else {
             return;
         };
@@ -331,11 +446,22 @@ impl Reporter<'_> {
             return;
         }
         let dest = Destination::new(self.active, self.notify.clone());
-        let progress = dest.start("before_send", cut, before.total());
-        let Some(summary) =
-            compact::summarize(self.provider, self.model, &plan.prior, &batch, self.cancel).await
-        else {
-            return;
+        let progress = dest
+            .start("before_send", cut, before.total())
+            .holding(flight);
+        let call =
+            compact::summarize(self.provider, self.model, &plan.prior, &batch, self.cancel).await;
+        if let Some(receipt) = call.receipt {
+            stats::charge(self.active, "compact", self.flash, receipt, &self.notify).await;
+            plan.usage = Some(receipt.usage);
+        }
+        let summary = match call.result {
+            Ok(text) => text,
+            Err(reason) => {
+                plan.failure = Some(reason);
+                crate::diag!("compact", "before_send failed ({reason})");
+                return;
+            }
         };
         let old = std::mem::replace(&mut plan.extras.checkpoint, vec![entry(to, &summary)]);
         if let Some(after) = measure(&plan.extras, &plan.history) {
@@ -355,15 +481,31 @@ impl Reporter<'_> {
             }
         }
         plan.extras.checkpoint = old;
+        plan.failure = Some("checkpoint_not_saved");
+        crate::diag!("compact", "before_send failed (checkpoint_not_saved)");
     }
 
-    pub async fn background(
-        &self,
-        plan: Plan,
-        ledger: Ledger,
-        rec: Option<Arc<Recorder>>,
-        id: String,
-    ) {
+    pub async fn background(&self, job: Background, rec: Option<Arc<Recorder>>, id: String) {
+        let Background {
+            mut plan,
+            mut ledger,
+            output,
+            flight,
+        } = job;
+        // A previous job could have finished between preparing this question and
+        // answering it. Recount using the new checkpoint before sending anything.
+        let Some((end, prior)) = self.active.checkpoint().await else {
+            return;
+        };
+        if end > plan.through {
+            let checkpoint = entry(end, &prior);
+            ledger = ledger.after_summary(end, &checkpoint, &TokenEstimator::default());
+            if (ledger.total() + output) * 10 < plan.limit * 7 {
+                return;
+            }
+            plan.history.retain(|t| t.seq > end);
+            plan.extras.checkpoint = vec![checkpoint];
+        }
         let (cut, _) = compact::retain_from(&plan.history, plan.limit);
         if cut == 0 || self.cancel.is_cancelled() {
             return;
@@ -371,7 +513,9 @@ impl Reporter<'_> {
         let to = plan.history[cut - 1].seq;
         let old = plan.extras.checkpoint.first().map_or("", |v| &v.text);
         let dest = Destination::new(self.active, self.notify.clone());
-        let progress = dest.start("background", cut, ledger.total());
+        let progress = dest
+            .start("background", cut, ledger.total())
+            .holding(flight);
         let result = compact::summarize(
             self.provider,
             self.model,
@@ -380,7 +524,19 @@ impl Reporter<'_> {
             self.cancel,
         )
         .await;
-        let saved = if let Some(text) = result {
+        if let Some(receipt) = result.receipt {
+            stats::charge(self.active, "compact", self.flash, receipt, &self.notify).await;
+            if let Some(rec) = &rec {
+                rec.background_usage(&id, "compact", receipt.usage);
+            }
+        }
+        let reason = result
+            .result
+            .as_ref()
+            .err()
+            .copied()
+            .unwrap_or("checkpoint_not_saved");
+        let saved = if let Ok(text) = result.result {
             let after = ledger.after_summary(to, &entry(to, &text), &TokenEstimator::default());
             progress
                 .commit(
@@ -394,8 +550,11 @@ impl Reporter<'_> {
         } else {
             false
         };
+        if !saved {
+            crate::diag!("compact", "background failed ({reason})");
+        }
         if let Some(rec) = rec {
-            rec.compaction(&id, to, !saved);
+            rec.compaction(&id, to, (!saved).then_some(reason));
         }
     }
 }

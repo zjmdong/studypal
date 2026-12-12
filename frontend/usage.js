@@ -53,6 +53,9 @@ class ChatUsage {
       this.paintContext();
       showPop(this.contextPanel, this.contextButton, "end");
     });
+    listen("background_usage", ({ payload }) => {
+      if (payload.conversation_id === current.id) this.load(true);
+    });
     listen("compaction", ({ payload }) => this.compaction(payload));
     addEventListener("studypal-language", () => this.load(true));
     this.clear();
@@ -113,7 +116,11 @@ class ChatUsage {
     if (chat === current.id && !pending) await this.load(true);
   }
   get all() {
-    return this.running ? addUsage(this.total, this.turn) : this.total;
+    // A background receipt may refresh the total after this answer was stored but
+    // before the completion event reaches the renderer. Never count it twice.
+    if (!this.running || this.total?.last_turn_id === this.turn?.id) return this.total;
+    const answer = addUsage(this.total?.answer, this.turn), background = this.total?.background;
+    return { ...addUsage(answer, background), answer, background };
   }
 
   paint() {
@@ -175,7 +182,8 @@ class ChatUsage {
       return;
     }
     // A reopened chat has only its total.
-    const columns = turn ? [turn, all] : [all];
+    const columns = turn ? [{ ...turn, answer: turn }, all] : [all];
+    const part = (u) => u ? [tokenCount(u.input + u.output), u.cost && moneyText(u.cost)].filter(Boolean).join(" · ") : "—";
     const line = (css, name, get) => el("tr", { class: css }, el("th", { scope: "row", text: tr(name) }), columns.map((c) => el("td", { text: get(c) })));
     panel.replaceChildren(title,
       el("table", { class: "usage" },
@@ -185,6 +193,8 @@ class ChatUsage {
           line("sub", "其中读过的内容（更便宜）", (u) => tokenCount(u.cache_hit || 0)),
           line("", "小派写的", (u) => tokenCount(u.output)),
           !!all.reasoning && line("sub", "其中思考", (u) => tokenCount(u.reasoning || 0)),
+          all.background && line("sub", uiLanguage === "en" ? "Q&A" : "问答", (u) => part(u.answer)),
+          all.background && line("sub", uiLanguage === "en" ? "Summaries and memory" : "自动整理和记忆", (u) => part(u.background)),
           all.cost && line("cost", "估算费用", (u) => (u.cost ? moneyText(u.cost) : "—")))),
       el("p", { class: "soft", text: tr("数字的单位是 token，大约 1 个汉字算 1 个。") + (all.cost ? tr("费用是估算，以 DeepSeek 账单为准。") : "") }));
   }
