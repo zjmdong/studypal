@@ -24,6 +24,10 @@
     <script defer src="steps.js"></script>
     <script defer src="models.js"></script>
     <script defer src="usage.js"></script>
+    <script defer src="sidebar.js"></script>
+    <script defer src="storage.js"></script>
+    <script defer src="memory-cards.js"></script>
+    <script defer src="boards.js"></script>
     <script defer src="panes.js"></script>
     <script defer src="updates.js"></script>
     <script defer src="developer.js"></script>
@@ -63,7 +67,10 @@
       >
         <div class="drawer-sheet">
           <div class="side-head">
-            <b>对话</b>
+            <md-filled-tonal-button class="new-chat" id="new-chat" type="button">
+              <i data-icon="new" slot="icon"></i>
+              新对话
+            </md-filled-tonal-button>
             <md-icon-button
               aria-label="收起侧边栏"
               class="icon-btn"
@@ -73,11 +80,8 @@
               <i data-icon="panel"></i>
             </md-icon-button>
           </div>
-          <md-filled-tonal-button class="new-chat" id="new-chat" type="button">
-            <i data-icon="new" slot="icon"></i>
-            新对话
-          </md-filled-tonal-button>
-          <h2>对话记录</h2>
+          <nav id="places"></nav>
+          <div class="projects-head" id="projects-head"></div>
           <nav aria-label="历史对话" id="history"></nav>
           <div class="side-bottom">
             <md-list-item
@@ -94,6 +98,7 @@
         </div>
       </md-navigation-drawer-modal>
       <main class="workspace" id="workspace">
+        <section class="board" hidden id="board" tabindex="-1"></section>
         <section
           aria-label="实时画面"
           class="camera-panel"
@@ -404,6 +409,10 @@
           <md-list-item data-tab="api" type="button">
             <i data-icon="key" slot="start"></i>
             API 配置
+          </md-list-item>
+          <md-list-item data-tab="storage" hidden type="button">
+            <i data-icon="archive" slot="start"></i>
+            存储
           </md-list-item>
           <md-list-item data-tab="updates" type="button">
             <i data-icon="refresh" slot="start"></i>
@@ -791,6 +800,11 @@
             </md-text-button>
             <p class="field-note" id="api-feedback" role="status"></p>
           </section>
+          <section data-page="storage" hidden>
+            <h3>存储</h3>
+            <p class="section-note">对话里的图片、PDF、文本和学习时拍的画面，都存在这台电脑上。</p>
+            <div id="storage-page"></div>
+          </section>
           <section data-page="updates" hidden>
             <h3>软件更新</h3>
             <div class="setting"><span>当前版本</span><span id="update-version"></span></div>
@@ -879,6 +893,12 @@
           <md-filled-button class="primary" id="ask-ok" type="submit"></md-filled-button>
         </footer>
       </form>
+    </md-dialog>
+    <md-dialog aria-labelledby="move-label" class="small-dialog" id="move-dialog">
+      <form id="move-form" slot="content"></form>
+    </md-dialog>
+    <md-dialog aria-labelledby="clean-label" class="small-dialog" id="clean-dialog">
+      <form id="clean-form" slot="content"></form>
     </md-dialog>
     <md-dialog id="wake-dialog" aria-labelledby="wake-title">
       <section class="wake-sheet" slot="content">

@@ -40,6 +40,16 @@ const iconPaths = {
   bookmark: "M6 3h12v18l-6-4.5L6 21Z",
   down: "m6 9 6 6 6-6",
   minus: "M5 12h14",
+  folder: "M3 5h6l2 3h10v11H3Z",
+  search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.5 15.5 21 21",
+  pin: "M9 3h6l-.6 6 3.6 3.5V15H6v-2.5L9.6 9ZM12 15v6",
+  archive: "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+  download: "M12 4v11m-5-4.5 5 5 5-5M4 20h16",
+  move: "M3 5h6l2 3h10v11H3ZM9 13.5h6m-2.5-2.5 2.5 2.5-2.5 2.5",
+  back: "M15 5l-7 7 7 7",
+  jump: "M4 4h16v12H9l-5 5ZM9 10h6m-2.5-2.5L15 10l-2.5 2.5",
+  alert: "M12 3.5 21.5 20h-19ZM12 10v4.5m0 2.6h.01",
+  out: "M11 5H3v14h18v-6M14 4h7v7M21 4l-9 9",
   restore: "M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5",
 };
 function icon(name) {
@@ -79,13 +89,17 @@ function el(tag, props = {}, ...kids) {
   node.append(...kids.flat().filter((kid) => kid || kid === 0));
   return node;
 }
-function iconButton(glyph, label, onclick) {
-  const button = el("md-icon-button", { class: "icon-btn", "aria-label": label, title: label, onclick }, icon(glyph));
+function slotted(node, slot) {
+  node.setAttribute("slot", slot);
+  return node;
+}
+function iconButton(glyph, label, onclick, css = "") {
+  const button = el("md-icon-button", { class: ("icon-btn " + css).trim(), "aria-label": label, title: label, onclick }, icon(glyph));
   button.type = "button";
   return button;
 }
-function textButton(kind, label, onclick) {
-  const button = el("md-" + kind + "-button", { onclick }, label);
+function textButton(kind, label, onclick, glyph) {
+  const button = el("md-" + kind + "-button", { onclick }, glyph && slotted(icon(glyph), "icon"), label);
   button.type = "button";
   return button;
 }
@@ -132,6 +146,30 @@ function menuItem(name, glyph) {
   image.slot = "start";
   item.append(image, label);
   return item;
+}
+// One menu entry. `selected`, if given, shows or leaves room for a check mark.
+function choice({ label, note, glyph, selected, disabled, danger, run }) {
+  const item = el("md-menu-item", { class: danger && "danger", disabled, "aria-current": selected && "true", onclick: run },
+    glyph && slotted(icon(glyph), "start"),
+    el("span", { slot: "headline", text: label }),
+    note && el("span", { slot: "supporting-text", text: note }),
+    selected !== undefined && slotted(selected ? icon("check") : el("span", { class: "no-check" }), "end"));
+  item.type = "button";
+  return item;
+}
+// A menu filled each time it opens, so it always shows the current state.
+function menuOn(trigger, menu, fill) {
+  bindMenu(trigger, menu);
+  trigger.onclick = () => {
+    menu.quick = reduceMotion();
+    if (!menu.open) menu.replaceChildren(...fill());
+    menu.open = !menu.open;
+  };
+}
+function moreMenu(label, fill, css = "") {
+  const button = iconButton("more", label, null, "more-btn " + css), menu = el("md-menu");
+  menuOn(button, menu, fill);
+  return [button, menu];
 }
 function bindMenu(trigger, menu) {
   menu.quick = reduceMotion();

@@ -157,11 +157,12 @@ function askName(title, initial, max, apply) {
   });
 }
 // Resolves true when the person picks the main action.
-function askChoice(title, detail, ok, cancel) {
+function askChoice(title, detail, ok, cancel, danger = false) {
   const dialog = id("ask-dialog");
   id("ask-label").textContent = tr(title);
   id("ask-detail").textContent = tr(detail);
   id("ask-ok").textContent = tr(ok);
+  id("ask-ok").classList.toggle("danger", danger);
   id("ask-cancel").textContent = cancel ? tr(cancel) : "";
   id("ask-cancel").hidden = !cancel;
   return new Promise((resolve) => {
@@ -510,6 +511,7 @@ class PreferencesPanel {
       entry.toggleAttribute("autofocus", entry.dataset.tab === tab);
     this.openOrigin = origin;
     this.dialog.show();
+    space.openPage();
     this.populateDevices(true);
     this.fillResolutions();
     this.showTurn();
@@ -846,6 +848,13 @@ class PreferencesPanel {
         id("api-url").focus();
         return;
       }
+    }
+    try {
+      if (!(await space.saveLimit())) return;
+    } catch (err) {
+      this.tab("storage");
+      id("save-note").textContent = uiError(err);
+      return;
     }
     const next = structuredClone(this.values());
     const keys = { ...this.draftKeys };
