@@ -98,6 +98,11 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            conversations::projects::projects_list,
+            conversations::projects::project_create,
+            conversations::projects::project_rename,
+            conversations::projects::project_archive,
+            conversations::projects::conversation_move,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,
             conversations::list_conversations,
