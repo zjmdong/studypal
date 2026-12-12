@@ -326,7 +326,7 @@ async fn run_inner(
     let mut plan = None;
     let results: Arc<dyn studypal_harness::registry::tool::ResultStore> =
         if let Some(active) = &options.turn {
-            let prepared = active
+            let mut prepared = active
                 .plan(
                     provider,
                     selection,
@@ -345,6 +345,15 @@ async fn run_inner(
                         active.clone(),
                     )))
                     .map_err(|e| e.to_string())?;
+            }
+            if active
+                .recall(&mut prepared, input.question, input.scene)
+                .await
+                && selection.tools_with_json
+            {
+                for tool in crate::conversations::recall::tools(active, input.question) {
+                    executor.register(tool).map_err(|e| e.to_string())?;
+                }
             }
             plan = Some(prepared);
             Arc::new(active.clone())
@@ -425,6 +434,13 @@ async fn run_inner(
         let ms = *bridge.thinking.lock().unwrap();
         let bill = bridge.bill.lock().unwrap().clone();
         turn.record(&report, &selection.model.id, ms, bill).await?;
+        if let Some(ledger) = report.ledgers.last() {
+            let ids = ledger.blocks[1..=2]
+                .iter()
+                .flat_map(|b| b.entries.iter().cloned())
+                .collect();
+            turn.mark_used(ids).await;
+        }
         if let Some(provider) = &background {
             if report.status == TurnStatus::Completed {
                 crate::conversations::jobs::completed(turn, provider, &selection.model.id);

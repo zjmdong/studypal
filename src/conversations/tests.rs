@@ -440,3 +440,87 @@ async fn checkpoint_preserves_original_and_scopes_results() {
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn memory_tools_require_intent_undo_and_respect_the_switch() {
+    use studypal_harness::registry::tool::{MemoryResults, ToolContext};
+    let (_dir, db) = database().await;
+    db.import(vec![chat("test", json!([]))], vec![])
+        .await
+        .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        vectors: db.vectors.clone(),
+        has_pdf: false,
+        chat: "test".into(),
+        anchor: "s".into(),
+        settings: Default::default(),
+    };
+    let tools = recall::tools(&active, "记住我喜欢代数");
+    let ctx = ToolContext::new(
+        "test",
+        "1",
+        Arc::new(|_| {}),
+        Default::default(),
+        Arc::new(MemoryResults::default()),
+    );
+    assert!(!tools[1]
+        .call(&ctx, json!({"text":"喜欢几何"}))
+        .await
+        .is_ok());
+    let result = tools[1].call(&ctx, json!({"text":"我喜欢代数"})).await;
+    let id = result.card.unwrap().data["id"].clone();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    assert!(!tools[2].call(&ctx, json!({"id":id})).await.is_ok());
+    let forget = recall::tools(&active, "请忘掉这个偏好");
+    let deleted = forget[2].call(&ctx, json!({"id":id})).await;
+    assert!(!tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    forget[2]
+        .undo(&ctx, &deleted.undo_token.unwrap())
+        .await
+        .unwrap();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .contains("代数"));
+    let next = recall::tools(&active, "记住下周有考试");
+    let second = next[1].call(&ctx, json!({"text":"下周有考试"})).await;
+    next[1]
+        .undo(&ctx, &second.undo_token.unwrap())
+        .await
+        .unwrap();
+    db.store
+        .write(|tx| {
+            tx.execute("UPDATE memory_items SET type='preference'", [])?;
+            let project = default_project(tx)?;
+            assert_eq!(recall::profile(tx, &project, now_ms())?.len(), 1);
+            tx.execute("UPDATE memory_items SET valid_to=0", [])?;
+            assert!(recall::profile(tx, &project, now_ms())?.is_empty());
+            tx.execute(
+                "INSERT INTO settings_kv VALUES('memory.enabled','false')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(tools[0]
+        .call(&ctx, json!({"query":"代数"}))
+        .await
+        .content
+        .is_empty());
+    assert!(!next[1]
+        .call(&ctx, json!({"text":"下周有考试"}))
+        .await
+        .is_ok());
+}
