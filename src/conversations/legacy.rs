@@ -13,6 +13,20 @@ pub(super) const MIGRATION: Migration = Migration {
           WHERE EXISTS (SELECT 1 FROM attachments WHERE origin='upload' AND mime='image/jpeg');",
 };
 
+// Some installations already consumed 0091 before an interrupted final
+// session was recognised. Queue a separate pass for just that interval.
+pub(super) const TAIL_MIGRATION: Migration = Migration {
+    id: "desktop/0094_camera_tail",
+    logged: &[],
+    sql: "INSERT OR IGNORE INTO settings_kv(key,value_json)
+          SELECT 'desktop.pending_camera_tail','true'
+          WHERE EXISTS (
+              SELECT 1 FROM attachments a JOIN turns t ON t.id=a.turn_id
+              WHERE a.kind='desktop_file' AND a.origin='upload'
+                AND a.mime='image/jpeg' AND t.runtime_id IS NULL
+          );",
+};
+
 // 0.3.0 puts a worksheet, then an optional crop, BEFORE any attached files.
 // Conversations stay 'live' after switching back to text. For sessions with an
 // end marker, use its elapsed mm:ss to exclude ordinary text turns. A positive
@@ -43,12 +57,13 @@ const CANDIDATES: &str = "
           WHERE q.turn_id=t.id AND q.role='user' AND r.type='object'
             AND json_extract(r.value,'$.id')=a.client_id AND json_type(r.value,'$.camera') IS NOT NULL
       )
-      AND (NOT EXISTS (SELECT 1 FROM sessions WHERE chat=c.id)
+      AND ((?1 AND (NOT EXISTS (SELECT 1 FROM sessions WHERE chat=c.id)
         OR EXISTS (SELECT 1 FROM display_messages r WHERE r.turn_id=t.id AND r.role='assistant'
                    AND json_extract(r.content_json,'$.timing.end')>0)
         OR EXISTS (SELECT 1 FROM sessions WHERE chat=c.id
             AND t.started_at BETWEEN ended-1000*(1+60*CAST(elapsed AS INTEGER)
-                +CAST(substr(elapsed,-2) AS INTEGER)) AND ended))";
+                +CAST(substr(elapsed,-2) AS INTEGER)) AND ended)))
+        OR (?2 AND t.started_at > (SELECT max(ended) FROM sessions WHERE chat=c.id)))";
 
 // A name alone is unsafe: the same chat can contain an upload called Worksheet.jpg.
 // The old camera encoded baseline JPEG at quality 92, with 4:4:4 sampling, including
@@ -92,16 +107,15 @@ fn scene_file(dir: &Path, id: &str) -> Option<bool> {
 }
 
 pub(super) fn repair(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
-    if tx.execute(
-        "DELETE FROM settings_kv WHERE key='desktop.pending_camera_origin'",
-        [],
-    )? == 0
-    {
+    let consume = |key: &str| tx.execute("DELETE FROM settings_kv WHERE key=?", [key]);
+    let original = consume("desktop.pending_camera_origin")? > 0;
+    let tail = consume("desktop.pending_camera_tail")? > 0;
+    if !original && !tail {
         return Ok(());
     }
     let mut stmt = tx.prepare(CANDIDATES)?;
     let rows = stmt
-        .query_map([], |r| {
+        .query_map([original, tail], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -186,8 +200,13 @@ mod tests {
             vec![("original", "本轮纸面.jpg", &original)],
             vec![("file-flag", "Worksheet.jpg", &page)],
             vec![("explicit", "Worksheet.jpg", &page)],
-            vec![("after", "Worksheet.jpg", &page)],
+            // A second session after the end marker, with no reply or end.
+            vec![
+                ("after", "本轮纸面.jpg", &page),
+                ("manual", "本轮纸面.jpg", &page),
+            ],
             vec![("text", "本轮纸面.jpg", &page)],
+            vec![("late-upload", "本轮纸面.jpg", &browser)],
         ]
         .into_iter()
         .enumerate()
@@ -267,30 +286,38 @@ mod tests {
         let files = dir.path().join("attachments");
         fs::create_dir_all(&files).unwrap();
         let path = dir.path().join("studypal.db");
+        let saved_files = files.clone();
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(crate::conversations::MIGRATION);
         let old = Store::open_with(&path, &migrations).unwrap();
         old.write_blocking(move |tx| seed(tx, &files)).unwrap();
         drop(old);
         // Simulate a machine where the first storage migration already ran.
-        migrations.extend([context::MIGRATION, turn::MIGRATION, storage::MIGRATION]);
+        migrations.extend([
+            context::MIGRATION,
+            turn::MIGRATION,
+            storage::MIGRATION,
+            MIGRATION,
+        ]);
         let intermediate = Store::open_with(&path, &migrations).unwrap();
         intermediate
-            .write_blocking(|tx| {
+            .write_blocking(move |tx| {
                 let sql =
                     "UPDATE attachments SET disk_bytes=123,last_used_at=99 WHERE origin='upload'";
-                assert_eq!(tx.execute(sql, [])?, 11);
-                Ok(())
+                assert_eq!(tx.execute(sql, [])?, 13);
+                repair(tx, &saved_files)
             })
             .unwrap();
+        // The original migration skipped the unanswered photo after the last end.
+        intermediate.read(|c| check(c, false)).unwrap();
         drop(intermediate);
         for _ in 0..2 {
             let db = HistoryDb::open(dir.path()).unwrap();
-            db.store.read(check).unwrap();
+            db.store.read(|c| check(c, true)).unwrap();
         }
     }
 
-    fn check(c: &Connection) -> DbResult<()> {
+    fn check(c: &Connection, tail: bool) -> DbResult<()> {
         let mut q = c.prepare(
             "SELECT client_id,origin,disk_bytes,last_used_at
              FROM attachments ORDER BY client_id",
@@ -304,8 +331,23 @@ mod tests {
                 photos.push(row.get::<_, String>(0)?);
             }
         }
-        assert_eq!(photos, ["cn", "crop", "en", "roi"]);
+        if tail {
+            assert_eq!(photos, ["after", "cn", "crop", "en", "roi"]);
+        } else {
+            assert_eq!(photos, ["cn", "crop", "en", "roi"]);
+        }
         for table in ["display_messages", "model_messages"] {
+            let after: String = c.query_row(
+                &format!(
+                    "SELECT m.content_json FROM {table} m JOIN turns t ON t.id=m.turn_id
+                     WHERE t.seq=7 AND m.role='user'"
+                ),
+                [],
+                |r| r.get(0),
+            )?;
+            let refs = &serde_json::from_str::<Value>(&after).unwrap()["attachments"];
+            assert_eq!(refs[0]["camera"].as_bool(), tail.then_some(true));
+            assert!(refs[1].get("camera").is_none());
             let raw: String = c.query_row(
                 &format!(
                     "SELECT m.content_json FROM {table} m JOIN turns t ON t.id=m.turn_id
