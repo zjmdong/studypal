@@ -162,6 +162,7 @@ async fn failed_import_rolls_back_rows_marker_changelog_and_files_then_retries()
 async fn overlapping_window_appends_and_replayed_stream_updates_keep_both_turns() {
     let (_dir, db) = database().await;
     let save = |id: &str, anchor: &str, role: &str, text: &str, create: bool| Save {
+        project_id: None,
         id: "chat".into(),
         title: "old".into(),
         updated: 1,

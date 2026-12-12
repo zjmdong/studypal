@@ -38,6 +38,7 @@ pub mod compact;
 mod context;
 pub mod documents;
 pub mod jobs;
+pub mod projects;
 pub mod recall;
 pub mod stats;
 pub mod turn;
@@ -182,6 +183,8 @@ pub struct Change {
 
 #[derive(Deserialize)]
 pub struct Save {
+    #[serde(default, alias = "projectId")]
+    project_id: Option<String>,
     id: String,
     title: String,
     updated: i64,
@@ -197,6 +200,7 @@ pub struct Save {
 
 #[derive(Serialize, Deserialize)]
 pub struct Summary {
+    project_id: String,
     id: String,
     title: String,
     updated: i64,
@@ -444,6 +448,7 @@ impl HistoryDb {
                         &project,
                         &dir,
                         Save {
+                            project_id: None,
                             id: chat.id,
                             title: chat.title,
                             named: chat.named,
@@ -495,6 +500,8 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         return Err(invalid());
     }
     if data.create {
+        let project = data.project_id.as_deref().unwrap_or(project);
+        projects::available(tx, project)?;
         tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
             params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
@@ -613,9 +620,9 @@ pub async fn import_legacy_history(
 pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
     db.db().await?.read(|conn|{
         let mut q=conn.prepare("SELECT c.client_id,c.title,c.updated_at,c.named,EXISTS(SELECT 1 FROM turns t
-            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user')
+            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user'),c.project_id
             FROM conversations c WHERE c.client_id IS NOT NULL ORDER BY c.updated_at DESC,c.rowid")?;
-        let rows=q.query_map([],|r|Ok(Summary{id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
+        let rows=q.query_map([],|r|Ok(Summary{project_id:r.get(5)?,id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }).await
 }
