@@ -79,8 +79,11 @@ pub async fn ask_text(
     };
     let recorder = crate::developer_panel::recorder(&app, &client.keys());
     let sender = events.clone();
+    let handle = app.clone();
     let notify: crate::tutor_turn::Notify = Arc::new(move |kind: &str, data: Value| {
-        let _ = sender.send(json!({"kind": kind, "data": data}));
+        if !crate::tutor_turn::global_event(&handle, kind, &data) {
+            let _ = sender.send(json!({"kind": kind, "data": data}));
+        }
     });
     let ask = crate::tutor_turn::TextQuestion {
         question: &request.question,

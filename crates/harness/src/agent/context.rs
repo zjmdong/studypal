@@ -72,6 +72,9 @@ pub struct Ledger {
     pub window: u32,
     #[serde(skip)]
     groups: Vec<(usize, u64)>,
+    /// A retry budget only. Keep the actual model limit for the UI.
+    #[serde(skip)]
+    retry_limit: Option<u32>,
     /// Number of entries removed to fit the shared conversation budget.
     pub trimmed: usize,
 }
@@ -159,6 +162,29 @@ impl Context<'_> {
         self.assemble_for(selection, est, ANSWER_TOKENS, false)
     }
 
+    /// Estimate exactly the same seven blocks as the first request. No request is sent.
+    pub fn preview(
+        &self,
+        selection: &Selection,
+        est: &TokenEstimator,
+        output_tokens: u32,
+        tools: Vec<ToolSchema>,
+    ) -> Option<Ledger> {
+        let mut built = self
+            .assemble_for(selection, est, output_tokens, !tools.is_empty())
+            .ok()?;
+        built.request.tools = tools;
+        let mut reports = Vec::new();
+        let mut meter = Accounting {
+            previous_len: built.request.messages.len(),
+            ledger: built.ledger,
+            estimator: est,
+            reports: &mut reports,
+        };
+        meter.prepare(&mut built.request).ok()?;
+        Some(meter.ledger)
+    }
+
     pub(crate) fn assemble_for(
         &self,
         selection: &Selection,
@@ -179,6 +205,7 @@ impl Context<'_> {
             tools: 0,
             window: selection.model.context_window,
             groups: vec![],
+            retry_limit: None,
             trimmed: 0,
         };
         let system = Message::System(self.system.into());
@@ -286,6 +313,39 @@ impl Context<'_> {
 }
 
 impl Ledger {
+    /// Replace only the groups actually present in the last request. Current tool
+    /// results are in the history block too, but are not past turns.
+    pub fn after_summary(&self, to: u64, summary: &Entry, est: &TokenEstimator) -> Self {
+        let mut new = self.clone();
+        let count = self.turns.partition_point(|&seq| seq <= to);
+        for (_, cost) in new.groups.drain(..count) {
+            new.blocks[4].tokens -= cost;
+        }
+        new.blocks[4].entries.drain(..count);
+        new.turns.drain(..count);
+        new.blocks[3] = BlockUsage {
+            entries: vec![summary.id.clone()],
+            tokens: est.message(&Message::System(summary.text.clone())),
+        };
+        new
+    }
+
+    /// Plan the emergency retry without changing the public context denominator.
+    pub(super) fn halve_for_retry(&mut self) -> usize {
+        let target = self.total() / 2;
+        self.retry_limit = Some(target as u32);
+        let mut needed = self.total() - target;
+        let mut count = 0;
+        for (_, cost) in &self.groups {
+            if needed == 0 {
+                break;
+            }
+            needed = needed.saturating_sub(*cost);
+            count += 1;
+        }
+        count
+    }
+
     pub fn snapshot(&self, conversation: &str) -> Value {
         let b = &self.blocks;
         let parts = [
@@ -334,7 +394,8 @@ impl Accounting<'_> {
             .sum::<usize>();
         let mut remove = 0;
         let mut count = 0;
-        while ledger.total() > ledger.available.into() {
+        let budget = ledger.retry_limit.unwrap_or(ledger.available);
+        while ledger.total() > budget.into() {
             let Some(&(len, cost)) = ledger.groups.get(count) else {
                 return Err(LlmError::new(
                     ErrorCode::ContextTooLong,

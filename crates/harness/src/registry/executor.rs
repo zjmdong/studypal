@@ -8,14 +8,11 @@ use super::tool::{Permission, Tool, ToolContext, ToolError, ToolResult};
 use crate::agent::events::TurnEvent;
 use crate::llm::types::{ToolCall, ToolSchema};
 use futures_util::FutureExt;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-
-/// Characters of the arguments shown in `ToolStarted`.
-const ARGS_PREVIEW: usize = 200;
-/// Characters of the result shown in `ToolFinished`.
-const SUMMARY: usize = 80;
+use tokio::time::{sleep_until, Instant};
 
 /// A tool that cannot be registered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,28 +86,72 @@ impl Executor {
 
     /// Runs one call from the model, reporting `ToolStarted` and `ToolFinished`.
     pub async fn run(&self, ctx: &ToolContext, call: &ToolCall) -> ToolResult {
-        let ctx = ctx.for_call(&call.id);
-        ctx.emit(TurnEvent::ToolStarted {
-            call_id: call.id.clone(),
-            name: call.name.clone(),
-            args_preview: preview(&call.arguments, ARGS_PREVIEW),
+        self.run_for_turn(ctx, call, true, None).await
+    }
+
+    /// One pair of events per call, including those rejected before a tool can run.
+    /// The turn budget covers persistence as well as the tool's own time limit.
+    pub(crate) async fn run_for_turn(
+        &self,
+        ctx: &ToolContext,
+        call: &ToolCall,
+        offered: bool,
+        deadline: Option<Instant>,
+    ) -> ToolResult {
+        let mut child = ctx.for_call(&call.id);
+        child.cancel = ctx.cancel.child_token();
+        let call_id = safe_identifier(&call.id).unwrap_or("unknown").to_owned();
+        child.emit(TurnEvent::ToolStarted {
+            call_id: call_id.clone(),
+            name: safe_identifier(&call.name).unwrap_or("unknown").to_owned(),
+            args_preview: arguments_for_display(call),
         });
-        let mut result = self.execute(&ctx, call).await;
-        if let Some(entry) = self.tools.get(call.name.as_str()) {
-            truncate(
-                &ctx,
-                &call.name,
-                entry.tool.spec().result_limit,
-                &mut result,
-            )
-            .await;
-        }
-        ctx.emit(TurnEvent::ToolFinished {
-            call_id: call.id.clone(),
+        let cancelled = || ToolResult::error(ToolError::Cancelled("本轮已取消".into()));
+        let timed_out = || ToolResult::error(ToolError::Timeout("工具轮时间已用完".into()));
+        let result = if !offered {
+            ToolResult::error(ToolError::Denied("本轮未开放此工具".into()))
+        } else if child.cancel.is_cancelled() {
+            cancelled()
+        } else if deadline.is_some_and(|end| Instant::now() >= end) {
+            timed_out()
+        } else {
+            let budget = async {
+                match deadline {
+                    Some(end) => sleep_until(end).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = child.cancel.cancelled() => cancelled(),
+                _ = budget => {
+                    child.cancel.cancel();
+                    timed_out()
+                }
+                result = self.run_and_truncate(&child, call) => {
+                    if child.cancel.is_cancelled() { cancelled() } else { result }
+                }
+            }
+        };
+        let error = result.error.as_ref().map(ToolError::for_display);
+        let summary = error
+            .as_ref()
+            .map_or_else(|| "已完成".to_owned(), |failure| failure.message.clone());
+        child.emit(TurnEvent::ToolFinished {
+            call_id,
             ok: result.is_ok(),
-            summary: preview(&result.content, SUMMARY),
-            card: result.card.clone(),
+            summary,
+            card: result.card.clone().filter(|_| result.is_ok()),
+            error,
         });
+        result
+    }
+
+    async fn run_and_truncate(&self, ctx: &ToolContext, call: &ToolCall) -> ToolResult {
+        let mut result = self.execute(ctx, call).await;
+        if let Some(entry) = self.tools.get(call.name.as_str()) {
+            truncate(ctx, &call.name, entry.tool.spec().result_limit, &mut result).await;
+        }
         result
     }
 
@@ -124,7 +165,15 @@ impl Executor {
         let spec = entry.tool.spec();
         let args = match entry.validator.parse(&call.arguments) {
             Ok(args) => args,
-            Err(message) => return ToolResult::error(ToolError::InvalidArgs(message)),
+            Err(message) => {
+                if spec.name == crate::pdf::NAME {
+                    let value = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
+                    if !value["pages"].is_string() {
+                        return ToolResult::error(ToolError::BadPages("页码格式无效"));
+                    }
+                }
+                return ToolResult::error(ToolError::InvalidArgs(message));
+            }
         };
         if spec.permission == Permission::External && !self.external_allowed.contains(spec.name) {
             return ToolResult::error(ToolError::Denied(format!(
@@ -188,12 +237,55 @@ impl Executor {
     }
 }
 
-/// The first `max` characters, with "…" if there were more.
-fn preview(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}…", &text[..at]),
-        None => text.to_owned(),
+fn sensitive(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    text.chars().any(char::is_control)
+        || text.contains(['\\', '/', ':', '.', '@'])
+        || [
+            "sk-", "bearer", "api_key", "api-key", "apikey", "token=", "ghp_",
+        ]
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
+fn safe_identifier(text: &str) -> Option<&str> {
+    (!text.is_empty()
+        && text.len() <= 128
+        && !sensitive(text)
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then_some(text)
+}
+
+/// Re-encode selected fields so truncation never produces invalid JSON. The desktop
+/// maps attachment_id to the conversation's file name before displaying the preview.
+fn arguments_for_display(call: &ToolCall) -> String {
+    let mut safe = json!({});
+    if !matches!(call.name.as_str(), "read_pdf" | "search_memory") {
+        return safe.to_string();
     }
+    let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+        return safe.to_string();
+    };
+    if call.name == "read_pdf" {
+        if let Some(id) = args["attachment_id"].as_str().and_then(safe_identifier) {
+            safe["attachment_id"] = json!(id);
+        }
+        if let Some(pages) = args["pages"].as_str().filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.chars().all(|c| c.is_ascii_digit() || ", -".contains(c))
+        }) {
+            safe["pages"] = json!(pages);
+        }
+        if let Some(mode @ ("image" | "text")) = args["mode"].as_str() {
+            safe["mode"] = json!(mode);
+        }
+    } else if let Some(query) = args["query"].as_str().filter(|text| !sensitive(text)) {
+        safe["query"] = json!(query.trim().chars().take(80).collect::<String>());
+    }
+    safe.to_string()
 }
 
 /// Cuts `result.content` to `limit` characters. The whole text goes to the result store

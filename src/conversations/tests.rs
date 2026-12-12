@@ -320,7 +320,7 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         }],
     };
     active
-        .record(&report, "deepseek-flash", 17, Default::default())
+        .record(&report, "deepseek-flash", 17, Default::default(), json!([]))
         .await
         .unwrap();
     db.save(serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
@@ -551,7 +551,11 @@ async fn tool_bridge_reports_titles_duration_and_safe_previews() {
     };
     let model = selection(&options).unwrap();
     let provider = FakeProvider::with([
-        Script::call("call", "search_memory", r#"{"query":"private"}"#),
+        Script::call(
+            "call",
+            "search_memory",
+            r#"{"query":"https://private.invalid"}"#,
+        ),
         Script::answer(r#"{"sentences":[{"display":"完成","speech":"完成"}]}"#),
     ]);
     let events = Arc::new(std::sync::Mutex::new(vec![]));

@@ -127,12 +127,13 @@ async fn a_good_call_runs_and_is_reported() {
             TurnEvent::ToolStarted {
                 call_id: "call-1".into(),
                 name: "echo".into(),
-                args_preview: r#"{"text":"你好"}"#.into(),
+                args_preview: "{}".into(),
             },
             TurnEvent::ToolFinished {
                 call_id: "call-1".into(),
                 ok: true,
-                summary: "你好".into(),
+                error: None,
+                summary: "已完成".into(),
                 card: None,
             },
         ]
@@ -507,7 +508,7 @@ fn tools_become_openai_definitions_as_requests_send_them() {
 }
 
 #[tokio::test]
-async fn previews_are_short() {
+async fn previews_omit_untrusted_arguments_and_result_contents() {
     let ex = executor(&[echo()]);
     let h = harness();
     let long = "长".repeat(500);
@@ -517,9 +518,133 @@ async fn previews_are_short() {
     let TurnEvent::ToolStarted { args_preview, .. } = &events[0] else {
         panic!()
     };
-    assert_eq!(args_preview.chars().count(), 201);
+    assert_eq!(args_preview, "{}");
     let TurnEvent::ToolFinished { summary, .. } = &events[1] else {
         panic!()
     };
-    assert_eq!(summary.chars().count(), 81);
+    assert_eq!(summary, "已完成");
+}
+
+#[tokio::test]
+async fn pdf_failures_have_codes_and_numeric_params() {
+    use studypal_harness::pdf::{PageSource, ReadPdf};
+    struct Lecture;
+
+    #[async_trait]
+    impl PageSource for Lecture {
+        async fn read(&self, id: &str, pages: &[u32], _: bool) -> Result<Vec<String>, ToolError> {
+            if id != "lecture" {
+                return Err(ToolError::FileMissing);
+            }
+            if let Some(&page) = pages.iter().find(|&&p| p > 86) {
+                return Err(ToolError::PageOutOfRange { page, total: 86 });
+            }
+            Ok(vec!["private lesson".to_owned(); pages.len()])
+        }
+    }
+    let mut ex = Executor::new();
+    ex.register(Arc::new(ReadPdf::new(Arc::new(Lecture))))
+        .unwrap();
+    for (id, range, mode, code, params) in [
+        (
+            "lecture",
+            "92",
+            "text",
+            "page_out_of_range",
+            json!({"page":92, "total":86}),
+        ),
+        (
+            "lecture",
+            "1-5",
+            "image",
+            "too_many_pages",
+            json!({"max":4}),
+        ),
+        (
+            "lecture",
+            "1-21",
+            "text",
+            "too_many_pages",
+            json!({"max":20}),
+        ),
+        ("lecture", "3-2", "text", "bad_pages", json!({})),
+        ("lecture", "0", "image", "bad_pages", json!({})),
+        ("gone", "1", "image", "file_missing", json!({})),
+    ] {
+        let h = harness();
+        let args = json!({"attachment_id": id, "pages": range, "mode": mode});
+        let result = ex.run(&h.ctx, &call("read_pdf", &args.to_string())).await;
+        assert!(!result.is_ok());
+        let events = h.events.lock().unwrap();
+        let TurnEvent::ToolStarted { args_preview, .. } = &events[0] else {
+            panic!()
+        };
+        assert_eq!(serde_json::from_str::<Value>(args_preview).unwrap(), args);
+        let finished = json!(&events[1]);
+        assert_eq!(finished["error"]["code"], code);
+        assert_eq!(finished["error"]["params"], params);
+        assert_eq!(finished["summary"], finished["error"]["message"]);
+        if code == "page_out_of_range" {
+            assert_eq!(finished["summary"], "这份讲义只有 86 页，没有第 92 页。");
+        }
+    }
+}
+
+#[tokio::test]
+async fn tool_events_never_echo_internal_failures_or_sensitive_queries() {
+    let spec = ToolSpec::new(
+        "search_memory",
+        "search",
+        json!({"type":"object"}),
+        Permission::Read,
+    );
+    let tool = fake(spec, |_| async {
+        let private = r"超时 第 99 页 sk-test https://example.invalid C:\private\notes";
+        ToolResult::error(ToolError::Failed(private.into()))
+    });
+    let ex = executor(&[tool]);
+    for query in [
+        "sk-test",
+        "https://example.invalid",
+        "C:\\private",
+        "/home/student",
+        "Bearer private",
+        "data:image/jpeg;base64,AAAA",
+    ] {
+        let h = harness();
+        let args = json!({"query": query, "extra": "secret"});
+        let result = ex
+            .run(&h.ctx, &call("search_memory", &args.to_string()))
+            .await;
+        assert_eq!(
+            result.content,
+            "工具出错（failed）：工具未能完成，请稍后重试。"
+        );
+        let events = json!(&*h.events.lock().unwrap());
+        assert_eq!(events[0]["args_preview"], "{}");
+        assert_eq!(events[1]["error"]["code"], "failed");
+        let data = events.to_string();
+        for forbidden in [
+            "sk-test",
+            "example.invalid",
+            "private",
+            "secret",
+            "99",
+            "超时",
+            query,
+        ] {
+            assert!(!data.contains(forbidden));
+        }
+    }
+
+    let h = harness();
+    let args = json!({"query": "长".repeat(100), "extra": "private"});
+    ex.run(&h.ctx, &call("search_memory", &args.to_string()))
+        .await;
+    let events = h.events.lock().unwrap();
+    let TurnEvent::ToolStarted { args_preview, .. } = &events[0] else {
+        panic!()
+    };
+    let preview: Value = serde_json::from_str(args_preview).unwrap();
+    assert_eq!(preview, json!({"query":"长".repeat(80)}));
 }

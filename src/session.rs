@@ -76,7 +76,9 @@ fn turn_notify(app: &AppHandle, id: u32, turn: u32, anchor: String) -> Notify {
         if kind == "transcript" {
             data["anchor"] = json!(anchor);
         }
-        notify(&app, id, turn, kind, data)
+        if !crate::tutor_turn::global_event(&app, kind, &data) {
+            notify(&app, id, turn, kind, data);
+        }
     })
 }
 
@@ -487,7 +489,7 @@ async fn run(
                             Ok(None) => {}
                             Err(message) => {
                                 crate::diag!("chat", "answer failed: {message}");
-                                notify(app,id,turn,"error",json!({"message":message}))
+                                notify(app,id,turn,"error",json!({"code":"internal","message":message}))
                             }
                         }
                     }

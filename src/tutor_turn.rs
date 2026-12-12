@@ -22,13 +22,15 @@
 #[cfg(test)]
 use crate::cloud::Previous;
 use crate::cloud::{Attachment, Cloud, Scene};
+use crate::conversations::compact::{progress::Omissions, Reporter};
+use crate::conversations::{steps::Steps, turn::Active};
 use crate::options::Options;
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use studypal_harness::agent::context::AnsweredTurn;
+use studypal_harness::agent::context::{AnsweredTurn, Context};
 use studypal_harness::agent::devlog::Recorder;
 use studypal_harness::agent::events::{
     Envelope, EventBus, EventSink, TurnEvent, TurnStatus, DEFAULT_CAPACITY,
@@ -90,6 +92,7 @@ fn tutor_error(error: &LlmError) -> String {
 /// Translates turn events into the frontend events of 0.2.0. Called while the bus
 /// holds its lock: it only formats and sends.
 struct Bridge {
+    omissions: Option<Omissions>,
     notify: Notify,
     clock: Instant,
     offset: u64,
@@ -102,7 +105,8 @@ struct Bridge {
     en: bool,
     bound: bool,
     pdf_names: std::collections::HashMap<String, String>,
-    started_tools: Mutex<std::collections::HashMap<String, Instant>>,
+    steps: Mutex<Steps>,
+    unfinished: Mutex<Option<Active>>,
     error: Mutex<Option<String>>,
     turn: Arc<Mutex<String>>,
 }
@@ -113,73 +117,46 @@ impl Bridge {
     }
 }
 
-fn tool_title(
-    name: &str,
-    preview: &str,
-    files: &std::collections::HashMap<String, String>,
-) -> (String, String) {
-    let args: Value = serde_json::from_str(preview).unwrap_or_default();
-    let mut safe = json!({});
-    let title = match name {
-        "read_pdf" => {
-            let file = args["attachment_id"]
-                .as_str()
-                .and_then(|k| files.get(k))
-                .filter(|s| {
-                    !s.contains("sk-")
-                        && !s.contains("Bearer")
-                        && !s.contains("://")
-                        && !s.chars().any(char::is_control)
-                })
-                .map(|s| s.chars().take(80).collect())
-                .unwrap_or_else(|| "PDF".to_string());
-            let pages = args["pages"].as_str().filter(|s| {
-                !s.is_empty()
-                    && s.len() <= 64
-                    && s.chars().all(|c| c.is_ascii_digit() || ", -".contains(c))
-            });
-            if let Some(p) = pages {
-                safe = json!({"pages":p});
-                format!("读取 {file} 第 {p} 页")
-            } else {
-                format!("读取 {file}")
-            }
-        }
-        "read_turns" => "查阅对话原文".into(),
-        "read_aloud" => "朗读选定内容".into(),
-        "search_memory" => "搜索学习记忆".into(),
-        "remember" => "保存学习记忆".into(),
-        "forget" => "移除学习记忆".into(),
-        _ => "使用工具".into(),
+pub fn global_event(app: &tauri::AppHandle, kind: &str, data: &Value) -> bool {
+    use tauri::Emitter;
+    let event = match kind {
+        "compaction" => "compaction",
+        "compaction_context" => "context",
+        _ => return false,
     };
-    (title, safe.to_string())
+    let _ = app.emit(event, data);
+    true
 }
 
-#[cfg(test)]
-#[test]
-fn tool_titles_show_pages_but_never_raw_arguments() {
-    let names = [("a".to_owned(), "讲义.pdf".to_owned())]
-        .into_iter()
-        .collect();
-    let (title, args) = tool_title(
-        "read_pdf",
-        r#"{"attachment_id":"a","pages":"57","extra":"private"}"#,
-        &names,
-    );
-    assert_eq!(title, "读取 讲义.pdf 第 57 页");
-    assert_eq!(args, r#"{"pages":"57"}"#);
-    for name in [
-        "remember",
-        "forget",
-        "read_aloud",
-        "read_turns",
-        "search_memory",
-    ] {
-        let (title, args) = tool_title(name, r#"{"text":"private"}"#, &names);
-        assert!(!title.is_empty());
-        assert_eq!(args, "{}");
+// Live turns can be aborted by the session before the runner returns a report.
+// In that case still close any running steps and persist them under the same anchor.
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        let Some(active) = self.unfinished.get_mut().unwrap().take() else {
+            return;
+        };
+        let turn_id = self.turn.lock().unwrap().clone();
+        if turn_id.is_empty() {
+            return;
+        }
+        let steps = std::mem::take(self.steps.get_mut().unwrap()).finish();
+        let ms = *self.thinking.get_mut().unwrap();
+        let bill = std::mem::take(self.bill.get_mut().unwrap());
+        tauri::async_runtime::spawn(async move {
+            let report = studypal_harness::runtime::turn::TurnReport {
+                turn_id,
+                status: TurnStatus::Cancelled,
+                ledgers: vec![],
+                usage: Default::default(),
+                messages: vec![],
+            };
+            let _ = active
+                .record(&report, &active.settings.model, ms, bill, steps)
+                .await;
+        });
     }
 }
+
 impl EventSink for Bridge {
     fn send(&self, e: &Envelope) {
         match &e.event {
@@ -194,44 +171,31 @@ impl EventSink for Bridge {
                 name,
                 args_preview,
             } if self.bound && !self.cancel.is_cancelled() => {
-                self.started_tools
-                    .lock()
-                    .unwrap()
-                    .insert(call_id.clone(), Instant::now());
-                let (title, args) = tool_title(name, args_preview, &self.pdf_names);
-                (self.notify)(
-                    "tool_started",
-                    json!({"turn_id":e.turn_id,"call_id":call_id,"name":name,"title":title,"args_preview":args}),
-                );
+                let mut data =
+                    self.steps
+                        .lock()
+                        .unwrap()
+                        .start(call_id, name, args_preview, &self.pdf_names);
+                data["turn_id"] = json!(e.turn_id);
+                (self.notify)("tool_started", data);
             }
             TurnEvent::ToolFinished {
                 call_id,
                 ok,
-                summary,
+                error,
                 card,
-            } if self.bound && !self.cancel.is_cancelled() => {
-                let ms = self
-                    .started_tools
-                    .lock()
-                    .unwrap()
-                    .remove(call_id)
-                    .map_or(0, |t| t.elapsed().as_millis() as u64);
-                let summary = if *ok {
-                    "已完成"
-                } else if summary.contains("超时") || summary.contains("时间") {
-                    "操作超时，请重试"
-                } else if summary.contains("取消") {
-                    "本轮已取消"
-                } else if summary.contains("页") {
-                    "无法读取所选页面，请检查页码和文件"
-                } else {
-                    "工具未能完成，请检查参数或权限"
-                };
-                (self.notify)(
-                    "tool_finished",
-                    json!({"turn_id":e.turn_id,"call_id":call_id,"ok":ok,"ms":ms,"summary":summary,
-                    "card":card.as_ref().filter(|c|c.kind=="memory")}),
+                ..
+            } if self.bound => {
+                let mut data = self.steps.lock().unwrap().end(
+                    call_id,
+                    *ok,
+                    error.as_ref().map(|error| json!(error)),
                 );
+                data["turn_id"] = json!(e.turn_id);
+                data["card"] = json!(card.as_ref().filter(|c| c.kind == "memory"));
+                if !self.cancel.is_cancelled() {
+                    (self.notify)("tool_finished", data);
+                }
             }
             TurnEvent::RequestUsage {
                 usage,
@@ -248,13 +212,25 @@ impl EventSink for Bridge {
                     (self.notify)("usage", data);
                 }
             }
+            TurnEvent::OmissionStarted { turns, before } => {
+                if let Some(omissions) = &self.omissions {
+                    omissions.start(*turns, *before);
+                }
+            }
+            TurnEvent::OmissionFinished { after } => {
+                if let Some(omissions) = &self.omissions {
+                    omissions.finish(after.clone());
+                }
+            }
             TurnEvent::Context { data } if self.bound && !self.cancel.is_cancelled() => {
                 (self.notify)("context", data.clone());
             }
             TurnEvent::Reasoning { delta } if !self.cancel.is_cancelled() => {
+                self.steps.lock().unwrap().delta(delta);
                 (self.notify)("reasoning", json!({"turn_id":e.turn_id,"delta":delta}));
             }
             TurnEvent::ReasoningDone { ms, tokens } => {
+                self.steps.lock().unwrap().reasoned(*ms);
                 *self.thinking.lock().unwrap() += ms;
                 if !self.cancel.is_cancelled() {
                     (self.notify)(
@@ -273,7 +249,14 @@ impl EventSink for Bridge {
                 self.first.get_or_init(|| ms);
                 (self.notify)("answer", json!({"text": caption, "ms": ms}));
             }
-            TurnEvent::Error { message, .. } => {
+            TurnEvent::Error { code, message } => {
+                if self.bound && !self.cancel.is_cancelled() {
+                    let safe = code.user_message(studypal_harness::llm::Language::Chinese);
+                    (self.notify)(
+                        "error",
+                        json!({"turn_id":e.turn_id,"code":code,"message":safe}),
+                    );
+                }
                 *self.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(message.clone());
             }
             _ => {}
@@ -436,16 +419,15 @@ async fn run_inner(
             .map_err(|e| e.to_string())?;
     }
     let estimator = TokenEstimator::default();
+    let mut capability = tutor::capability();
     let mut plan = None;
     let results: Arc<dyn studypal_harness::registry::tool::ResultStore> =
         if let Some(active) = &options.turn {
             let mut prepared = active
-                .plan(
-                    provider,
+                .prepare(
                     selection,
                     input.history,
                     estimator.text(&system) + estimator.text(input.question),
-                    cancel,
                 )
                 .await;
             if selection.tools_with_json
@@ -468,6 +450,36 @@ async fn run_inner(
                     executor.register(tool).map_err(|e| e.to_string())?;
                 }
             }
+            Reporter {
+                active,
+                provider,
+                model: &selection.model.id,
+                notify: notify.clone(),
+                cancel,
+            }
+            .preflight(&mut prepared, |extras, history| {
+                let tools = if selection.tools_with_json {
+                    executor.schemas(capability.tools)
+                } else {
+                    vec![]
+                };
+                Context {
+                    system: &system,
+                    extras,
+                    history,
+                    scene: input.scene,
+                    question: input.question,
+                    purpose: capability.purpose_for(input.kind),
+                    max_context: capability.recipe.max_context,
+                }
+                .preview(
+                    selection,
+                    &estimator,
+                    capability.budget.output_tokens,
+                    tools,
+                )
+            })
+            .await;
             plan = Some(prepared);
             Arc::new(active.clone())
         } else {
@@ -475,6 +487,10 @@ async fn run_inner(
         };
     let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
+        omissions: options
+            .turn
+            .as_ref()
+            .map(|t| Omissions::new(t, notify.clone())),
         notify,
         clock,
         offset,
@@ -491,7 +507,8 @@ async fn run_inner(
             Some(active) if active.has_pdf => active.pdf_names().await,
             _ => Default::default(),
         },
-        started_tools: Mutex::default(),
+        steps: Mutex::default(),
+        unfinished: Mutex::new(options.turn.clone()),
         error: Mutex::new(None),
         turn: turn.clone(),
     });
@@ -519,7 +536,6 @@ async fn run_inner(
             audio: &*audio,
         }),
     };
-    let mut capability = tutor::capability();
     if matches!(input.kind, Kind::Text) {
         capability.budget.tools.tool_rounds = 20;
         capability.budget.tools.tool_time = std::time::Duration::from_secs(120);
@@ -549,9 +565,16 @@ async fn run_inner(
         }
     }
     if let Some(turn) = &options.turn {
+        if let Some(omissions) = &bridge.omissions {
+            omissions.flush().await;
+        }
         let ms = *bridge.thinking.lock().unwrap();
         let bill = bridge.bill.lock().unwrap().clone();
-        turn.record(&report, &selection.model.id, ms, bill).await?;
+        let steps = std::mem::take(&mut *bridge.steps.lock().unwrap()).finish();
+        // record enqueues the write on the dedicated writer before the first await.
+        bridge.unfinished.lock().unwrap().take();
+        turn.record(&report, &selection.model.id, ms, bill, steps)
+            .await?;
         if let Some(ledger) = report.ledgers.last() {
             let ids = ledger.blocks[1..=2]
                 .iter()
@@ -576,10 +599,19 @@ async fn run_inner(
                     selection.model.id.clone(),
                     report.turn_id.clone(),
                 );
+                let ledger = ledger.clone();
+                let cancel = cancel.child_token();
+                let notify = bridge.notify.clone();
                 tokio::spawn(async move {
-                    active
-                        .background(&provider, &model, plan, recorder, id)
-                        .await;
+                    Reporter {
+                        active: &active,
+                        provider: &provider,
+                        model: &model,
+                        notify,
+                        cancel: &cancel,
+                    }
+                    .background(plan, ledger, recorder, id)
+                    .await;
                 });
             }
         }
@@ -644,6 +676,13 @@ async fn run_inner(
                 "answer failed after {} ms: {message}",
                 clock.elapsed().as_millis()
             );
+            if bridge.bound && matches!(input.kind, Kind::Live) {
+                // Already delivered the structured error. Do not emit another on job exit.
+                return Ok(Answered {
+                    status: TurnStatus::Failed,
+                    answer,
+                });
+            }
             Err(message)
         }
     }
