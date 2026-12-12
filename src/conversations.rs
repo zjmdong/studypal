@@ -374,6 +374,7 @@ impl HistoryDb {
         migrations.push(compact::NOTICE_MIGRATION);
         migrations.push(stats::BACKGROUND);
         migrations.push(legacy::MIGRATION);
+        migrations.push(legacy::TAIL_MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
