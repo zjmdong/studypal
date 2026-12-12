@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 pub const CONVERSATION_LIMIT: u32 = 256_000;
 pub const ANSWER_TOKENS: u32 = 8192;
 
+#[derive(Clone)]
 pub struct AnsweredTurn {
     pub seq: u64,
     pub replay: Vec<Message>,
@@ -242,7 +243,7 @@ impl Context<'_> {
             turns,
         ];
         let mut total = ledger.total() + blocks.iter().flatten().map(|g| g.cost).sum::<u64>();
-        for index in [1, 0, 3] {
+        for index in [1, 0, 3, 2] {
             while total > u64::from(available) {
                 let Some(group) = blocks[index].pop() else {
                     break;

@@ -136,6 +136,16 @@ impl Recorder {
             }
         }
     }
+    pub fn compaction(&self, turn: &str, to_seq: u64, failed: bool) {
+        self.update(turn, |r| {
+            r.compactions
+                .push(json!({"from_seq":1,"to_seq":to_seq,"failed":failed}));
+            if failed {
+                r.errors
+                    .push(json!({"message":"压缩失败，已按预算省略较早回合"}));
+            }
+        });
+    }
     pub fn ledger(&self, turn: &str, ledger: &Ledger) {
         self.update(turn, |r| {
             let mut value = serde_json::to_value(ledger).expect("ledger serializes");

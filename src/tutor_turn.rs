@@ -261,6 +261,7 @@ fn images(attachments: &[Attachment]) -> usize {
 }
 
 /// Runs one question. `Ok` with how the turn ended, or the error to show.
+#[cfg(test)]
 pub async fn run(
     provider: &dyn Provider,
     selection: &Selection,
@@ -268,6 +269,18 @@ pub async fn run(
     notify: Notify,
     recorder: Option<Arc<Recorder>>,
     cancel: &CancellationToken,
+) -> Result<Answered, String> {
+    run_inner(provider, selection, input, notify, recorder, cancel, None).await
+}
+
+async fn run_inner(
+    provider: &dyn Provider,
+    selection: &Selection,
+    input: TutorTurn<'_>,
+    notify: Notify,
+    recorder: Option<Arc<Recorder>>,
+    cancel: &CancellationToken,
+    background: Option<studypal_harness::llm::ByokProvider>,
 ) -> Result<Answered, String> {
     let options = input.options;
     let system = system_prompt(options);
@@ -309,6 +322,35 @@ pub async fn run(
             ))))
             .map_err(|e| e.to_string())?;
     }
+    let estimator = TokenEstimator::default();
+    let mut plan = None;
+    let results: Arc<dyn studypal_harness::registry::tool::ResultStore> =
+        if let Some(active) = &options.turn {
+            let prepared = active
+                .plan(
+                    provider,
+                    selection,
+                    input.history,
+                    estimator.text(&system) + estimator.text(input.question),
+                    cancel,
+                )
+                .await;
+            if selection.tools_with_json
+                && (!prepared.extras.checkpoint.is_empty()
+                    || prepared.history.len() > 2
+                    || active.has_pdf)
+            {
+                executor
+                    .register(Arc::new(crate::conversations::compact::ReadTurns::new(
+                        active.clone(),
+                    )))
+                    .map_err(|e| e.to_string())?;
+            }
+            plan = Some(prepared);
+            Arc::new(active.clone())
+        } else {
+            Arc::new(MemoryResults::default())
+        };
     let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
         notify,
@@ -336,12 +378,11 @@ pub async fn run(
         recorder: recorder.as_deref(),
         turn,
     };
-    let estimator = TokenEstimator::default();
     let runner = TurnRunner {
         provider: &recorded,
         selection,
         executor: &executor,
-        results: Arc::new(MemoryResults::default()),
+        results,
         bus: &bus,
         estimator: &estimator,
         speech: voice.as_ref().map(|v| SpeechOutput {
@@ -356,21 +397,26 @@ pub async fn run(
         capability.budget.tools.tool_rounds = 20;
         capability.budget.tools.tool_time = std::time::Duration::from_secs(120);
     }
+    let empty = Default::default();
     let report = runner
-        .run(
+        .run_with(
             &capability,
             TurnInput {
                 conversation_id: input.conversation,
                 kind: input.kind,
                 system: &system,
-                history: input.history,
+                history: plan.as_ref().map_or(input.history, |p| &p.history),
                 scene: input.scene,
                 question: input.question,
             },
             cancel.clone(),
+            plan.as_ref().map_or(&empty, |p| &p.extras),
         )
         .await;
     if let Some(recorder) = &recorder {
+        if let Some((to, failed)) = plan.as_ref().and_then(|p| p.outcome) {
+            recorder.compaction(&report.turn_id, to, failed);
+        }
         for ledger in &report.ledgers {
             recorder.ledger(&report.turn_id, ledger);
         }
@@ -379,6 +425,25 @@ pub async fn run(
         let ms = *bridge.thinking.lock().unwrap();
         let bill = bridge.bill.lock().unwrap().clone();
         turn.record(&report, &selection.model.id, ms, bill).await?;
+        if let (Some(plan), Some(provider), Some(ledger)) =
+            (plan, background, report.ledgers.last())
+        {
+            if report.status == TurnStatus::Completed
+                && plan.outcome.is_none()
+                && (ledger.total() + u64::from(report.usage.output_tokens)) * 10 >= plan.limit * 7
+            {
+                let (active, model, id) = (
+                    turn.clone(),
+                    selection.model.id.clone(),
+                    report.turn_id.clone(),
+                );
+                tokio::spawn(async move {
+                    active
+                        .background(&provider, &model, plan, recorder, id)
+                        .await;
+                });
+            }
+        }
     }
     let scene = input.scene;
     let photos = usize::from(scene.page.is_some())
@@ -464,7 +529,16 @@ pub async fn answer(
             return Err(e.to_string());
         }
     };
-    run(&provider, &selection, input, notify, recorder, cancel).await
+    run_inner(
+        &provider,
+        &selection,
+        input,
+        notify,
+        recorder,
+        cancel,
+        Some(provider.clone()),
+    )
+    .await
 }
 
 /// What the chat page asks.

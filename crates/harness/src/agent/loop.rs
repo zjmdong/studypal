@@ -195,6 +195,7 @@ impl AgentLoop<'_> {
     ) -> Result<(), TurnFailure> {
         let mut rounds_left = self.budget.tool_rounds.min(20);
         let mut forced = false;
+        let mut retried = false;
         loop {
             if !forced
                 && !request.tools.is_empty()
@@ -216,13 +217,40 @@ impl AgentLoop<'_> {
                 let data = meter.ledger.snapshot(turn.conversation_id());
                 turn.emit(TurnEvent::Context { data });
             }
-            // The common tools-off path can send the owned request (including images)
-            // directly. Only a tool-enabled call needs a copy for the next round.
             let can_call =
                 !forced && !request.tools.is_empty() && request.tool_choice != ToolChoice::None;
-            let previous = can_call.then(|| request.clone());
+            let previous =
+                (can_call || (!retried && self.accounting.is_some())).then(|| request.clone());
             let mut response = Response::default();
             let result = self.stream(state, request, &mut response, can_call).await;
+            if !retried
+                && matches!(result, Err(TurnFailure::Model(ErrorCode::ContextTooLong)))
+                && response.text.is_empty()
+                && response.reasoning.is_empty()
+            {
+                if let (Some(meter), Some(mut retry)) =
+                    (self.accounting.as_mut(), previous.as_ref().cloned())
+                {
+                    // Keep this step's tool groups intact. Do not re-execute any calls.
+                    let from = meter.ledger.turns.first().copied().unwrap_or_default();
+                    let before = meter.ledger.turns.clone();
+                    meter.ledger.available = (meter.ledger.total() / 2) as u32;
+                    meter.prepare(&mut retry)?;
+                    meter.reports.pop();
+                    if let Some(&to_seq) =
+                        before.get(before.len().saturating_sub(meter.ledger.turns.len() + 1))
+                    {
+                        state.turn.lock().unwrap().emit(TurnEvent::Compacted {
+                            from_seq: from,
+                            to_seq,
+                        });
+                    }
+                    retried = true;
+                    retry.request_id = new_request_id();
+                    request = retry;
+                    continue;
+                }
+            }
             let text = (!response.text.is_empty()).then_some(response.text);
             // An interrupted tool argument is not an executable call.
             let calls = if result.is_ok() && !response.expired {
