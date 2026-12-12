@@ -7,7 +7,7 @@ use crate::{embedding::Vector, llm::tokens::TokenEstimator};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, Transaction};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 #[derive(Default)]
@@ -23,6 +23,8 @@ pub struct Query<'a> {
     pub limit: usize,
     pub offset: usize,
     pub budget: u64,
+    /// Explicit searches should not return an unrelated item just because it is pinned.
+    pub matches_only: bool,
 }
 
 pub fn compose(question: &str, scene: &str, recent: &[&str]) -> String {
@@ -99,21 +101,27 @@ impl Hit {
     }
 }
 
+// On the pinned multilingual-e5-small int8 model the highest nearest neighbour
+// across 12 unrelated calibration queries was 0.8637. Round up to the next
+// hundredth and allow 0.01 for phrasing / additional context in a tutor query.
+// This cutoff only affects semantic candidates. Exact terms still work offline.
+const MIN_COSINE: f32 = 0.88;
+
 pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<Vec<Hit>> {
     // Include lexical-only searches, fusion, reranking and the token budget.
     // Query encoding happens upstream, before the caller takes the index lock.
     let started = Instant::now();
     let mut ranks = HashMap::<String, f64>::new();
+    let mut lexical = HashSet::new();
     let mut add =
         |rank: usize, id: String| *ranks.entry(id).or_default() += 1. / (61 + rank) as f64;
     for (rank, (_, id)) in fts::search(c, q.text)?.into_iter().enumerate() {
+        lexical.insert(id.clone());
         add(rank, id);
     }
     if let Some(v) = q.vector {
         for (rank, (id, cosine)) in index.nearest(v, 50).into_iter().enumerate() {
-            // Orthogonal and opposing vectors give no positive evidence. A lexical
-            // match can still nominate the same document on its own.
-            if cosine > 0. {
+            if cosine >= MIN_COSINE {
                 add(rank, id);
             }
         }
@@ -128,14 +136,14 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
         "WITH candidates AS (SELECT value FROM json_each(?1))
          SELECT id, text, type, scope, status = 'pinned', created_at, importance, embedding
          FROM memory_items
-         WHERE status IN ('active', 'pinned') AND (status = 'pinned' OR id IN candidates)
+         WHERE status IN ('active', 'pinned') AND ((?3 AND status = 'pinned') OR id IN candidates)
            AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
          UNION ALL
          SELECT id, summary_json, 'episode', 'project:' || project_id, 0, ended_at, 0.5, embedding
          FROM memory_episodes
          WHERE id IN candidates",
     )?;
-    let mut rows = stmt.query(params![ids, q.now])?;
+    let mut rows = stmt.query(params![ids, q.now, !q.matches_only])?;
     let mut hits = Vec::new();
     while let Some(row) = rows.next()? {
         let mut h = Hit {
@@ -170,8 +178,10 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
         hits.push(h);
     }
     hits.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
+        lexical
+            .contains(&b.id)
+            .cmp(&lexical.contains(&a.id))
+            .then_with(|| b.pinned.cmp(&a.pinned))
             .then_with(|| b.score.total_cmp(&a.score))
             .then_with(|| b.at.cmp(&a.at))
             .then_with(|| a.id.cmp(&b.id))
@@ -224,6 +234,34 @@ mod tests {
     use super::*;
     use crate::embedding::DIM;
     use crate::modules::memory::vectors::blob;
+    #[test]
+    fn unrelated_vectors_and_pins_do_not_pollute_search_and_lexical_hits_win() {
+        let (_dir, store) = super::super::database();
+        store.write_blocking(|tx| {
+            let mut index=Flat::default();
+            let mut query=[0.;DIM];
+            query[0]=1.;
+            for (id, text, score) in [("goal","考试分数目标",0.84_f32),("other","单词计划",0.87_f32)] {
+                let mut v=[0.;DIM];
+                v[0]=score;
+                v[1]=(1.-score*score).sqrt();
+                index.upsert(id.into(),Some(v));
+                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,scope)
+                     VALUES(?1,?2,'note','[1]',1,1,1,'global')",params![id,text])?;
+                fts::index(tx,"item",id,text)?;
+            }
+            tx.execute("UPDATE memory_items SET status='pinned' WHERE id='other'",[])?;
+            let q=Query{now:2,limit:5,budget:1000,vector:Some(&query),matches_only:true,..Default::default()};
+            for text in ["火锅","zzqqxx"] {
+                assert!(search(tx,&index,&Query{text,..q})?.is_empty());
+            }
+            index.upsert("other".into(),Some(query));
+            let hits=search(tx,&index,&Query{text:"考试分数",..q})?;
+            assert_eq!(hits.iter().map(|h|h.id.as_str()).collect::<Vec<_>>(),["goal","other"]);
+            Ok(())
+        }).unwrap();
+    }
+
     #[test]
     fn concurrent_lookups_record_on_a_shared_index_even_without_hits() {
         let (_dir, store) = super::super::database();

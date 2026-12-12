@@ -56,6 +56,7 @@ pub async fn memory_list(
                 vector: vector.as_ref(),
                 project: project.unwrap_or(""),
                 only_project: project,
+                matches_only: true,
                 kind,
                 now: now_ms(),
                 limit: 100,

@@ -16,6 +16,12 @@ use tokio_util::sync::CancellationToken;
 use tokenizers::{Tokenizer, TruncationParams};
 
 mod download;
+#[cfg(test)]
+#[path = "../crates/harness/tests/memory_eval_real/deepseek.rs"]
+mod memory_live;
+#[cfg(test)]
+#[path = "../crates/harness/tests/memory_eval_real/retrieval.rs"]
+mod real_retrieval;
 
 pub const VERSION: &str = "multilingual-e5-small:int8:761b726d";
 const REV: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
