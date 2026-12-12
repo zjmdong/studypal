@@ -11,7 +11,7 @@ use studypal_harness::{
         fts,
         retrieval::{self, Hit, Query},
         vectors::decode,
-        write::{enabled, Change, Fact},
+        write::{enabled, key, Change, Fact},
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
 };
@@ -68,6 +68,7 @@ fn lookup(active: &Active, text: &str, args: &Value, budget: u64) -> DbResult<Ve
             vector: vector.as_ref(),
             project: &project,
             only_project: args["project"].as_str(),
+            matches_only: !args.is_null(),
             kind: args["type"].as_str(),
             since: date("since"),
             until: date("until"),
@@ -197,7 +198,7 @@ pub fn tools(active: &Active, question: &str) -> Vec<Arc<dyn Tool>> {
         ),
         (
             "remember",
-            "仅在学生明确要求记住时，保存本轮学生原话中的一段，不超过120字。",
+            "学生明确要求记住时必须先调用。text 逐字摘录本轮原话，不超过120字，不改写。仅调用成功后才能确认已记住。",
             json!({
                 "type": "object",
                 "properties": {
@@ -257,20 +258,22 @@ impl MemoryTool {
                     .join("\n"),
             ));
         }
-        let question = self.question.to_lowercase();
+        let question = key(&self.question);
         let save = op == "remember";
         let requested = if save {
             ["记住", "记下", "记一下", "remember"]
                 .iter()
-                .any(|w| question.contains(w))
+                .any(|w| question.contains(&key(w)))
         } else {
             ["忘记", "忘掉", "删除", "不要记", "forget"]
                 .iter()
-                .any(|w| question.contains(w))
+                .any(|w| question.contains(&key(w)))
         };
         let negated = [
             "不要记住",
             "别记住",
+            "别记下",
+            "不要记下",
             "不要忘",
             "别忘",
             "不要删除",
@@ -280,12 +283,13 @@ impl MemoryTool {
             "do not remember",
         ]
         .iter()
-        .any(|w| question.contains(w));
+        .any(|w| question.contains(&key(w)));
         anyhow::ensure!(requested && !negated, "no explicit request");
         let text = args["text"].as_str().unwrap_or_default().trim().to_string();
         if save {
+            let quoted = key(&text);
             anyhow::ensure!(
-                !text.is_empty() && text.chars().count() <= 120 && self.question.contains(&text),
+                text.chars().count() <= 120 && !quoted.is_empty() && question.contains(&quoted),
                 "not quoted"
             )
         }

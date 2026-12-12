@@ -485,6 +485,49 @@ async fn checkpoint_preserves_original_and_scopes_results() {
 }
 
 #[tokio::test]
+async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding() {
+    use studypal_harness::registry::tool::{MemoryResults, ToolContext};
+    let (_dir, db) = database().await;
+    db.import(vec![chat("test", json!([]))], vec![])
+        .await
+        .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        staging: db.staging.clone(),
+        vectors: db.vectors.clone(),
+        has_pdf: false,
+        revision: 0,
+        chat: "test".into(),
+        anchor: "s".into(),
+        settings: Default::default(),
+    };
+    let ctx = ToolContext::new(
+        "test",
+        "1",
+        Arc::new(|_| {}),
+        Default::default(),
+        Arc::new(MemoryResults::default()),
+    );
+    for (question, quote) in [
+        ("请记住：期末数学考到 120 分以上", "期末数学考到120分以上"),
+        ("请记住期末英语考到110分以上", "期末英语考到 110 分以上"),
+        ("请记住，我每周复习３次！", "我每周，复习3次。"),
+    ] {
+        let tool = &recall::tools(&active, question)[1];
+        assert!(tool.call(&ctx, json!({"text":quote})).await.is_ok());
+    }
+    for (question, quote) in [
+        ("请记住：目标是100分", "目标是110分"),
+        ("请记住语文", "！"),
+        ("不 要 记住：复习历史", "复习历史"),
+    ] {
+        let tool = &recall::tools(&active, question)[1];
+        assert!(!tool.call(&ctx, json!({"text":quote})).await.is_ok());
+    }
+}
+
+#[tokio::test]
 async fn memory_tools_require_intent_undo_and_respect_the_switch() {
     use studypal_harness::registry::tool::{MemoryResults, ToolContext};
     let (_dir, db) = database().await;

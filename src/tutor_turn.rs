@@ -391,7 +391,7 @@ async fn run_inner(
         .turn
         .as_ref()
         .map(|t| crate::conversations::jobs::activity(&t.chat));
-    let system = system_prompt(options);
+    let mut system = system_prompt(options);
     let (clock, offset) = (input.started, input.offset_ms);
     let ms = move || offset + clock.elapsed().as_millis() as u64;
     // Speech that is off when the question arrives stays off for the whole answer.
@@ -486,6 +486,11 @@ async fn run_inner(
                 .map_err(|e| e.to_string())?;
         }
         if active.recall(&mut prepared, input.question, &scene).await && selection.tools_with_json {
+            system.push_str(concat!(
+                "\n记忆规则：学生明确要求记住、记下某件事时，必须先调用 remember，",
+                "原样摘录要记住的内容，不要先回复或承诺。仅在工具返回成功后才说已记住。",
+                "未调用或未成功时必须如实说明没有保存。没有明确要求时不要调用 remember。"
+            ));
             for tool in crate::conversations::recall::tools(active, input.question) {
                 executor.register(tool).map_err(|e| e.to_string())?;
             }
