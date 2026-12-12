@@ -280,6 +280,81 @@ async fn read_pdf_in_fifteen_batches_then_get_a_scan_as_user_image() {
 }
 
 #[tokio::test]
+async fn pdf_error_followup_distinguishes_missing_file_from_invalid_page() {
+    use studypal_harness::pdf::{PageSource, ReadPdf};
+    struct Lecture;
+    #[async_trait]
+    impl PageSource for Lecture {
+        async fn read(&self, id: &str, pages: &[u32], _: bool) -> Result<Vec<String>, ToolError> {
+            if id != "lecture" {
+                return Err(ToolError::FileMissing);
+            }
+            Err(ToolError::PageOutOfRange {
+                page: pages[0],
+                total: 120,
+            })
+        }
+    }
+
+    let mut executor = Executor::new();
+    executor
+        .register(Arc::new(ReadPdf::new(Arc::new(Lecture))))
+        .unwrap();
+    let calls = Script::new()
+        .tool_call(
+            0,
+            "bad-page",
+            "read_pdf",
+            &[r#"{"attachment_id":"lecture","pages":"300","mode":"text"}"#],
+        )
+        .tool_call(
+            1,
+            "missing",
+            "read_pdf",
+            &[r#"{"attachment_id":"gone","pages":"1","mode":"image"}"#],
+        )
+        .done(FinishReason::ToolCalls);
+    let fake = FakeProvider::with([calls, Script::answer(turn::ANSWER)]);
+    let cap = CapabilityManifest {
+        tools: &["read_pdf"],
+        ..turn::capability()
+    };
+    let selection =
+        select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let report = turn::runner(
+        &fake,
+        &selection,
+        &executor,
+        &EventBus::default(),
+        &TokenEstimator::default(),
+    )
+    .run(&cap, turn::input(&Scene::default()), Default::default())
+    .await;
+    assert_eq!(report.status, TurnStatus::Completed);
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 2);
+    let body = requests[1].body(&selection.wire);
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(
+        messages[messages.len() - 2]["content"],
+        "工具出错（not_found）：这份 PDF 共 120 页，没有第 300 页。"
+    );
+    assert_eq!(
+        messages.last().unwrap()["content"],
+        "工具出错（not_found）：找不到这个附件，请重新添加。"
+    );
+
+    // The standard golden set covers first requests only.
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/llm/read-pdf-errors.request.json");
+    let actual = serde_json::to_vec(&body).unwrap();
+    if std::env::var_os("STUDYPAL_BLESS_GOLDEN").is_some() {
+        std::fs::write(&fixture, &actual).unwrap();
+    }
+    assert_eq!(std::fs::read(fixture).unwrap(), actual);
+}
+
+#[tokio::test]
 async fn context_error_retries_once_with_half_the_input() {
     use studypal_harness::agent::context::AnsweredTurn;
     let cap = turn::capability();

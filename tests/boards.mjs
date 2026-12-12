@@ -402,6 +402,7 @@ export async function boardChecks(evaluate, until, cdp, screenshot) {
   }
   // What the backend writes in Chinese: an error, and the line left by a deleted file.
   assert.equal(await evaluate("uiError('导出失败')"), "Could not export");
+  assert.equal(await evaluate("uiError({ code: 'export_failed', message: '导出失败' })"), "Could not export");
   assert.equal(await evaluate("uiError('请等本轮回答或实时学习结束后再删除附件。')"), "Wait until this reply or the live session ends, then delete it.");
   await evaluate("switchChat(" + JSON.stringify(ids.interval) + ")");
   await wait("document.querySelector('.message.user')?.textContent.includes('Attachment deleted')");
