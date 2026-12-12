@@ -70,11 +70,11 @@ async fn live_overflow_is_deferred_next_session_skips_captures_and_more_space_re
         .await
         .unwrap()
         .unwrap();
-    let handle = Database(
-        futures_util::future::ready(Ok::<_, String>(db.clone()))
+    let handle = Database {
+        opening: futures_util::future::ready(Ok::<_, String>(db.clone()))
             .boxed()
             .shared(),
-    );
+    };
     let first = frame("first", "a");
     let size = serde_json::to_vec(&first.files[0]).unwrap().len() as i64;
     set_limit(&db, size).await;

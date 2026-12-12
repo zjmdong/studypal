@@ -21,7 +21,6 @@ pub async fn prepare_pdf(
     chat: String,
     name: String,
     data: String,
-    url: String,
 ) -> Cmd<FileData> {
     if data.len() > pdf::MAX_BYTES.div_ceil(3) * 4 {
         return Err("PDF 最大为 20 MB".into());
@@ -32,21 +31,6 @@ pub async fn prepare_pdf(
         let pages = pdf::index(&bytes)?;
         let id = new_id();
         let path = file_path(staging.path(), &id).map_err(|_| STORAGE_ERROR)?;
-        let tools = studypal_harness::llm::catalog::provider_for(&url)
-            == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek);
-        let (text, images) = if tools {
-            (pdf::description(&id, &name, &pages), vec![])
-        } else {
-            let first: Vec<_> = (1..=pages.len().min(6) as u32).collect();
-            (
-                if pages.len() > 6 {
-                    "只附上了前 6 页".to_owned()
-                } else {
-                    String::new()
-                },
-                crate::pdf::render(&bytes, &first).map_err(|_| "无法渲染 PDF")?,
-            )
-        };
         fs::write(path.with_extension("pdf"), bytes).map_err(|_| STORAGE_ERROR)?;
         fs::write(
             path.with_extension("idx"),
@@ -55,10 +39,10 @@ pub async fn prepare_pdf(
         .map_err(|_| STORAGE_ERROR)?;
         Ok(FileData {
             camera: false,
+            text: marker(&id),
             id,
             name,
-            text,
-            images,
+            images: vec![],
         })
     })
     .await
@@ -118,7 +102,156 @@ pub(super) fn install(
     Ok(())
 }
 
-pub struct Documents(pub Option<turn::Active>);
+// This local handle is never passed to the model. A new turn can have a different
+// tool set, even when it refers to a document in an earlier message.
+const PREFIX: &str = "本地 PDF 附件编号 ";
+fn marker(key: &str) -> String {
+    format!("{PREFIX}{key}")
+}
+
+fn handle(file: &crate::cloud::Attachment) -> Option<&str> {
+    let key = file.text.strip_prefix(PREFIX)?;
+    if file.name.to_ascii_lowercase().ends_with(".pdf") && uuid::Uuid::parse_str(key).is_ok() {
+        Some(key)
+    } else {
+        None
+    }
+}
+
+pub fn pending(files: &[crate::cloud::Attachment]) -> bool {
+    files.iter().any(|f| handle(f).is_some())
+}
+
+pub(super) fn preview(
+    c: &Connection,
+    dir: &Path,
+    chat: &str,
+    key: &str,
+    file: &mut FileData,
+) -> DbResult<()> {
+    if let Some(pdf) = IndexedPdf::find(c, chat, key)? {
+        let path = file_path(dir, &pdf.id)?.with_extension("pdf");
+        file.images = crate::pdf::render(&fs::read(path)?, &[1]).map_err(|_| invalid())?;
+        file.text = format!("第 1 页预览，共 {} 页", pdf.total);
+    }
+    Ok(())
+}
+
+pub(super) fn for_history(
+    c: &Connection,
+    chat: &str,
+    key: &str,
+    mut file: FileData,
+) -> DbResult<FileData> {
+    if IndexedPdf::find(c, chat, key)?.is_some() {
+        // Discard H-83's cached provider-specific description and page images.
+        file.images.clear();
+        file.text = marker(key);
+    }
+    Ok(file)
+}
+
+pub(super) fn for_tool(
+    c: &Connection,
+    chat: &str,
+    key: &str,
+    mut file: FileData,
+) -> DbResult<FileData> {
+    if let Some(pdf) = IndexedPdf::find(c, chat, key)? {
+        file.images.clear();
+        file.text = pdf.description(c, key, &file.name)?;
+    }
+    Ok(file)
+}
+
+struct Material {
+    path: PathBuf,
+    total: u32,
+    description: String,
+}
+
+fn staged(active: &turn::Active, key: &str) -> DbResult<StagedPdf> {
+    let path = file_path(active.staging.path(), key)?.with_extension("idx");
+    let index: StagedPdf = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
+    if index.chat != active.chat {
+        return Err(invalid());
+    }
+    Ok(index)
+}
+
+impl Material {
+    fn open(active: &turn::Active, key: &str, name: &str, tools: bool) -> DbResult<Self> {
+        active.store.read(|c| {
+            if let Some(pdf) = IndexedPdf::find(c, &active.chat, key)? {
+                return Ok(Self {
+                    path: file_path(&active.files, &pdf.id)?.with_extension("pdf"),
+                    total: pdf.total,
+                    description: if tools {
+                        pdf.description(c, key, name)?
+                    } else {
+                        String::new()
+                    },
+                });
+            }
+            // A typed question in a live session can start before its transcript save.
+            let index = staged(active, key)?;
+            Ok(Self {
+                path: file_path(active.staging.path(), key)?.with_extension("pdf"),
+                total: index.pages.len() as u32,
+                description: pdf::description(key, name, &index.pages),
+            })
+        })
+    }
+    fn present(self, file: &mut crate::cloud::Attachment, tools: bool) -> Cmd<()> {
+        file.images.clear();
+        if tools {
+            file.text = self.description;
+        } else {
+            let pages: Vec<_> = (1..=self.total.min(6)).collect();
+            let bytes = fs::read(self.path).map_err(|_| "找不到 PDF 原件")?;
+            file.images = crate::pdf::render(&bytes, &pages).map_err(|_| "无法渲染 PDF")?;
+            file.text = if self.total > 6 {
+                "只附上了前 6 页".into()
+            } else {
+                format!("已附上全部 {} 页", self.total)
+            };
+        }
+        Ok(())
+    }
+}
+
+impl turn::Active {
+    pub async fn present(
+        &self,
+        files: &mut [crate::cloud::Attachment],
+        tools: bool,
+    ) -> Cmd<HashMap<String, String>> {
+        let mut names = HashMap::new();
+        for file in files.iter_mut() {
+            let Some(key) = handle(file).map(str::to_owned) else {
+                continue;
+            };
+            names.insert(key.clone(), file.name.clone());
+            let mut attachment = file.clone();
+            let active = self.clone();
+            *file = tokio::task::spawn_blocking(move || {
+                let material = Material::open(&active, &key, &attachment.name, tools)
+                    .map_err(|_| "本对话的 PDF 原件不可用")?;
+                material.present(&mut attachment, tools)?;
+                Ok::<_, String>(attachment)
+            })
+            .await
+            .map_err(|_| STORAGE_ERROR)??;
+        }
+        crate::cloud::validate_attachments(files).map_err(|e| e.to_string())?;
+        Ok(names)
+    }
+}
+
+pub struct Documents {
+    pub active: Option<turn::Active>,
+    pub current: HashSet<String>,
+}
 
 struct IndexedPdf {
     id: String,
@@ -154,6 +287,23 @@ impl IndexedPdf {
         Ok(())
     }
 
+    fn description(&self, c: &Connection, key: &str, name: &str) -> DbResult<String> {
+        let mut stmt =
+            c.prepare("SELECT text FROM pdf_pages WHERE attachment_id=? ORDER BY page")?;
+        let pages = stmt
+            .query_map([&self.id], |r| {
+                let text: String = r.get(0)?;
+                // Only availability is required. Do not retain every page's contents.
+                Ok(if pdf::usable_text(&text) {
+                    "text".to_string()
+                } else {
+                    String::new()
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(pdf::description(key, name, &pages))
+    }
+
     fn text(&self, c: &Connection, pages: &[u32]) -> DbResult<Vec<String>> {
         let mut stmt = c.prepare(
             "SELECT text
@@ -162,7 +312,12 @@ impl IndexedPdf {
         )?;
         let mut text = Vec::with_capacity(pages.len());
         for page in pages {
-            text.push(stmt.query_row(params![self.id, page], |r| r.get(0))?);
+            let raw: String = stmt.query_row(params![self.id, page], |r| r.get(0))?;
+            text.push(if pdf::usable_text(&raw) {
+                raw
+            } else {
+                String::new()
+            });
         }
         Ok(text)
     }
@@ -175,15 +330,43 @@ fn read_failed() -> ToolError {
 #[async_trait::async_trait]
 impl PageSource for Documents {
     async fn read(&self, id: &str, pages: &[u32], image: bool) -> Result<Vec<String>, ToolError> {
-        let active = self.0.clone().ok_or(ToolError::FileMissing)?;
+        let active = self.active.clone().ok_or(ToolError::FileMissing)?;
+        let allow_staging = self.current.contains(id);
         let key = id.to_owned();
         let pages = pages.to_vec();
         tokio::task::spawn_blocking(move || {
-            let file = active
+            let found = active
                 .store
                 .read(|c| IndexedPdf::find(c, &active.chat, &key))
-                .map_err(|_| read_failed())?
-                .ok_or(ToolError::FileMissing)?;
+                .map_err(|_| read_failed())?;
+            let Some(file) = found else {
+                if !allow_staging {
+                    return Err(ToolError::FileMissing);
+                }
+                let index = staged(&active, &key).map_err(|_| ToolError::FileMissing)?;
+                let file = IndexedPdf {
+                    id: key.clone(),
+                    total: index.pages.len() as u32,
+                };
+                file.validate(&pages)?;
+                if image {
+                    let path = file_path(active.staging.path(), &key)
+                        .map_err(|_| read_failed())?
+                        .with_extension("pdf");
+                    let bytes = fs::read(path).map_err(|_| ToolError::FileMissing)?;
+                    return crate::pdf::render(&bytes, &pages).map_err(|_| read_failed());
+                }
+                return pages
+                    .iter()
+                    .map(|&p| {
+                        index
+                            .pages
+                            .get(p.wrapping_sub(1) as usize)
+                            .cloned()
+                            .ok_or_else(read_failed)
+                    })
+                    .collect();
+            };
             let path = file_path(&active.files, &file.id)
                 .map_err(|_| read_failed())?
                 .with_extension("pdf");
@@ -272,5 +455,39 @@ mod tests {
         );
         db.execute("DELETE FROM attachments", []).unwrap();
         assert!(find("class").is_none());
+    }
+
+    #[test]
+    fn legacy_pdf_descriptions_and_thumbnails_do_not_determine_this_turn() {
+        let c = Connection::open_in_memory().unwrap();
+        let key = new_id();
+        c.execute_batch(
+            "CREATE TABLE conversations(id,client_id,deleted);
+             CREATE TABLE turns(id,conversation_id);
+             CREATE TABLE attachments(id,turn_id,client_id,kind);
+             CREATE TABLE pdf_pages(attachment_id,page,text);
+             INSERT INTO conversations VALUES (1,'chat',0);
+             INSERT INTO turns VALUES(2,1);
+             INSERT INTO pdf_pages VALUES('file',1,'中英 mixed x²'),('file',2,'◆◆◆');",
+        )
+        .unwrap();
+        c.execute("INSERT INTO attachments VALUES('file',2,?,'pdf')", [&key])
+            .unwrap();
+        let old = FileData {
+            id: key.clone(),
+            name: "旧版.pdf".into(),
+            text: "只附上了前 6 页".into(),
+            images: vec!["stale".into()],
+            camera: false,
+        };
+        let file = for_history(&c, "chat", &key, old).unwrap();
+        assert_eq!(file.text, marker(&key));
+        assert!(file.images.is_empty());
+        let fresh = for_tool(&c, "chat", &key, file).unwrap();
+        assert!(fresh.text.contains("read_pdf"));
+        assert!(fresh.text.contains("image"));
+        assert!(!fresh.text.contains("有文字层"));
+        let pdf = IndexedPdf::find(&c, "chat", &key).unwrap().unwrap();
+        assert_eq!(pdf.text(&c, &[2, 1]).unwrap(), ["", "中英 mixed x²"]);
     }
 }

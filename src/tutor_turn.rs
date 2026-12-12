@@ -104,6 +104,7 @@ struct Bridge {
     flash: bool,
     en: bool,
     bound: bool,
+    question: String,
     pdf_names: std::collections::HashMap<String, String>,
     steps: Mutex<Steps>,
     unfinished: Mutex<Option<Active>>,
@@ -142,6 +143,10 @@ impl Drop for Bridge {
         let steps = std::mem::take(self.steps.get_mut().unwrap()).finish();
         let ms = *self.thinking.get_mut().unwrap();
         let bill = std::mem::take(self.bill.get_mut().unwrap());
+        let visible = crate::conversations::turn::Visible {
+            question: std::mem::take(&mut self.question),
+            answer: self.captions.get_mut().unwrap().text().to_owned(),
+        };
         tauri::async_runtime::spawn(async move {
             let report = studypal_harness::runtime::turn::TurnReport {
                 turn_id,
@@ -151,7 +156,7 @@ impl Drop for Bridge {
                 messages: vec![],
             };
             let _ = active
-                .record(&report, &active.settings.model, ms, bill, steps)
+                .record(&report, &active.settings.model, ms, bill, steps, visible)
                 .await;
         });
     }
@@ -379,6 +384,10 @@ async fn run_inner(
     background: Option<studypal_harness::llm::ByokProvider>,
 ) -> Result<Answered, String> {
     let options = input.options;
+    let _memory_activity = options
+        .turn
+        .as_ref()
+        .map(|t| crate::conversations::jobs::activity(&t.chat));
     let system = system_prompt(options);
     let (clock, offset) = (input.started, input.offset_ms);
     let ms = move || offset + clock.elapsed().as_millis() as u64;
@@ -403,15 +412,40 @@ async fn run_inner(
             .register(Arc::new(tool))
             .map_err(|e| e.to_string())?;
     }
-    if selection.tools_with_json
-        && (options.turn.as_ref().is_some_and(|t| t.has_pdf)
-            || input
-                .scene
-                .attachments
-                .iter()
-                .any(|f| f.text.contains("用 read_pdf 读取")))
-    {
-        let source = crate::conversations::documents::Documents(options.turn.clone());
+    let mut scene = std::borrow::Cow::Borrowed(input.scene);
+    let mut pdf_names = std::collections::HashMap::new();
+    let current = crate::conversations::documents::pending(&scene.attachments);
+    // A prior live upload may finish between binding and loading the history.
+    let prior = input
+        .history
+        .iter()
+        .any(|t| crate::conversations::documents::pending(&t.attachments));
+    let has_pdf = match &options.turn {
+        Some(active) => active.has_pdf || current || prior,
+        // Older standalone scenes already carry a complete PDF description.
+        // Keep their wire schema without interpreting arbitrary text as a handle.
+        None => scene.attachments.iter().any(|f| {
+            f.name.to_ascii_lowercase().ends_with(".pdf")
+                && f.text.starts_with("附件 ")
+                && f.text.contains("用 read_pdf 读取")
+        }),
+    };
+    let pdf_tool = selection.tools_with_json && has_pdf;
+    if let Some(active) = &options.turn {
+        if current {
+            pdf_names = active
+                .present(&mut scene.to_mut().attachments, pdf_tool)
+                .await?;
+        }
+    }
+    if pdf_tool {
+        let source = crate::conversations::documents::Documents {
+            active: options.turn.clone(),
+            current: pdf_names.keys().cloned().collect(),
+        };
+        if let Some(active) = &options.turn {
+            pdf_names.extend(active.pdf_names().await);
+        }
         executor
             .register(Arc::new(studypal_harness::pdf::ReadPdf::new(Arc::new(
                 source,
@@ -421,70 +455,72 @@ async fn run_inner(
     let estimator = TokenEstimator::default();
     let mut capability = tutor::capability();
     let mut plan = None;
-    let results: Arc<dyn studypal_harness::registry::tool::ResultStore> =
-        if let Some(active) = &options.turn {
-            let mut prepared = active
-                .prepare(
-                    selection,
-                    input.history,
-                    estimator.text(&system) + estimator.text(input.question),
-                )
-                .await;
-            if selection.tools_with_json
-                && (!prepared.extras.checkpoint.is_empty()
-                    || prepared.history.len() > 2
-                    || active.has_pdf)
-            {
-                executor
-                    .register(Arc::new(crate::conversations::compact::ReadTurns::new(
-                        active.clone(),
-                    )))
-                    .map_err(|e| e.to_string())?;
-            }
-            if active
-                .recall(&mut prepared, input.question, input.scene)
-                .await
-                && selection.tools_with_json
-            {
-                for tool in crate::conversations::recall::tools(active, input.question) {
-                    executor.register(tool).map_err(|e| e.to_string())?;
-                }
-            }
-            Reporter {
-                active,
-                provider,
-                model: &selection.model.id,
-                notify: notify.clone(),
-                cancel,
-            }
-            .preflight(&mut prepared, |extras, history| {
-                let tools = if selection.tools_with_json {
-                    executor.schemas(capability.tools)
-                } else {
-                    vec![]
-                };
-                Context {
-                    system: &system,
-                    extras,
-                    history,
-                    scene: input.scene,
-                    question: input.question,
-                    purpose: capability.purpose_for(input.kind),
-                    max_context: capability.recipe.max_context,
-                }
-                .preview(
-                    selection,
-                    &estimator,
-                    capability.budget.output_tokens,
-                    tools,
-                )
-            })
+    let results: Arc<dyn studypal_harness::registry::tool::ResultStore> = if let Some(active) =
+        &options.turn
+    {
+        let mut prepared = active
+            .prepare(
+                selection,
+                input.history,
+                estimator.text(&system) + estimator.text(input.question),
+            )
             .await;
-            plan = Some(prepared);
-            Arc::new(active.clone())
-        } else {
-            Arc::new(MemoryResults::default())
-        };
+        for turn in prepared.all_turns() {
+            if crate::conversations::documents::pending(&turn.attachments) {
+                active.present(&mut turn.attachments, pdf_tool).await?;
+            }
+        }
+        if selection.tools_with_json
+            && (!prepared.extras.checkpoint.is_empty()
+                || prepared.history.len() > 2
+                || active.has_pdf)
+        {
+            executor
+                .register(Arc::new(crate::conversations::compact::ReadTurns::new(
+                    active.clone(),
+                )))
+                .map_err(|e| e.to_string())?;
+        }
+        if active.recall(&mut prepared, input.question, &scene).await && selection.tools_with_json {
+            for tool in crate::conversations::recall::tools(active, input.question) {
+                executor.register(tool).map_err(|e| e.to_string())?;
+            }
+        }
+        Reporter {
+            active,
+            provider,
+            model: &selection.model.id,
+            notify: notify.clone(),
+            cancel,
+        }
+        .preflight(&mut prepared, |extras, history| {
+            let tools = if selection.tools_with_json {
+                executor.schemas(capability.tools)
+            } else {
+                vec![]
+            };
+            Context {
+                system: &system,
+                extras,
+                history,
+                scene: &scene,
+                question: input.question,
+                purpose: capability.purpose_for(input.kind),
+                max_context: capability.recipe.max_context,
+            }
+            .preview(
+                selection,
+                &estimator,
+                capability.budget.output_tokens,
+                tools,
+            )
+        })
+        .await;
+        plan = Some(prepared);
+        Arc::new(active.clone())
+    } else {
+        Arc::new(MemoryResults::default())
+    };
     let turn = Arc::new(Mutex::new(String::new()));
     let bridge = Arc::new(Bridge {
         omissions: options
@@ -503,10 +539,8 @@ async fn run_inner(
             && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
         en: options.language == "en",
         bound: options.turn.is_some(),
-        pdf_names: match &options.turn {
-            Some(active) if active.has_pdf => active.pdf_names().await,
-            _ => Default::default(),
-        },
+        question: input.question.to_owned(),
+        pdf_names,
         steps: Mutex::default(),
         unfinished: Mutex::new(options.turn.clone()),
         error: Mutex::new(None),
@@ -549,7 +583,7 @@ async fn run_inner(
                 kind: input.kind,
                 system: &system,
                 history: plan.as_ref().map_or(input.history, |p| &p.history),
-                scene: input.scene,
+                scene: &scene,
                 question: input.question,
             },
             cancel.clone(),
@@ -573,7 +607,16 @@ async fn run_inner(
         let steps = std::mem::take(&mut *bridge.steps.lock().unwrap()).finish();
         // record enqueues the write on the dedicated writer before the first await.
         bridge.unfinished.lock().unwrap().take();
-        turn.record(&report, &selection.model.id, ms, bill, steps)
+        let visible = crate::conversations::turn::Visible {
+            question: input.question.to_owned(),
+            answer: bridge
+                .captions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .text()
+                .to_owned(),
+        };
+        turn.record(&report, &selection.model.id, ms, bill, steps, visible)
             .await?;
         if let Some(ledger) = report.ledgers.last() {
             let ids = ledger.blocks[1..=2]
@@ -616,7 +659,6 @@ async fn run_inner(
             }
         }
     }
-    let scene = input.scene;
     let photos = usize::from(scene.page.is_some())
         + usize::from(scene.roi.is_some())
         + images(&scene.attachments);
@@ -650,10 +692,15 @@ async fn run_inner(
             }
             crate::diag!(
                 "cloud",
-                "answered: first sentence {} ms, done {} ms, {} characters, {photos} images, {read_aloud} read aloud",
+                concat!(
+                    "answered: first sentence {} ms, done {} ms, {} characters, ",
+                    "{} images, {} read aloud"
+                ),
                 bridge.first.get().copied().unwrap_or_default(),
                 clock.elapsed().as_millis(),
-                answer.chars().count()
+                answer.chars().count(),
+                photos,
+                read_aloud
             );
             Ok(Answered {
                 status: TurnStatus::Completed,

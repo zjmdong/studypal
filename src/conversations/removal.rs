@@ -542,7 +542,9 @@ mod tests {
             .unwrap()
             .unwrap();
         let data = db.clone();
-        let database = Database(async move { Ok(data) }.boxed().shared());
+        let database = Database {
+            opening: async move { Ok(data) }.boxed().shared(),
+        };
         let folder = db.files.clone();
         db.store
             .write(move |tx| {

@@ -48,6 +48,7 @@ pub struct Active {
     pub store: Store,
     pub vectors: modules::memory::vectors::Index,
     pub(super) files: PathBuf,
+    pub(super) staging: Arc<TempDir>,
     pub has_pdf: bool,
     pub chat: String,
     pub anchor: String,
@@ -96,12 +97,18 @@ impl Database {
             store: db.store,
             vectors: db.vectors,
             files: db.files,
+            staging: db.staging,
             has_pdf,
             chat: chat.into(),
             anchor,
             settings,
         })
     }
+}
+
+pub struct Visible {
+    pub question: String,
+    pub answer: String,
 }
 
 impl Active {
@@ -120,6 +127,7 @@ impl Active {
         ms: u64,
         bill: super::stats::Bill,
         steps: Value,
+        visible: Visible,
     ) -> Cmd<()> {
         let (chat, anchor, runtime, model) = (
             self.chat.clone(),
@@ -156,8 +164,13 @@ impl Active {
             vec![]
         };
         let revision = self.revision;
-        let metadata =
-            serde_json::json!({"reasoning_content":reasoning,"replay":replay}).to_string();
+        let mut metadata = serde_json::json!({
+            "reasoning_content": reasoning, "replay": replay,
+        });
+        if !visible.answer.trim().is_empty() {
+            metadata["text"] = Value::String(visible.answer);
+        }
+        let metadata = metadata.to_string();
         self.store
             .write(move |tx| {
                 let id = tx
@@ -235,6 +248,14 @@ impl Active {
                     )?;
                     return Ok(());
                 }
+                // The next live question can arrive before the WebView persists either
+                // caption. Keep an existing user row intact (it may carry attachments).
+                tx.execute(
+                    "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
+                     VALUES (?1,?2,0,'user',json_object('text',?3))
+                     ON CONFLICT(turn_id,seq) DO NOTHING",
+                    params![new_id(), turn, visible.question],
+                )?;
                 tx.execute(
                     "INSERT INTO model_messages(id, turn_id, seq, role, content_json)
                      VALUES(?1, ?2, 1, 'assistant', json_patch('{\"text\":\"\"}',?3))
@@ -264,19 +285,44 @@ pub async fn turn_reasoning(db: State<'_, Database>, turn_id: String) -> Cmd<Val
 pub async fn warn(app: &tauri::AppHandle, chat: &str) -> Cmd<()> {
     use tauri::Manager;
     let db = app.state::<Database>().db().await?;
-    let muted:bool=db.read(|c|Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM settings_kv WHERE key='thinking.muted' AND value_json='true')",[],|r|r.get(0))?)).await?;
+    let muted: bool = db
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(
+             SELECT 1 FROM settings_kv WHERE key='thinking.muted' AND value_json='true'
+         )",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await?;
     if !muted {
-        let _=app.emit("thinking_warning",serde_json::json!({"conversation_id":chat,"text":"开启思考后，实时学习的回答会明显变慢"}));
+        let _ = app.emit(
+            "thinking_warning",
+            serde_json::json!({
+                "conversation_id":chat,
+                "text":"开启思考后，实时学习的回答会明显变慢"
+            }),
+        );
     }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn mute_thinking_warning(db: State<'_, Database>, muted: bool) -> Cmd<()> {
-    db.db().await?.store.write(move|tx|{
-        tx.execute("INSERT INTO settings_kv VALUES('thinking.muted',?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",[muted.to_string()])?;
-        Ok(())
-    }).await.map_err(|_|STORAGE_ERROR.to_string())
+    db.db()
+        .await?
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO settings_kv VALUES('thinking.muted',?)
+             ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                [muted.to_string()],
+            )?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| STORAGE_ERROR.to_string())
 }
 
 #[tauri::command]
@@ -295,12 +341,23 @@ pub async fn set_conversation_settings(
     let enabled =
         settings.effort.is_some() && (settings.model.is_empty() || settings.model == DEFAULT_MODEL);
     let value = serde_json::to_string(&settings).map_err(|_| STORAGE_ERROR.to_string())?;
-    let changed=data.store.write(move|tx|{
-        let was_on=self::settings(tx,&key)?.effort.is_some();
-        tx.execute("UPDATE conversations SET chat_settings=? WHERE client_id=?",params![value,key])?;
-        tx.execute("INSERT INTO settings_kv VALUES('chat.last',?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",[value])?;
-        Ok(enabled && !was_on)
-    }).await.map_err(|_|STORAGE_ERROR.to_string())?;
+    let changed = data
+        .store
+        .write(move |tx| {
+            let was_on = self::settings(tx, &key)?.effort.is_some();
+            tx.execute(
+                "UPDATE conversations SET chat_settings=? WHERE client_id=?",
+                params![value, key],
+            )?;
+            tx.execute(
+                "INSERT INTO settings_kv VALUES('chat.last',?)
+             ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                [value],
+            )?;
+            Ok(enabled && !was_on)
+        })
+        .await
+        .map_err(|_| STORAGE_ERROR.to_string())?;
     if changed && live.is_live(&id).await {
         warn(&app, &id).await?;
     }

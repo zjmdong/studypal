@@ -39,8 +39,12 @@ fn stage(db: &HistoryDb, chat: &str, id: &str, images: &[&str]) -> Staged {
 #[tokio::test]
 async fn imports_once_preserving_messages_and_exact_attachment_bytes() {
     let (_dir, db) = database().await;
-    let messages = json!([{"role":"event","text":"started"},{"role":"user","text":"why?","attachments":[{"id":"old-photo","name":"fixture.pdf"}]},
-        {"role":"event","text":"event"},{"role":"assistant","text":"answer","timing":{"total":125},"custom":{"flag":true}}]);
+    let messages = json!([
+        {"role":"event","text":"started"},
+        {"role":"user","text":"why?","attachments":
+            [{"id":"old-photo","name":"fixture.pdf"}]},
+        {"role":"event","text":"event"},
+        {"role":"assistant","text":"answer","timing":{"total":125},"custom":{"flag":true}}]);
     let source = vec![
         chat("old/chat", messages.clone()),
         chat("empty", json!([])),
@@ -102,7 +106,16 @@ async fn imports_once_preserving_messages_and_exact_attachment_bytes() {
 #[tokio::test]
 async fn failed_import_rolls_back_rows_marker_changelog_and_files_then_retries() {
     let (_dir, db) = database().await;
-    db.store.write(|tx|{tx.execute_batch("CREATE TRIGGER fail_import BEFORE INSERT ON conversations WHEN NEW.client_id='second' BEGIN SELECT RAISE(ABORT,'fixture'); END;")?;Ok(())}).await.unwrap();
+    db.store
+        .write(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER fail_import BEFORE INSERT ON conversations
+             WHEN NEW.client_id='second' BEGIN SELECT RAISE(ABORT,'fixture'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let source = vec![
         chat(
             "first",
@@ -285,6 +298,7 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
+        staging: db.staging.clone(),
         has_pdf: false,
         revision: 0,
         chat: "a".into(),
@@ -322,11 +336,30 @@ async fn reasoning_and_tool_groups_survive_caption_writes() {
         }],
     };
     active
-        .record(&report, "deepseek-flash", 17, Default::default(), json!([]))
+        .record(
+            &report,
+            "deepseek-flash",
+            17,
+            Default::default(),
+            json!([]),
+            turn::Visible {
+                question: "read".into(),
+                answer: "visible".into(),
+            },
+        )
         .await
         .unwrap();
-    db.save(serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
-        "changes":[{"id":"answer","anchor":anchor,"message":{"role":"assistant","text":"visible"}}]})).unwrap()).await.unwrap();
+    db.save(
+        serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
+            "changes":[{
+                "id":"answer","anchor":anchor,
+                "message":{"role":"assistant","text":"visible"}
+            }]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
     db.store
         .read(|c| {
             let turns = context::history(c, &db.files, "a")?;
@@ -370,6 +403,7 @@ async fn checkpoint_preserves_original_and_scopes_results() {
         vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
+        staging: db.staging.clone(),
         has_pdf: false,
         revision: 0,
         chat: "A".into(),
@@ -423,7 +457,11 @@ async fn checkpoint_preserves_original_and_scopes_results() {
             ],
         })
         .collect();
-    let good = json!({"goal":{"seq":1,"text":"代数"},"student_state":{"seq":2,"text":"复习"},"open":[],"resolved":[],"attempts":[],"quotes":[],"refs":[]});
+    let good = json!({
+        "goal":{"seq":1,"text":"代数"},
+        "student_state":{"seq":2,"text":"复习"},
+        "open":[],"resolved":[],"attempts":[],"quotes":[],"refs":[]
+    });
     let fake = FakeProvider::with([Script::answer("{}"), Script::answer(&good.to_string())]);
     let cancel = Default::default();
     let first = active.plan(&fake, &model, &turns, 256000, &cancel).await;
@@ -455,6 +493,7 @@ async fn memory_tools_require_intent_undo_and_respect_the_switch() {
     let active = turn::Active {
         store: db.store.clone(),
         files: db.files.clone(),
+        staging: db.staging.clone(),
         vectors: db.vectors.clone(),
         has_pdf: false,
         revision: 0,
@@ -544,6 +583,7 @@ async fn tool_bridge_reports_titles_duration_and_safe_previews() {
         vectors: db.vectors.clone(),
         store: db.store.clone(),
         files: db.files.clone(),
+        staging: db.staging.clone(),
         has_pdf: false,
         revision: 0,
         chat: "a".into(),
@@ -596,4 +636,95 @@ async fn tool_bridge_reports_titles_duration_and_safe_previews() {
     assert_eq!(events[1].1["ok"], true);
     assert!(events[1].1["ms"].is_number());
     assert!(!format!("{events:?}").contains("private"));
+}
+
+#[tokio::test]
+async fn immediate_next_live_question_sees_only_the_captions_already_delivered() {
+    use studypal_harness::{agent::events::TurnStatus, runtime::turn::TurnReport};
+    let (_dir, db) = database().await;
+    db.save(
+        serde_json::from_value(json!({
+            "id":"live", "title":"课堂", "live":true, "create":true,
+            "updated":1, "changes":[], "files":[]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let handle = Database {
+        opening: futures_util::future::ready(Ok(db.clone())).boxed().shared(),
+    };
+    let mut report = TurnReport {
+        turn_id: "first".into(),
+        status: TurnStatus::Completed,
+        ledgers: vec![],
+        usage: Default::default(),
+        messages: vec![],
+    };
+    // Intentionally omit all frontend saves for both turns.
+    let first = handle.bind("live", "q1".into()).await.unwrap();
+    first
+        .record(
+            &report,
+            "model",
+            0,
+            Default::default(),
+            json!([]),
+            turn::Visible {
+                question: "三加四？".into(),
+                answer: "七。".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let second = handle.bind("live", "q2".into()).await.unwrap();
+    let prior = handle.history("live").await.unwrap();
+    assert_eq!(prior.len(), 1);
+    assert_eq!(prior[0].question, "三加四？");
+    assert_eq!(prior[0].answer, "七。");
+    report.status = TurnStatus::Cancelled;
+    report.turn_id = "second".into();
+    second
+        .record(
+            &report,
+            "model",
+            0,
+            Default::default(),
+            json!([]),
+            turn::Visible {
+                question: "再加三呢？".into(),
+                answer: "请先".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let prior = handle.history("live").await.unwrap();
+    assert_eq!(prior.len(), 2);
+    assert_eq!(prior[1].answer, "请先");
+    assert!(prior[1].replay.is_empty());
+    // Late UI updates must not move this turn past an episode boundary.
+    let finished = || {
+        db.store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT finished_at FROM turns WHERE runtime_id='first'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let before = finished();
+    // A delayed partial save from the UI must not truncate a completed answer.
+    db.save(
+        serde_json::from_value(json!({
+            "id":"live","title":"课堂","updated":2,"create":false,
+            "changes":[{"id":"a1","anchor":"q1","message":{"role":"assistant","text":"七"}}]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(finished(), before);
+    assert_eq!(handle.history("live").await.unwrap()[0].answer, "七。");
 }

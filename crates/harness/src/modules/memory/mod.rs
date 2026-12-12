@@ -60,33 +60,61 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.db");
         let store = Store::open(&path).unwrap();
-        store.write_blocking(|tx|{
-            tx.execute_batch("INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','课',0,0);
-                INSERT INTO conversations(id,project_id,kind,created_at,updated_at) VALUES('c','p','live',1,1);")?;
-            Ok(())
-        }).unwrap();
+        store
+            .write_blocking(|tx| {
+                tx.execute_batch(
+                    "INSERT INTO projects(id,name,created_at,updated_at)
+                     VALUES('p','课',0,0);
+                     INSERT INTO conversations(id,project_id,kind,created_at,updated_at)
+                     VALUES('c','p','live',1,1);",
+                )?;
+                Ok(())
+            })
+            .unwrap();
         drop(store);
         let migrations = [CORE_MIGRATIONS, MIGRATIONS].concat();
         drop(Store::open_with(&path, &migrations).unwrap());
         let store = Store::open_with(&path, &migrations).unwrap();
-        store.write_blocking(|tx|{
-            let sql="INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at)
-                VALUES('m','复习分数','goal',?,1,1,1)";
-            assert!(tx.execute(sql,["[]"]).is_err());
-            tx.execute(sql,[r#"["turn"]"#])?;
-            tx.execute_batch("INSERT INTO memory_history VALUES('m',1,'复习分数',2,'edit');
-                UPDATE memory_items SET text='练习分数' WHERE id='m';
-                INSERT INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json)
-                    VALUES('e','c','p',1,2,'{}');
-                INSERT INTO memory_fts VALUES('episode','e','分数');
-                DELETE FROM conversations WHERE id='c';
-                DELETE FROM memory_items WHERE id='m';")?;
-            for table in ["memory_items","memory_episodes","memory_history","memory_fts"]{
-                assert_eq!(tx.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i32>(0))?,0);
-            }
-            assert_eq!(tx.query_row("SELECT count(*) FROM changelog WHERE tbl LIKE 'memory_%'",[],|r|r.get::<_,i32>(0))?,7);
-            Ok(())
-        }).unwrap();
+        store
+            .write_blocking(|tx| {
+                let sql = "INSERT INTO memory_items(id,text,type,sources,valid_from,
+                           created_at,updated_at)
+                           VALUES('m','复习分数','goal',?,1,1,1)";
+                assert!(tx.execute(sql, ["[]"]).is_err());
+                tx.execute(sql, [r#"["turn"]"#])?;
+                tx.execute_batch(
+                    "INSERT INTO memory_history VALUES('m',1,'复习分数',2,'edit');
+                     UPDATE memory_items SET text='练习分数' WHERE id='m';
+                     INSERT INTO memory_episodes(id,conversation_id,project_id,
+                     started_at,ended_at,summary_json)
+                     VALUES('e','c','p',1,2,'{}');
+                     INSERT INTO memory_fts VALUES('episode','e','分数');
+                     DELETE FROM conversations WHERE id='c';
+                     DELETE FROM memory_items WHERE id='m';",
+                )?;
+                for table in [
+                    "memory_items",
+                    "memory_episodes",
+                    "memory_history",
+                    "memory_fts",
+                ] {
+                    assert_eq!(
+                        tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                            .get::<_, i32>(0))?,
+                        0
+                    );
+                }
+                assert_eq!(
+                    tx.query_row(
+                        "SELECT count(*) FROM changelog WHERE tbl LIKE 'memory_%'",
+                        [],
+                        |r| r.get::<_, i32>(0)
+                    )?,
+                    7
+                );
+                Ok(())
+            })
+            .unwrap();
     }
     #[test]
     fn no_duplicates_or_dangling_versions() {

@@ -50,7 +50,9 @@ pub mod stats;
 pub mod steps;
 pub mod storage;
 pub mod turn;
-pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
+pub struct Database {
+    opening: Shared<BoxFuture<'static, Cmd<HistoryDb>>>,
+}
 
 #[derive(Clone)]
 struct HistoryDb {
@@ -114,11 +116,11 @@ impl Database {
             })?;
             Ok(db)
         });
-        Self(
-            async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
+        Self {
+            opening: async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
                 .boxed()
                 .shared(),
-        )
+        }
     }
     pub async fn refresh(&self, model: Arc<crate::embedding::LocalModel>) -> Cmd<()> {
         self.db().await?.refresh(model);
@@ -126,7 +128,7 @@ impl Database {
     }
 
     async fn db(&self) -> Cmd<HistoryDb> {
-        self.0.clone().await
+        self.opening.clone().await
     }
 }
 
@@ -282,7 +284,8 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
 // a file and committing its row, or between deleting a row and unlinking the file,
 // therefore leaves only recoverable, unreferenced files.
 fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
-    tx.execute("DELETE FROM attachments WHERE 0", [])?; // Reserve the writer across processes before enumerating files.
+    // Reserve the writer across processes before enumerating files.
+    tx.execute("DELETE FROM attachments WHERE 0", [])?;
     let mut q = tx.prepare(
         "SELECT path FROM attachments WHERE kind IN ('desktop_file','pdf')
         UNION ALL SELECT 'history-'||id||'.pdf' FROM attachments WHERE kind='pdf'",
@@ -528,11 +531,28 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
     if data.create {
         let project = data.project_id.as_deref().unwrap_or(project);
         projects::available(tx, project)?;
-        tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
-            VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
-            params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
-        tx.execute("UPDATE conversations SET chat_settings=(SELECT value_json FROM settings_kv WHERE key='chat.last')
-            WHERE client_id=? AND chat_settings IS NULL",[&data.id])?;
+        tx.execute(
+            "INSERT INTO conversations(
+                 id,project_id,title,kind,capability,created_at,updated_at,client_id,named
+             )
+             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7)
+             ON CONFLICT(client_id) DO NOTHING",
+            params![
+                new_id(),
+                project,
+                data.title,
+                if data.live { "live" } else { "text" },
+                data.updated,
+                data.id,
+                data.named
+            ],
+        )?;
+        tx.execute(
+            "UPDATE conversations
+             SET chat_settings=(SELECT value_json FROM settings_kv WHERE key='chat.last')
+             WHERE client_id=? AND chat_settings IS NULL",
+            [&data.id],
+        )?;
     }
     let chat: String = tx.query_row(
         "SELECT id FROM conversations WHERE client_id=?",
@@ -584,7 +604,13 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
                 "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
                  VALUES(?1,?2,?3,?4,?5)
                  ON CONFLICT(turn_id,seq) DO UPDATE SET
-                     content_json=json_patch(model_messages.content_json,excluded.content_json)",
+                     content_json=json_patch(model_messages.content_json,excluded.content_json)
+                 WHERE excluded.role<>'assistant' OR NOT EXISTS (
+                     SELECT 1 FROM turns
+                     WHERE id=excluded.turn_id AND runtime_id IS NOT NULL
+                       AND length(json_extract(model_messages.content_json,'$.text')) >
+                           length(json_extract(excluded.content_json,'$.text'))
+                 )",
                 params![
                     new_id(),
                     turn,
@@ -596,7 +622,8 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         }
         if role == "assistant" {
             tx.execute(
-                "UPDATE turns SET finished_at=?2,status=coalesce(status,'ok') WHERE id=?1",
+                "UPDATE turns SET finished_at=?2,status=coalesce(status,'ok')
+                 WHERE id=?1 AND runtime_id IS NULL",
                 params![turn, data.updated],
             )?;
         }
@@ -670,13 +697,33 @@ pub async fn import_legacy_history(
 
 #[tauri::command]
 pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
-    db.db().await?.read(|conn|{
-        let mut q=conn.prepare("SELECT c.client_id,c.title,c.updated_at,c.named,EXISTS(SELECT 1 FROM turns t
-            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user'),c.project_id
-            FROM conversations c WHERE c.client_id IS NOT NULL ORDER BY c.updated_at DESC,c.rowid")?;
-        let rows=q.query_map([],|r|Ok(Summary{project_id:r.get(5)?,id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }).await
+    db.db()
+        .await?
+        .read(|conn| {
+            let mut q = conn.prepare(
+                "SELECT c.client_id,c.title,c.updated_at,c.named,
+                    EXISTS(
+                        SELECT 1 FROM turns t
+                        JOIN display_messages m ON m.turn_id=t.id
+                        WHERE t.conversation_id=c.id AND m.role='user'
+                    ),c.project_id
+             FROM conversations c
+             WHERE c.client_id IS NOT NULL
+             ORDER BY c.updated_at DESC,c.rowid",
+            )?;
+            let rows = q.query_map([], |r| {
+                Ok(Summary {
+                    project_id: r.get(5)?,
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    updated: r.get(2)?,
+                    named: r.get(3)?,
+                    has_user: r.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
 }
 
 #[tauri::command]
@@ -685,8 +732,14 @@ pub async fn read_conversation(db: State<'_, Database>, id: String) -> Cmd<Vec<R
 }
 
 fn read_rows(conn: &Connection, id: &str) -> DbResult<Vec<Row>> {
-    let mut q=conn.prepare("SELECT m.client_id,t.client_id,m.content_json FROM conversations c
-        JOIN turns t ON t.conversation_id=c.id JOIN display_messages m ON m.turn_id=t.id WHERE c.client_id=? ORDER BY t.seq,m.rowid")?;
+    let mut q = conn.prepare(
+        "SELECT m.client_id,t.client_id,m.content_json
+         FROM conversations c
+         JOIN turns t ON t.conversation_id=c.id
+         JOIN display_messages m ON m.turn_id=t.id
+         WHERE c.client_id=?
+         ORDER BY t.seq,m.rowid",
+    )?;
     let mut rows = q.query([id])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
@@ -726,10 +779,22 @@ pub async fn rename_conversation(
     updated: i64,
 ) -> Cmd<()> {
     let key = id.clone();
-    db.db().await?.store.write(move |tx|{
-        if tx.execute("UPDATE conversations SET title=?,named=1,updated_at=max(updated_at,?) WHERE client_id=?",params![title,updated,key])?==0{return Err(invalid())}
-        Ok(())
-    }).await.map_err(|_|STORAGE_ERROR.to_string())?;
+    db.db()
+        .await?
+        .store
+        .write(move |tx| {
+            if tx.execute(
+                "UPDATE conversations SET title=?,named=1,updated_at=max(updated_at,?)
+             WHERE client_id=?",
+                params![title, updated, key],
+            )? == 0
+            {
+                return Err(invalid());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| STORAGE_ERROR.to_string())?;
     notify(&window, &id, "rename");
     Ok(())
 }
@@ -751,9 +816,17 @@ pub async fn delete_conversation(
 }
 
 fn load_file(conn: &Connection, dir: &Path, chat: &str, id: &str) -> DbResult<Option<FileData>> {
-    let file:Option<String>=conn.query_row("SELECT a.id FROM attachments a JOIN turns t ON a.turn_id=t.id
-        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind IN ('desktop_file','pdf') LIMIT 1",
-        params![chat,id],|r|r.get(0)).optional()?;
+    let file: Option<String> = conn
+        .query_row(
+            "SELECT a.id FROM attachments a
+         JOIN turns t ON a.turn_id=t.id
+         JOIN conversations c ON c.id=t.conversation_id
+         WHERE c.client_id=? AND a.client_id=? AND a.kind IN ('desktop_file','pdf')
+         LIMIT 1",
+            params![chat, id],
+            |r| r.get(0),
+        )
+        .optional()?;
     file.map(|id| {
         let file = fs::File::open(file_path(dir, &id)?)?;
         serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| invalid())
@@ -772,7 +845,13 @@ pub async fn read_attachment(
     let dir = db.files.clone();
     let (owner, key) = (chat.clone(), id.clone());
     let file = db
-        .read(move |conn| load_file(conn, &dir, &chat, &id))
+        .read(move |conn| {
+            let mut file = load_file(conn, &dir, &chat, &id)?;
+            if let Some(f) = file.as_mut().filter(|_| thumbnail != Some(true)) {
+                documents::preview(conn, &dir, &chat, &id, f)?;
+            }
+            Ok(file)
+        })
         .await?;
     if file.is_some() && thumbnail != Some(true) {
         storage::used_by(&db.store, owner, Some(key), None)

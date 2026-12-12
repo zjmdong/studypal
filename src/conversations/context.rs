@@ -60,6 +60,7 @@ pub(super) fn history(conn: &Connection, dir: &Path, id: &str) -> DbResult<Vec<A
             {
                 if let Some(key) = file["id"].as_str() {
                     if let Some(f) = load_file(conn, dir, id, key)? {
+                        let f = documents::for_history(conn, id, key, f)?;
                         attachments.push(Attachment {
                             name: f.name,
                             images: f.images,

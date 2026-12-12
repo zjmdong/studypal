@@ -211,7 +211,10 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 diag!("app", "quit");
                 app.state::<sensors::enrollment::Recordings>().stop();
-                tauri::async_runtime::block_on(app.state::<session::Sessions>().close());
+                tauri::async_runtime::block_on(async {
+                    app.state::<session::Sessions>().close().await;
+                    conversations::jobs::shutdown().await;
+                });
             }
         });
 }

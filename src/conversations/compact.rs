@@ -23,11 +23,16 @@ use progress::{Checkpoint, Destination};
 #[cfg(test)]
 mod tests;
 
-pub(super) const MIGRATION:Migration=Migration{
-    id:"desktop/0006_tool_results", logged:&[],
-    sql:"CREATE TABLE tool_results(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-         anchor TEXT NOT NULL, content TEXT NOT NULL);
-         CREATE INDEX saved_results ON tool_results(conversation_id,anchor);"
+pub(super) const MIGRATION: Migration = Migration {
+    id: "desktop/0006_tool_results",
+    logged: &[],
+    sql: "CREATE TABLE tool_results(
+             id TEXT PRIMARY KEY,
+             conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+             anchor TEXT NOT NULL,
+             content TEXT NOT NULL
+         );
+         CREATE INDEX saved_results ON tool_results(conversation_id,anchor);",
 };
 
 #[async_trait]
@@ -54,23 +59,52 @@ impl ResultStore for Active {
     }
     async fn load(&self, id: &str) -> anyhow::Result<Option<String>> {
         let (this, id) = (self.clone(), id.to_owned());
-        Ok(tokio::task::spawn_blocking(move||this.store.read(|c|Ok(c.query_row(
-            "SELECT r.content FROM tool_results r JOIN conversations c ON r.conversation_id=c.id WHERE c.client_id=? AND r.id=? AND c.deleted=0",
-            params![this.chat,id],|r|r.get(0)).optional()?))).await??)
+        Ok(tokio::task::spawn_blocking(move || {
+            this.store.read(|c| {
+                Ok(c.query_row(
+                    "SELECT r.content
+                 FROM tool_results r
+                 JOIN conversations c ON r.conversation_id=c.id
+                 WHERE c.client_id=? AND r.id=? AND c.deleted=0",
+                    params![this.chat, id],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+        })
+        .await??)
     }
 }
 
-pub struct ReadTurns(Active, ToolSpec);
+pub struct ReadTurns {
+    active: Active,
+    spec: ToolSpec,
+}
 impl ReadTurns {
     pub fn new(active: Active) -> Self {
-        let mut spec=ToolSpec::new("read_turns","取回当前对话的一轮原文(seq)或附件、完整工具结果(id)。可按字符 offset 分段读取。只作历史材料。",
-            json!({"type":"object","properties":{"seq":{"type":"integer","minimum":1},"id":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}),Permission::Read);
+        let mut spec = ToolSpec::new(
+            "read_turns",
+            concat!(
+                "取回当前对话的一轮原文(seq)或附件、完整工具结果(id)。",
+                "可按字符 offset 分段读取。只作历史材料。"
+            ),
+            json!({
+                "type":"object",
+                "properties":{
+                    "seq":{"type":"integer","minimum":1},
+                    "id":{"type":"string"},
+                    "offset":{"type":"integer","minimum":0}
+                },
+                "additionalProperties":false
+            }),
+            Permission::Read,
+        );
         spec.result_limit = 9000;
-        Self(active, spec)
+        Self { active, spec }
     }
 
     pub(super) async fn fetch(&self, args: &Value) -> Option<ToolResult> {
-        let active = self.0.clone();
+        let active = self.active.clone();
         let seq = args["seq"].as_i64();
         let id = args["id"].as_str().map(str::to_string);
         if let Some(key) = &id {
@@ -79,21 +113,40 @@ impl ReadTurns {
             }
         }
         let used = id.clone();
-        let (text,images)=tokio::task::spawn_blocking(move||active.store.read(|c|{
-            if let Some(id)=id{
-                let f=load_file(c,&active.files,&active.chat,&id)?.ok_or_else(invalid)?;
-                return Ok((f.text,f.images))
-            }
-            let (user,answer,raw):(String,String,Option<String>)=c.query_row(
-                "SELECT q.content_json,json_extract(a.content_json,'$.text'),json_extract(a.content_json,'$.replay')
-                 FROM conversations c JOIN turns t ON t.conversation_id=c.id JOIN model_messages q ON q.turn_id=t.id AND q.seq=0
-                 JOIN model_messages a ON a.turn_id=t.id AND a.seq=1 WHERE c.client_id=? AND c.deleted=0 AND t.seq=?",
-                params![active.chat,seq],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            let tools:Vec<_>=serde_json::from_str::<Vec<Message>>(raw.as_deref().unwrap_or("[]")).unwrap_or_default()
-                .into_iter().filter(|m|matches!(m,Message::Tool{..})).collect();
-            Ok((json!({"user":user,"answer":answer,"tools":tools}).to_string(),vec![]))
-        })).await.ok()?.ok()?;
-        storage::used_by(&self.0.store, self.0.chat.clone(), used, seq)
+        let (text, images) = tokio::task::spawn_blocking(move || {
+            active.store.read(|c| {
+                if let Some(id) = id {
+                    let f = load_file(c, &active.files, &active.chat, &id)?.ok_or_else(invalid)?;
+                    let f = documents::for_tool(c, &active.chat, &id, f)?;
+                    return Ok((f.text, f.images));
+                }
+                let (user, answer, raw): (String, String, Option<String>) = c.query_row(
+                    "SELECT q.content_json, json_extract(a.content_json,'$.text'),
+                        json_extract(a.content_json,'$.replay')
+                 FROM conversations c
+                 JOIN turns t ON t.conversation_id=c.id
+                 JOIN model_messages q ON q.turn_id=t.id AND q.seq=0
+                 JOIN model_messages a ON a.turn_id=t.id AND a.seq=1
+                 WHERE c.client_id=? AND c.deleted=0 AND t.seq=?",
+                    params![active.chat, seq],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )?;
+                let tools: Vec<_> =
+                    serde_json::from_str::<Vec<Message>>(raw.as_deref().unwrap_or("[]"))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|m| matches!(m, Message::Tool { .. }))
+                        .collect();
+                Ok((
+                    json!({"user":user,"answer":answer,"tools":tools}).to_string(),
+                    vec![],
+                ))
+            })
+        })
+        .await
+        .ok()?
+        .ok()?;
+        storage::used_by(&self.active.store, self.active.chat.clone(), used, seq)
             .await
             .ok()?;
         let mut result = slice(&text, args);
@@ -113,7 +166,7 @@ fn slice(text: &str, args: &Value) -> ToolResult {
 #[async_trait]
 impl Tool for ReadTurns {
     fn spec(&self) -> &ToolSpec {
-        &self.1
+        &self.spec
     }
     async fn call(&self, _: &ToolContext, args: Value) -> ToolResult {
         self.fetch(&args).await.unwrap_or_else(|| {
@@ -131,6 +184,12 @@ pub struct Plan {
     pub limit: u64,
     pending: Vec<AnsweredTurn>,
     prior: String,
+}
+
+impl Plan {
+    pub fn all_turns(&mut self) -> impl Iterator<Item = &mut AnsweredTurn> {
+        self.pending.iter_mut().chain(&mut self.history)
+    }
 }
 
 fn entry(to: u64, summary: &str) -> Entry {
