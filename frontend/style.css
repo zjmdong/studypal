@@ -1771,13 +1771,312 @@ md-outlined-text-field {
     transform: rotate(1turn);
   }
 }
-:root[data-motion="reduce"] :is(.spin, .flow circle, .slide-fill i) {
+/* Under the composer: usage and context of this chat. */
+#meter {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-height: 28px;
+  margin: 6px 8px 0;
+}
+#meter button {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: var(--sp-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#meter button:is(:hover, [aria-expanded="true"]) {
+  background: var(--sp-surface);
+  color: var(--sp-ink);
+}
+#meter button:focus-visible {
+  outline-offset: -1px;
+}
+.capsule {
+  display: block;
+  width: 32px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--sp-control-edge) 34%, var(--sp-bg));
+}
+.capsule i {
+  display: block;
+  height: 10px;
+  min-width: 10px;
+  border-radius: 5px;
+  background: var(--sp-brand);
+  transition:
+    width 500ms var(--sp-ease),
+    background-color 300ms;
+}
+#context-open.high .capsule i {
+  background: var(--sp-point);
+}
+.meter-panel {
+  width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.meter-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -6px -8px 0 0;
+}
+.meter-panel h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.meter-panel header md-icon-button {
+  --md-icon-button-state-layer-width: 32px;
+  --md-icon-button-state-layer-height: 32px;
+}
+.meter-panel header svg {
+  width: 17px;
+  height: 17px;
+}
+.meter-panel .big,
+.meter-panel .window {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.meter-panel .big {
+  margin: 12px 0 8px;
+}
+.meter-panel .big b {
+  font-size: 20px;
+  font-weight: 600;
+}
+.meter-panel .big span,
+.meter-panel .window {
+  color: var(--sp-secondary);
+}
+.meter-panel .window {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.bar-wrap {
+  position: relative;
+  padding-bottom: 20px;
+}
+.stack-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--sp-tint);
+}
+:root[data-theme="dark"] .stack-bar {
+  background: #3a3a3e;
+}
+.seg {
+  flex: none;
+  min-width: 2px;
+  height: 100%;
+}
+.bar-wrap .mark {
+  position: absolute;
+  top: -3px;
+  padding-top: 18px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--sp-secondary);
+  translate: -50%;
+  white-space: nowrap;
+}
+.bar-wrap .mark::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--sp-ink);
+}
+.part-history {
+  background: var(--part-history);
+}
+.part-summary {
+  background: var(--part-summary);
+}
+.part-memory {
+  background: var(--part-memory);
+}
+.part-scene {
+  background: var(--part-scene);
+}
+.part-input {
+  background: var(--part-input);
+}
+.part-system {
+  background: var(--part-system);
+}
+.part-tools {
+  background: var(--part-tools);
+}
+.part-free {
+  box-shadow: inset 0 0 0 1.5px var(--sp-control-edge);
+}
+.swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-inline-end: 9px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.meter-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.meter-panel :is(th, td) {
+  padding: 3px 0;
+  font-weight: 400;
+  text-align: end;
+}
+.meter-panel td,
+.meter-panel thead th {
+  padding-inline-start: 14px;
+  white-space: nowrap;
+}
+.meter-panel tbody th {
+  text-align: start;
+}
+.parts td:nth-child(2),
+.usage thead th,
+.usage .sub :is(th, td) {
+  color: var(--sp-secondary);
+}
+.parts td:last-child {
+  width: 58px;
+  font-weight: 600;
+}
+.parts .free :is(th, td) {
+  padding-top: 8px;
+}
+.usage thead th {
+  font-size: 12.5px;
+}
+.usage .sub :is(th, td) {
+  padding-top: 0;
+  font-size: 13px;
+}
+.usage tbody .sub th {
+  padding-inline-start: 14px;
+}
+.usage .cost :is(th, td) {
+  padding-top: 8px;
+  font-weight: 600;
+}
+.meter-panel table + .soft {
+  margin-top: 8px;
+}
+
+/* Older messages were summarized: one centred line across the chat. */
+.compact {
+  width: 100%;
+  margin: 10px 0 14px;
+}
+.compact-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  color: var(--sp-secondary);
+}
+.compact-head::before,
+.compact-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--sp-divider);
+}
+.compact-head::before {
+  margin-inline-end: 7px;
+}
+.compact-head::after {
+  margin-inline-start: 7px;
+}
+.compact-head:is(:hover, [aria-expanded="true"]),
+.compact[data-state="run"] .compact-head {
+  color: var(--sp-ink);
+}
+.compact-head:hover::before,
+.compact-head:hover::after {
+  background: var(--sp-control-edge);
+}
+.compact-head .ico {
+  overflow: visible;
+}
+.compact[data-state="run"] .ico {
+  color: var(--sp-brand);
+}
+.compact .step-body {
+  width: fit-content;
+  max-width: min(100%, 460px);
+  margin: 6px auto 0;
+}
+.leaf {
+  transform-origin: 12px 12px;
+  opacity: 0;
+}
+@keyframes leaf {
+  0% {
+    transform: skewY(0) scaleX(1);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  22% {
+    transform: skewY(-30deg) scaleX(0.72);
+  }
+  36% {
+    transform: skewY(0) scaleX(0.02);
+  }
+  50% {
+    transform: skewY(30deg) scaleX(-0.72);
+  }
+  68% {
+    transform: skewY(0) scaleX(-1);
+    opacity: 1;
+  }
+  76%,
+  100% {
+    transform: skewY(0) scaleX(-1);
+    opacity: 0;
+  }
+}
+.compact[data-state="run"] .leaf {
+  animation: leaf 1.8s linear infinite;
+}
+.compact[data-state="run"] .leaf:last-child {
+  animation-delay: 0.45s;
+}:root[data-motion="reduce"] :is(.spin, .flow circle, .slide-fill i, .leaf) {
   animation: none !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .spin,
   .flow circle,
-  .slide-fill i {
+  .slide-fill i,
+  .leaf {
     animation: none !important;
   }
 }

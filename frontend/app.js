@@ -605,6 +605,7 @@ function forgetChat(chatId) {
     cancelText();
     current = makeChat();
     models.load();
+    usage.load();
     id("prompt").value = "";
     clearDraft();
     status("");
@@ -635,6 +636,7 @@ async function switchChat(nextId) {
     status("");
     current = next;
     models.load();
+    usage.load();
     id("prompt").value = "";
     clearDraft();
   }
@@ -681,7 +683,9 @@ function renderMessages() {
     );
     desired.push(intro);
   }
-  for (const message of current.messages) {
+  for (const [index, message] of current.messages.entries()) {
+    const previous = current.messages[index - 1];
+    if (previous) desired.push(...usage.rowsAfter(previous, message));
     const cached = messageNodes.get(message);
     if (cached && cached.language === uiLanguage) {
       if (cached.body && cached.text !== message.text) {
@@ -732,6 +736,7 @@ function renderMessages() {
     messageResize.observe(row);
     desired.push(row);
   }
+  if (current.messages.length) desired.push(...usage.rowsAfter(current.messages.at(-1)));
   if (pending && !pending.message) {
     const p = document.createElement("p");
     p.className = "thinking-label";
@@ -851,6 +856,14 @@ function answerEvent(kind, d) {
     status(d.text);
     return;
   }
+  if (kind === "usage") {
+    usage.add(d);
+    return;
+  }
+  if (kind === "context") {
+    usage.setContext(d);
+    return;
+  }
   if (["reasoning", "reasoning_done", "tool_started", "tool_finished"].includes(kind)) {
     stepEvent(kind, d);
     return;
@@ -887,6 +900,7 @@ function finishTurn() {
     persist();
   }
   pending = null;
+  usage.finish();
   layout();
   renderMessages();
   const tag = session,
@@ -936,6 +950,7 @@ function stopAnswer() {
     textJob = 0;
   }
   resetTurn();
+  usage.finish(true);
   persist();
   status(live ? "已停止回答，可以继续提问" : "已停止回答");
   layout();
@@ -1162,7 +1177,9 @@ id("start-live").onclick = () =>
 id("end-live").onclick = () => endStudy();
 const updates = new AppUpdates(prefs);
 const models = new ModelPicker();
+const usage = new ChatUsage();
 models.load();
+usage.load();
 id("show-paper").onclick = () =>
   control("example").catch((err) => status(String(err)));
 id("live-note").onclick = () =>

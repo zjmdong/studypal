@@ -256,6 +256,11 @@ export async function thinkingChecks(evaluate, until, screenshot) {
     return out;
   })()`);
   console.log("read back", JSON.stringify(texts));
+  await wait("!id('usage-open').hidden && !id('context-open').hidden", "No saved usage");
+  const saved = await evaluate("({total:usage.total,context:usage.context,text:id('usage-open').textContent})");
+  console.log("usage", JSON.stringify(saved));
+  assert.ok(saved.total.input > 0 && saved.total.output > 0 && saved.context.used > 0);
+  assert.equal(saved.context.parts.reduce((n, p) => n + p.tokens, 0), saved.context.used);
   for (const t of texts.filter((t) => t.state === "done")) assert.equal(t.read, t.size);
   await screenshot("real-history");
   console.log("Real DeepSeek: four thinking levels, read_pdf, a missing page, stopping and reading the thinking back passed.");
