@@ -46,6 +46,7 @@ pub struct Question {
     pub id: u32,
     pub question: String,
     pub conversation_id: String,
+    pub anchor: String,
     pub speak: bool,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
@@ -62,7 +63,8 @@ pub async fn ask_text(
     if request.question.trim().is_empty() || request.question.chars().count() > 5000 {
         return Err("请输入 1 至 5000 字的问题".into());
     }
-    let client = Cloud::new(request.options).map_err(|e| e.to_string())?;
+    let mut client = Cloud::new(request.options).map_err(|e| e.to_string())?;
+    client.bind(db.bind(&request.conversation_id, request.anchor).await?);
     let history = db.history(&request.conversation_id).await?;
     let token = CancellationToken::new();
     {

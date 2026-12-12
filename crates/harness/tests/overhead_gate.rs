@@ -52,6 +52,7 @@ async fn the_harness_adds_at_most_20ms_before_the_request() {
     .unwrap();
     let history: Vec<AnsweredTurn> = (0..5)
         .map(|seq| AnsweredTurn {
+            replay: vec![],
             seq,
             page_id: 3,
             question: format!("第 {seq} 步为什么这样做？"),

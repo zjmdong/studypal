@@ -83,6 +83,7 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
             .into_iter()
             .enumerate()
             .map(|(i, Pair(question, answer, attachments))| AnsweredTurn {
+                replay: vec![],
                 seq: i as u64 + 1,
                 page_id: 0,
                 question,
@@ -179,6 +180,8 @@ fn estimates_and_response_usage_calibration() {
         100,
         Usage {
             input_tokens: 200,
+            reasoning: 0,
+            cache_miss: None,
             cached_tokens: 50,
             output_tokens: 10,
         },
@@ -204,6 +207,7 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     };
     let history: Vec<_> = (1..=3)
         .map(|seq| AnsweredTurn {
+            replay: vec![],
             seq,
             page_id: 0,
             question: "问题".into(),

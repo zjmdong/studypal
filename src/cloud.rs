@@ -134,6 +134,10 @@ impl Cloud {
         })
     }
 
+    pub fn bind(&mut self, turn: crate::conversations::turn::Active) {
+        self.options.turn = Some(turn);
+    }
+
     pub fn options(&self) -> &Options {
         &self.options
     }

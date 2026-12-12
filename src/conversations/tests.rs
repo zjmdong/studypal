@@ -263,3 +263,75 @@ async fn shared_history_keeps_visible_partial_answers_and_only_uploaded_photos()
         })
         .unwrap();
 }
+
+#[tokio::test]
+async fn reasoning_and_tool_groups_survive_caption_writes() {
+    use studypal_harness::llm::{Effort, Message, Reasoning, Usage};
+    use studypal_harness::{agent::events::TurnStatus, runtime::turn::TurnReport};
+    let (_dir, db) = database().await;
+    db.import(
+        vec![chat("a", json!([{"role":"user","text":"read"}]))],
+        vec![],
+    )
+    .await
+    .unwrap();
+    let anchor = db
+        .store
+        .read(|c| Ok(read_rows(c, "a")?[0].anchor.clone()))
+        .unwrap();
+    let active = turn::Active {
+        store: db.store.clone(),
+        chat: "a".into(),
+        anchor: anchor.clone(),
+        settings: turn::Settings {
+            model: "deepseek-flash".into(),
+            effort: Some(Effort::High),
+        },
+    };
+    let mut options = crate::options::Options {
+        turn: Some(active.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::tutor_turn::selection(&options).unwrap().reasoning,
+        Reasoning::Effort(Effort::High)
+    );
+    options.apis.chat.url = "https://example.invalid".into();
+    assert!(!crate::tutor_turn::selection(&options)
+        .unwrap()
+        .reasoning
+        .enabled());
+    let report = TurnReport {
+        turn_id: "stream".into(),
+        status: TurnStatus::Completed,
+        ledgers: vec![],
+        usage: Usage {
+            reasoning: 9,
+            ..Default::default()
+        },
+        messages: vec![Message::Assistant {
+            reasoning_content: "original".into(),
+            content: Some("answer".into()),
+            tool_calls: vec![],
+        }],
+    };
+    active.record(&report, "deepseek-flash", 17).await.unwrap();
+    db.save(serde_json::from_value(json!({"id":"a","title":"a","updated":43,"create":false,
+        "changes":[{"id":"answer","anchor":anchor,"message":{"role":"assistant","text":"visible"}}]})).unwrap()).await.unwrap();
+    db.store
+        .read(|c| {
+            let turns = context::history(c, &db.files, "a")?;
+            assert_eq!(turns[0].answer, "visible");
+            assert_eq!(turns[0].replay, report.messages);
+            assert_eq!(
+                c.query_row(
+                    "SELECT thinking_tokens FROM turns WHERE runtime_id='stream'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                9
+            );
+            Ok(())
+        })
+        .unwrap();
+}

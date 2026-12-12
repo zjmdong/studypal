@@ -65,10 +65,19 @@ pub fn selection(options: &Options) -> Result<Selection, String> {
     let chat = &options.apis.chat;
     let settings = ChatSettings {
         url: chat.url.clone(),
-        model: chat.model.clone(),
+        model: options
+            .turn
+            .as_ref()
+            .map(|t| t.settings.model.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| chat.model.clone()),
     };
-    select_for_settings(&settings, Purpose::Chat, tutor::capability().model)
-        .map_err(|e| tutor_error(&e))
+    let mut model = select_for_settings(&settings, Purpose::Chat, tutor::capability().model)
+        .map_err(|e| tutor_error(&e))?;
+    if let Some(turn) = &options.turn {
+        turn.apply(&mut model);
+    }
+    Ok(model)
 }
 
 fn tutor_error(error: &LlmError) -> String {
@@ -87,6 +96,7 @@ struct Bridge {
     cancel: CancellationToken,
     captions: Mutex<Captions>,
     first: OnceLock<u64>,
+    thinking: Mutex<u64>,
     error: Mutex<Option<String>>,
     turn: Arc<Mutex<String>>,
 }
@@ -104,6 +114,18 @@ impl EventSink for Bridge {
                 *self.turn.lock().unwrap_or_else(|p| p.into_inner()) = e.turn_id.clone();
                 if !self.cancel.is_cancelled() {
                     (self.notify)("stage", json!({"text": "正在思考"}));
+                }
+            }
+            TurnEvent::Reasoning { delta } if !self.cancel.is_cancelled() => {
+                (self.notify)("reasoning", json!({"turn_id":e.turn_id,"delta":delta}));
+            }
+            TurnEvent::ReasoningDone { ms, tokens } => {
+                *self.thinking.lock().unwrap() += ms;
+                if !self.cancel.is_cancelled() {
+                    (self.notify)(
+                        "reasoning_done",
+                        json!({"turn_id":e.turn_id,"ms":ms,"tokens":tokens}),
+                    );
                 }
             }
             TurnEvent::Sentence { display, .. } if !self.cancel.is_cancelled() => {
@@ -202,6 +224,7 @@ pub fn previous_turns(pairs: &[Previous]) -> Vec<AnsweredTurn> {
         .iter()
         .enumerate()
         .map(|(i, Previous(question, answer, files))| AnsweredTurn {
+            replay: vec![],
             seq: i as u64 + 1,
             page_id: 0,
             question: question.clone(),
@@ -257,6 +280,7 @@ pub async fn run(
         cancel: cancel.clone(),
         captions: Mutex::new(Captions::new()),
         first: OnceLock::new(),
+        thinking: Mutex::default(),
         error: Mutex::new(None),
         turn: turn.clone(),
     });
@@ -304,6 +328,10 @@ pub async fn run(
         for ledger in &report.ledgers {
             recorder.ledger(&report.turn_id, ledger);
         }
+    }
+    if let Some(turn) = &options.turn {
+        let ms = *bridge.thinking.lock().unwrap();
+        turn.record(&report, &selection.model.id, ms).await?;
     }
     let scene = input.scene;
     let photos = usize::from(scene.page.is_some())

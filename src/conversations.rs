@@ -35,6 +35,7 @@ const MIGRATION: Migration = Migration {
 };
 
 mod context;
+pub mod turn;
 pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 
 #[derive(Clone)]
@@ -273,6 +274,7 @@ impl HistoryDb {
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(MIGRATION);
         migrations.push(context::MIGRATION);
+        migrations.push(turn::MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -451,6 +453,8 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
             params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
+        tx.execute("UPDATE conversations SET chat_settings=(SELECT value_json FROM settings_kv WHERE key='chat.last')
+            WHERE client_id=? AND chat_settings IS NULL",[&data.id])?;
     }
     let chat: String = tx.query_row(
         "SELECT id FROM conversations WHERE client_id=?",
@@ -492,7 +496,7 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         }
         if role == "assistant" {
             tx.execute(
-                "UPDATE turns SET finished_at=?2,status='ok' WHERE id=?1",
+                "UPDATE turns SET finished_at=?2,status=coalesce(status,'ok') WHERE id=?1",
                 params![turn, data.updated],
             )?;
         }

@@ -36,12 +36,14 @@ impl Purpose {
 }
 
 /// One message of the conversation sent to the model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Message {
     System(String),
     User(Content),
     /// A reply. `content` is `None` only for a reply that is nothing but tool calls.
     Assistant {
+        #[serde(default)]
+        reasoning_content: String,
         content: Option<String>,
         tool_calls: Vec<ToolCall>,
     },
@@ -53,13 +55,13 @@ pub enum Message {
 }
 
 /// A user message: plain text, or text and pictures in order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Content {
     Text(String),
     Parts(Vec<Part>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Part {
     Text(String),
     /// A picture as a `data:` URL.
@@ -67,7 +69,7 @@ pub enum Part {
 }
 
 /// A complete tool call the model asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -99,11 +101,33 @@ pub enum ResponseFormat {
     JsonObject,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    High,
+    Max,
+}
+
+impl Reasoning {
+    pub fn enabled(self) -> bool {
+        matches!(self, Self::Effort(_) | Self::On)
+    }
+    pub fn output(self, ordinary: u32) -> u32 {
+        match self {
+            Self::Effort(Effort::Max) => 131_072,
+            Self::Effort(_) => 65_536,
+            _ => ordinary,
+        }
+    }
+}
+
 /// Whether the model should think before answering.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reasoning {
     Off,
     On,
+    Effort(Effort),
     /// Leave it to the service.
     #[default]
     Default,
@@ -156,7 +180,26 @@ impl ChatRequest {
         body.insert("model".into(), json!(self.model));
         body.insert(
             "messages".into(),
-            Value::Array(self.messages.iter().map(Message::to_json).collect()),
+            Value::Array(
+                self.messages
+                    .iter()
+                    .map(|message| {
+                        let mut value = message.to_json();
+                        if self.reasoning.enabled()
+                            && !self.tools.is_empty()
+                            && wire.reasoning == ReasoningField::Thinking
+                        {
+                            if let Message::Assistant {
+                                reasoning_content, ..
+                            } = message
+                            {
+                                value["reasoning_content"] = json!(reasoning_content);
+                            }
+                        }
+                        value
+                    })
+                    .collect(),
+            ),
         );
         body.insert("stream".into(), json!(true));
         if let Some(ResponseFormat::JsonObject) = self.response_format {
@@ -174,6 +217,7 @@ impl ChatRequest {
             let choice = match self.tool_choice {
                 ToolChoice::Auto => "auto",
                 ToolChoice::None => "none",
+                ToolChoice::Required if self.reasoning.enabled() => "auto",
                 ToolChoice::Required => "required",
             };
             body.insert("tool_choice".into(), json!(choice));
@@ -183,11 +227,14 @@ impl ChatRequest {
         }
         let switch = match self.reasoning {
             Reasoning::Off => Some(false),
-            Reasoning::On => Some(true),
+            Reasoning::On | Reasoning::Effort(_) => Some(true),
             Reasoning::Default => None,
         };
         match (wire.reasoning, switch) {
             (ReasoningField::Thinking, Some(on)) => {
+                if let Reasoning::Effort(level) = self.reasoning {
+                    body.insert("reasoning_effort".into(), json!(level));
+                }
                 let kind = if on { "enabled" } else { "disabled" };
                 body.insert("thinking".into(), json!({"type": kind}));
             }
@@ -222,6 +269,7 @@ impl Message {
             Message::Assistant {
                 content,
                 tool_calls,
+                ..
             } => {
                 let mut message = Map::new();
                 message.insert("role".into(), json!("assistant"));
@@ -249,6 +297,10 @@ pub struct Usage {
     /// Input tokens served from the provider's prompt cache. Part of `input_tokens`.
     pub cached_tokens: u32,
     pub output_tokens: u32,
+    #[serde(default)]
+    pub reasoning: u32,
+    #[serde(default)]
+    pub cache_miss: Option<u32>,
 }
 
 /// Why the model stopped.
@@ -277,6 +329,7 @@ impl FinishReason {
 /// One step of a streamed reply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamEvent {
+    Reasoning(String),
     /// More reply text.
     Text(String),
     /// A piece of a tool call. The id and name come once, usually in the first piece;

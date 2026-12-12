@@ -63,6 +63,7 @@ pub struct TurnReport {
     pub turn_id: String,
     pub status: TurnStatus,
     pub ledgers: Vec<Ledger>,
+    pub usage: Usage,
     /// Newly generated assistant and tool messages, including partial replies.
     pub messages: Vec<Message>,
 }
@@ -138,10 +139,6 @@ impl TurnSteps<'_> {
             purpose: cap.purpose_for(self.input.kind),
             max_context: cap.recipe.max_context,
         };
-        let mut built = ctx
-            .assemble_for(runner.selection, runner.estimator, cap.budget.output_tokens)
-            .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
-        self.ledgers.push(built.ledger);
         let allowed = if runner.selection.tools_with_json {
             cap.tools
                 .iter()
@@ -150,6 +147,15 @@ impl TurnSteps<'_> {
         } else {
             Vec::new()
         };
+        let mut built = ctx
+            .assemble_for(
+                runner.selection,
+                runner.estimator,
+                cap.budget.output_tokens,
+                !allowed.is_empty(),
+            )
+            .map_err(|e| LlmError::new(ErrorCode::Internal, e.to_string()))?;
+        self.ledgers.push(built.ledger);
         built.request.tools = allowed
             .iter()
             .map(|spec| crate::registry::schema::tool_schema(spec))
@@ -284,6 +290,7 @@ impl TurnRunner<'_> {
             status,
             messages: steps.messages.0,
             ledgers: steps.ledgers,
+            usage: steps.usage,
         }
     }
 }

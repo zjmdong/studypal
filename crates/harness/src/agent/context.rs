@@ -10,6 +10,7 @@ pub const ANSWER_TOKENS: u32 = 8192;
 
 pub struct AnsweredTurn {
     pub seq: u64,
+    pub replay: Vec<Message>,
     pub page_id: u64,
     pub question: String,
     pub answer: String,
@@ -21,6 +22,7 @@ impl AnsweredTurn {
     pub fn from_scene(seq: u64, question: String, answer: String, scene: &Scene) -> Self {
         Self {
             seq,
+            replay: vec![],
             page_id: scene.page_id,
             question,
             answer,
@@ -149,7 +151,7 @@ impl Context<'_> {
         selection: &Selection,
         est: &TokenEstimator,
     ) -> Result<Assembled, ContextError> {
-        self.assemble_for(selection, est, ANSWER_TOKENS)
+        self.assemble_for(selection, est, ANSWER_TOKENS, false)
     }
 
     pub(crate) fn assemble_for(
@@ -157,7 +159,9 @@ impl Context<'_> {
         selection: &Selection,
         est: &TokenEstimator,
         output_tokens: u32,
+        with_tools: bool,
     ) -> Result<Assembled, ContextError> {
+        let output_tokens = selection.reasoning.output(output_tokens);
         let window_limit = match selection.model.context_window {
             0 => self.max_context,
             known => known.saturating_sub(output_tokens),
@@ -200,18 +204,27 @@ impl Context<'_> {
             };
             let answer =
                 json!({"sentences":[{"display":turn.answer,"speech":turn.answer}]}).to_string();
-            turns.push(Group::new(
-                turn.seq.to_string(),
-                Some(turn.seq),
-                vec![
-                    Message::User(user),
-                    Message::Assistant {
-                        content: Some(answer),
-                        tool_calls: Vec::new(),
-                    },
-                ],
-                est,
-            ));
+            let mut group = vec![Message::User(user)];
+            if with_tools && !turn.replay.is_empty() {
+                for mut msg in turn.replay.clone() {
+                    if !selection.reasoning.enabled() {
+                        if let Message::Assistant {
+                            reasoning_content, ..
+                        } = &mut msg
+                        {
+                            reasoning_content.clear();
+                        }
+                    }
+                    group.push(msg);
+                }
+            } else {
+                group.push(Message::Assistant {
+                    content: Some(answer),
+                    tool_calls: vec![],
+                    reasoning_content: String::new(),
+                });
+            }
+            turns.push(Group::new(turn.seq.to_string(), Some(turn.seq), group, est));
         }
         // The lowest-priority end of each removable block is at its tail.
         turns.reverse();

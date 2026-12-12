@@ -243,6 +243,11 @@ impl ByokProvider {
     ) -> Result<ChatStream, LlmError> {
         let timing = TimingHandle::default();
         let now = Instant::now();
+        let timeout = if request.reasoning.enabled() && self.config.timeout == ANSWER_TIME {
+            Duration::from_secs(600)
+        } else {
+            self.config.timeout
+        };
         let mut session = Session {
             http: self.http.clone(),
             url: self.url.clone(),
@@ -252,7 +257,7 @@ impl ByokProvider {
             request,
             cancel,
             started_at: now,
-            deadline: now + self.config.timeout,
+            deadline: now + timeout,
             timing: timing.clone(),
             retries: 0,
             drop_limit: false,
@@ -438,7 +443,9 @@ impl Session {
                     if !self.output
                         && matches!(
                             event,
-                            StreamEvent::Text(_) | StreamEvent::ToolCallDelta { .. }
+                            StreamEvent::Reasoning(_)
+                                | StreamEvent::Text(_)
+                                | StreamEvent::ToolCallDelta { .. }
                         )
                     {
                         self.timing.update(|t| t.first_token = Some(elapsed));

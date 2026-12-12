@@ -55,9 +55,11 @@ fn done(finish: FinishReason) -> Result<StreamEvent, LlmError> {
     Ok(StreamEvent::Done { finish })
 }
 
-fn usage(input: u32, cached: u32, output: u32) -> Result<StreamEvent, LlmError> {
+fn usage(input: u32, cached: u32, output: u32, miss: u32) -> Result<StreamEvent, LlmError> {
     Ok(StreamEvent::Usage(Usage {
         input_tokens: input,
+        reasoning: 0,
+        cache_miss: Some(miss),
         cached_tokens: cached,
         output_tokens: output,
     }))
@@ -71,7 +73,7 @@ async fn plain_text_with_usage() {
         vec![
             text("{\"sentences\":[{\"display\":\"先看"),
             text("左边。\",\"speech\":\"先看左边。\"}]}"),
-            usage(5210, 4096, 38),
+            usage(5210, 4096, 38, 1114),
             done(FinishReason::Stop),
         ]
     );
@@ -119,6 +121,8 @@ async fn parallel_tool_calls_in_fragments() {
         vec![
             StreamEvent::Usage(Usage {
                 input_tokens: 812,
+                reasoning: 0,
+                cache_miss: None,
                 cached_tokens: 0,
                 output_tokens: 44
             }),
@@ -162,9 +166,15 @@ async fn unknown_fields_and_sse_extras_are_ignored() {
     assert_eq!(
         events,
         vec![
+            Ok(StreamEvent::Reasoning("想一想……".into())),
             text("好"),
             text("的。"),
-            usage(10, 0, 3),
+            Ok(StreamEvent::Usage(Usage {
+                input_tokens: 10,
+                output_tokens: 3,
+                reasoning: 2,
+                ..Default::default()
+            })),
             done(FinishReason::Stop)
         ]
     );
@@ -346,6 +356,7 @@ fn tools_tool_results_and_wire_options() {
             Message::System("规则".into()),
             Message::User(Content::Text("读一下".into())),
             Message::Assistant {
+                reasoning_content: String::new(),
                 content: None,
                 tool_calls: vec![ToolCall {
                     id: "call_a".into(),
