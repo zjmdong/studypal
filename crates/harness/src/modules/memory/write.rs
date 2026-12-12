@@ -2,7 +2,7 @@
 use super::{
     fts,
     retrieval::{search, Hit, Query},
-    vectors::{blob, cosine, decode, Index},
+    vectors::{blob, Index},
 };
 use crate::{
     agent::compact::{structured, Generation, Receipt},
@@ -121,28 +121,89 @@ pub fn history(tx: &Transaction<'_>, id: &str, reason: &str) -> rusqlite::Result
     )?;
     Ok(())
 }
-fn suppressed(tx: &Transaction<'_>, text: &str, vector: Option<&Vector>) -> rusqlite::Result<bool> {
-    let mut stmt = tx.prepare(
-        "SELECT text,embedding
-         FROM memory_items
-         WHERE status='deleted'",
-    )?;
+// Only a matching normalized text is a tombstone. E5 can put unrelated
+// study requests above 0.9, including changes from 95 to 100 points.
+fn suppressed(c: &Connection, fact: &Fact) -> rusqlite::Result<bool> {
+    let wanted = key(&fact.text);
+    let mut stmt = c.prepare("SELECT text FROM memory_items WHERE status='deleted'")?;
     let mut rows = stmt.query([])?;
-    let wanted = key(text);
     while let Some(r) = rows.next()? {
         if key(&r.get::<_, String>(0)?) == wanted {
             return Ok(true);
         }
-        if let Some(v) = vector {
-            if r.get::<_, Option<Vec<u8>>>(1)?
-                .and_then(|bytes| decode(&bytes))
-                .is_some_and(|old| cosine(&old, v) >= 0.9)
-            {
-                return Ok(true);
-            }
+    }
+    // Scope containment to actual remember calls from the cited turns. A
+    // similar note elsewhere must not block a new fact, even in the same chat.
+    // Include confirmations deleted before the background batch could run.
+    let mut stmt = c.prepare(
+        "SELECT m.text FROM memory_remembered r JOIN memory_items m ON m.id=r.item_id
+         WHERE r.turn_id IN (SELECT value FROM json_each(?))",
+    )?;
+    let mut rows = stmt.query([json!(fact.sources).to_string()])?;
+    while let Some(r) = rows.next()? {
+        let saved = key(&r.get::<_, String>(0)?);
+        if !saved.is_empty() && (saved.contains(&wanted) || wanted.contains(&saved)) {
+            return Ok(true);
         }
     }
     Ok(false)
+}
+
+// Verify the unmodified quote first. Only remove a request at its start,
+// never edit the fact's own punctuation, numbers, or internal spacing.
+pub fn without_request(text: &str) -> &str {
+    let rest = ["麻烦你", "麻烦", "请"]
+        .into_iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text)
+        .trim_start();
+    let rest = rest.strip_prefix("帮我").unwrap_or(rest).trim_start();
+    let english = rest
+        .get(..8)
+        .filter(|word| word.eq_ignore_ascii_case("remember"))
+        .map(|_| &rest[8..])
+        .filter(|s| !s.starts_with(|c: char| c.is_ascii_alphabetic()));
+    ["记住", "记一下", "记下"]
+        .into_iter()
+        .find_map(|p| rest.strip_prefix(p))
+        .or(english)
+        .map(|s| {
+            s.trim_start_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，')
+            })
+        })
+        .unwrap_or(text)
+}
+
+/// H-90 notes may still contain the whole request. Match these without
+/// rewriting old rows or changing their identity, history or embeddings.
+pub fn matching_active(
+    c: &Connection,
+    scope: &str,
+    text: &str,
+) -> rusqlite::Result<Option<String>> {
+    let wanted = key(text);
+    let mut stmt = c.prepare(
+        "SELECT id,text,type FROM memory_items
+         WHERE scope IN (?1,'global') AND status IN ('active','pinned')
+         AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+         ORDER BY scope=?1 DESC, status='pinned' DESC, id",
+    )?;
+    let mut rows = stmt.query(params![scope, now_ms()])?;
+    while let Some(r) = rows.next()? {
+        let old = r.get::<_, String>(1)?;
+        if key(&old) == wanted
+            || (r.get::<_, String>(2)? == "note" && key(without_request(&old)) == wanted)
+        {
+            return Ok(Some(r.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
+pub enum Remembered {
+    Created(String),
+    Existing(String),
 }
 
 pub struct Change {
@@ -154,14 +215,44 @@ pub struct Change {
 }
 
 impl Change {
-    /// Validate selected targets against their observed text again under the writer lock.
+    /// Only the explicit remember tool can opt in. A model-proposed operation
+    /// in background extraction cannot override the student's earlier deletion.
+    pub fn remember(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<Remembered>> {
+        let [turn] = self.fact.sources.as_slice() else {
+            return Ok(None);
+        };
+        let wanted = key(&self.fact.text);
+        if self.op != "ADD" || wanted.is_empty() || !enabled(tx)? {
+            return Ok(None);
+        }
+        let prior = matching_active(tx, &self.scope, &self.fact.text)?;
+        let result = if let Some(id) = prior {
+            Remembered::Existing(id)
+        } else if let Some(id) = self.write(tx)? {
+            Remembered::Created(id)
+        } else {
+            return Ok(None);
+        };
+        let (Remembered::Created(id) | Remembered::Existing(id)) = &result;
+        tx.execute(
+            "INSERT OR IGNORE INTO memory_remembered(turn_id,item_id) VALUES(?,?)",
+            params![turn, id],
+        )?;
+        Ok(Some(result))
+    }
+
     pub fn apply(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
+        if !enabled(tx)? || self.op == "SKIP" || suppressed(tx, &self.fact)? {
+            return Ok(None);
+        }
+        self.write(tx)
+    }
+
+    /// Validate selected targets against their observed text again under the writer lock.
+    fn write(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
         let f = &self.fact;
         let now = now_ms();
-        if !enabled(tx)?
-            || self.op == "SKIP"
-            || suppressed(tx, &f.text, self.embedding.as_ref().map(|e| &e.1))?
-        {
+        if f.sources.is_empty() {
             return Ok(None);
         }
         for id in &f.sources {
@@ -234,8 +325,9 @@ impl Change {
              FROM memory_items
              WHERE scope=?
              AND text=?
-             AND status IN ('active','pinned'))",
-            params![self.scope, f.text],
+             AND status IN ('active','pinned')
+             AND valid_from<=?3 AND (valid_to IS NULL OR valid_to>?3))",
+            params![self.scope, f.text, now],
             |r| r.get::<_, bool>(0),
         )? {
             return Ok(None);
@@ -354,6 +446,11 @@ impl Writer<'_> {
             }
             if !self.store.read(|c| Ok(enabled(c)?))? {
                 break;
+            }
+            // Avoid a paid decision when the tool already handled this turn.
+            // apply() checks again under the writer lock after the network call.
+            if self.store.read(|c| Ok(suppressed(c, &fact)?))? {
+                continue;
             }
             let hits = self.related(&fact.indexed())?;
             let answer = self
@@ -522,8 +619,88 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn same_turn_explicit_fact_blocks_overlapping_extraction_before_the_decision() {
+        let (_dir, store) = super::super::database();
+        let text = "我每周六上午复习 2 小时导数。";
+        store
+            .write(move |tx| {
+                seed(tx)?;
+                tx.execute(
+                    "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('u','c',2,1)",
+                    [],
+                )?;
+                let mut change = Change {
+                    fact: fact(text),
+                    scope: "project:p".into(),
+                    op: "ADD".into(),
+                    target: None,
+                    embedding: None,
+                };
+                let Some(Remembered::Created(id)) = change.remember(tx)? else {
+                    panic!("expected a new note")
+                };
+                tx.execute("UPDATE memory_items SET status='pinned' WHERE id=?", [&id])?;
+                assert!(
+                    matches!(change.remember(tx)?, Some(Remembered::Existing(same)) if same==id)
+                );
+                for overlapping in ["每周六上午复习2小时导数", "计划我每周六上午复习2小时导数"]
+                {
+                    change.fact.text = overlapping.into();
+                    assert!(change.apply(tx)?.is_none());
+                }
+                tx.execute("UPDATE memory_items SET status='deleted' WHERE id=?", [&id])?;
+                assert!(change.apply(tx)?.is_none());
+                change.fact.sources = vec!["u".into()];
+                assert!(!suppressed(tx, &change.fact)?);
+                change.fact.sources = vec!["t".into()];
+                tx.execute("UPDATE memory_items SET status='pinned' WHERE id=?", [&id])?;
+                change.fact.text = "英语单词本".into();
+                assert!(!suppressed(tx, &change.fact)?);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut proposed = fact("每周六上午复习2小时导数");
+        proposed.quote = text.into();
+        let src = [Source {
+            id: "t".into(),
+            text: format!("请记住：{text}"),
+        }];
+        assert!(proposed.valid(&src));
+        let extraction = json!({"facts":[proposed]}).to_string();
+        let fake = FakeProvider::with([Script::answer(&extraction)]);
+        let writer = Writer {
+            accounting: None,
+            provider: &fake,
+            store: &store,
+            project: "p",
+            index: &Index::default(),
+            cancel: &CancellationToken::new(),
+            model: "local",
+            encoder: None,
+        };
+        assert_eq!(writer.extract(&src).await.unwrap(), 0);
+        assert_eq!(fake.requests().len(), 1);
+        store
+            .read(|c| {
+                assert_eq!(
+                    c.query_row("SELECT count(*) FROM memory_items", [], |r| r
+                        .get::<_, i64>(0))?,
+                    1
+                );
+                assert_eq!(
+                    c.query_row("SELECT text FROM memory_items", [], |r| r
+                        .get::<_, String>(0))?,
+                    text
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
     #[test]
-    fn merge_edit_supersede_skip_and_deleted_synonyms() {
+    fn merge_edit_supersede_skip_and_normalized_deletions() {
         let (_dir, store) = super::super::database();
         store
             .write_blocking(|tx| {
@@ -575,8 +752,11 @@ mod tests {
                     [next],
                 )?;
                 change.op = "ADD".into();
-                change.fact.text = "英语复习".into();
+                change.fact.text = "改学 英语！".into();
                 assert!(change.apply(tx)?.is_none());
+                // Even a deliberately identical embedding cannot block different words.
+                change.fact.text = "英语复习".into();
+                assert!(change.apply(tx)?.is_some());
                 change.op = "SKIP".into();
                 assert!(change.apply(tx)?.is_none());
                 Ok(())

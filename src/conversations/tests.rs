@@ -520,11 +520,138 @@ async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding()
     for (question, quote) in [
         ("请记住：目标是100分", "目标是110分"),
         ("请记住语文", "！"),
+        ("请记住：", "请记住："),
+        ("请记住：我喜欢复习", "麻烦记下我喜欢复习"),
         ("不 要 记住：复习历史", "复习历史"),
     ] {
         let tool = &recall::tools(&active, question)[1];
         assert!(!tool.call(&ctx, json!({"text":quote})).await.is_ok());
     }
+}
+
+#[tokio::test]
+async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact() {
+    use studypal_harness::registry::tool::{MemoryResults, ToolContext};
+    let (_dir, db) = database().await;
+    db.import(vec![chat("test", json!([]))], vec![])
+        .await
+        .unwrap();
+    let mut active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        staging: db.staging.clone(),
+        vectors: db.vectors.clone(),
+        has_pdf: false,
+        revision: 0,
+        chat: "test".into(),
+        anchor: "seed".into(),
+        settings: Default::default(),
+    };
+    let ctx = ToolContext::new(
+        "test",
+        "1",
+        Arc::new(|_| {}),
+        Default::default(),
+        Arc::new(MemoryResults::default()),
+    );
+    let goal = "物理考到 95 分";
+    let tools = recall::tools(&active, "请记住：物理考到 95 分");
+    let first = tools[1].call(&ctx, json!({"text":goal})).await;
+    let old = first.card.unwrap().data["id"].clone();
+    let forget = recall::tools(&active, "请忘掉这个目标");
+    let removed = forget[2].call(&ctx, json!({"id":old})).await;
+    assert!(removed.is_ok());
+
+    for q in [
+        "记住：我晚上八点以后不学习",
+        "帮我记一下，物理考到 100 分",
+        "麻烦记下：物理考到 95 分",
+        "Remember, blue notebook",
+    ] {
+        active.anchor = new_id();
+        let r = recall::tools(&active, q)[1]
+            .call(&ctx, json!({"text":q}))
+            .await;
+        assert!(r.is_ok());
+        assert_ne!(r.card.unwrap().data["id"], old);
+    }
+    assert!(forget[2]
+        .undo(&ctx, &removed.undo_token.unwrap())
+        .await
+        .is_err());
+    db.store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at)
+             VALUES('legacy','请记住：我周末看书。','note','[1]',1,1,1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    active.anchor = new_id();
+    let existing = recall::tools(&active, "请记住：我周末看书。")[1]
+        .call(&ctx, json!({"text":"我周末看书"}))
+        .await;
+    assert_eq!(existing.content, "已经记着了：legacy");
+    assert!(existing.undo_token.is_none());
+    let mut id = Value::Null;
+    for (i, q) in [
+        "请记住：我每周六上午复习 2 小时导数。",
+        "记住，我每周六上午复习２小时导数",
+        "帮我记一下：我每周六上午复习 2 小时导数。",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        active.anchor = new_id();
+        let result = recall::tools(&active, q)[1]
+            .call(&ctx, json!({"text":q}))
+            .await;
+        assert!(result.is_ok());
+        let card = result.card.unwrap().data;
+        if i == 0 {
+            id = card["id"].clone();
+            assert!(result.undo_token.is_some());
+        } else {
+            assert_eq!(id, card["id"]);
+            assert_eq!(
+                result.content,
+                format!("已经记着了：{}", id.as_str().unwrap())
+            );
+            assert!(result.undo_token.is_none() && card.get("undo_token").is_none());
+        }
+    }
+    db.store
+        .read(|c| {
+            let mut stmt =
+                c.prepare("SELECT text FROM memory_items WHERE status='active' ORDER BY rowid")?;
+            let values = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(
+                values,
+                [
+                    "我晚上八点以后不学习",
+                    "物理考到 100 分",
+                    goal,
+                    "blue notebook",
+                    "请记住：我周末看书。",
+                    "我每周六上午复习 2 小时导数。"
+                ]
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM memory_remembered WHERE item_id=?",
+                    [id.as_str().unwrap()],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                3
+            );
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use studypal_harness::{
         fts,
         retrieval::{self, Hit, Query},
         vectors::decode,
-        write::{enabled, key, Change, Fact},
+        write::{enabled, key, matching_active, without_request, Change, Fact, Remembered},
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
 };
@@ -274,6 +274,8 @@ impl MemoryTool {
             "别记住",
             "别记下",
             "不要记下",
+            "别记一下",
+            "不要记一下",
             "不要忘",
             "别忘",
             "不要删除",
@@ -285,14 +287,16 @@ impl MemoryTool {
         .iter()
         .any(|w| question.contains(&key(w)));
         anyhow::ensure!(requested && !negated, "no explicit request");
-        let text = args["text"].as_str().unwrap_or_default().trim().to_string();
+        let text = args["text"].as_str().unwrap_or_default().trim();
         if save {
-            let quoted = key(&text);
+            let quoted = key(text);
             anyhow::ensure!(
                 text.chars().count() <= 120 && !quoted.is_empty() && question.contains(&quoted),
                 "not quoted"
-            )
+            );
         }
+        let text = without_request(text).to_owned();
+        anyhow::ensure!(!save || !key(&text).is_empty(), "empty fact");
         let vector = if save {
             tokio::task::spawn_blocking({
                 let text = text.clone();
@@ -356,13 +360,16 @@ impl MemoryTool {
                         scope: format!("project:{project}"),
                         embedding: vector,
                     };
-                    let id = change.apply(tx)?.ok_or_else(invalid)?;
+                    let id = match change.remember(tx)?.ok_or_else(invalid)? {
+                        Remembered::Created(id) => id,
+                        Remembered::Existing(id) => return Ok((id, String::new(), None)),
+                    };
                     let revision: i64 = tx.query_row(
                         "SELECT updated_at FROM memory_items WHERE id=?",
                         [&id],
                         |r| r.get(0),
                     )?;
-                    Ok((id, String::new(), revision))
+                    Ok((id, String::new(), Some(revision)))
                 } else {
                     let id = args["id"].as_str().ok_or_else(invalid)?;
                     let prior: String = tx.query_row(
@@ -376,10 +383,20 @@ impl MemoryTool {
                         params![now, id],
                     )?;
                     tx.execute("DELETE FROM memory_fts WHERE ref_id=?", [id])?;
-                    Ok((id.into(), prior, now))
+                    Ok((id.into(), prior, Some(now)))
                 }
             })
             .await?;
+        // Confirming an existing item is a no-op. In particular, do not issue
+        // an undo token that could delete an earlier turn's memory.
+        let Some(revision) = revision else {
+            let mut result = ToolResult::ok(format!("已经记着了：{id}"));
+            result.card = Some(Card {
+                kind: "memory".into(),
+                data: json!({"id":id,"action":op}),
+            });
+            return Ok(result);
+        };
         self.active
             .vectors
             .write()
@@ -434,6 +451,16 @@ impl Tool for MemoryTool {
                     }
                     return Ok(None);
                 }
+                // An explicit save after forgetting creates a different row.
+                // Do not let a stale undo create two effective copies.
+                let (scope, text): (String, String) = tx.query_row(
+                    "SELECT scope,text FROM memory_items WHERE id=? AND status='deleted'",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if matching_active(tx, &scope, without_request(&text))?.is_some() {
+                    return Err(invalid());
+                }
                 if tx.execute(
                     "UPDATE memory_items SET status=?,updated_at=?
                      WHERE id=? AND updated_at=? AND status='deleted'",
@@ -442,10 +469,10 @@ impl Tool for MemoryTool {
                 {
                     return Err(invalid());
                 }
-                let (text, bytes): (String, Option<Vec<u8>>) = tx.query_row(
-                    "SELECT text,embedding FROM memory_items WHERE id=?",
+                let bytes: Option<Vec<u8>> = tx.query_row(
+                    "SELECT embedding FROM memory_items WHERE id=?",
                     [&key],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| r.get(0),
                 )?;
                 fts::index(tx, "item", &key, &text)?;
                 Ok(bytes.as_deref().and_then(decode))
