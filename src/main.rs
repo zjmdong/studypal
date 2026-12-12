@@ -125,6 +125,8 @@ fn main() {
             conversations::storage::set_storage_limit,
             conversations::storage::storage_plan,
             conversations::storage::storage_clean,
+            conversations::memory_stats::memory_stats,
+            conversations::memory_stats::memory_points,
             conversations::board::memory_list,
             conversations::board::memory_update,
             conversations::board::memory_pin,

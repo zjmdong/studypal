@@ -261,7 +261,11 @@ impl MemoryTool {
         let vector = if save {
             tokio::task::spawn_blocking({
                 let text = text.clone();
+                let store = self.active.store.clone();
                 move || {
+                    if !store.read(|c| Ok(enabled(c)?)).ok()? {
+                        return None;
+                    }
                     let m = crate::embedding::current()?;
                     Some((
                         m.version().to_owned(),
