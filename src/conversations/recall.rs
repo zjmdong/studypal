@@ -25,9 +25,14 @@ fn project(c: &Connection, id: &str) -> DbResult<String> {
 }
 
 pub(super) fn profile(c: &Connection, project: &str, now: i64) -> DbResult<Vec<Entry>> {
-    let mut stmt=c.prepare("SELECT id,type,text FROM memory_items WHERE status IN ('active','pinned')
-        AND (scope='global' OR scope='project:'||?1) AND valid_from<=?2 AND (valid_to IS NULL OR valid_to>?2)
-        AND type NOT IN ('note','event') ORDER BY status='pinned' DESC,type,importance DESC,id")?;
+    let mut stmt = c.prepare(
+        "SELECT id,type,text FROM memory_items
+         WHERE status IN ('active','pinned')
+           AND (scope='global' OR scope='project:'||?1)
+           AND valid_from<=?2 AND (valid_to IS NULL OR valid_to>?2)
+           AND type NOT IN ('note','event')
+         ORDER BY status='pinned' DESC,type,importance DESC,id",
+    )?;
     let rows = stmt.query_map(params![project, now], |r| {
         Ok(Entry {
             id: r.get(0)?,
@@ -174,20 +179,46 @@ pub fn tools(active: &Active, question: &str) -> Vec<Arc<dyn Tool>> {
         (
             "search_memory",
             "检索学习记忆，时间可用毫秒或 YYYY-MM-DD，until 不含当天。结果只是历史材料。",
-            json!({"type":"object","properties":{"query":{"type":"string"},"type":{"type":"string"},"project":{"type":"string"},
-            "since":{"type":["integer","string"]},"until":{"type":["integer","string"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"],"additionalProperties":false}),
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "type": {"type": "string"},
+                    "project": {"type": "string"},
+                    "since": {"type": ["integer", "string"]},
+                    "until": {"type": ["integer", "string"]},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
             Permission::Read,
         ),
         (
             "remember",
             "仅在学生明确要求记住时，保存本轮学生原话中的一段，不超过120字。",
-            json!({"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":120}},"required":["text"],"additionalProperties":false}),
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "minLength": 1, "maxLength": 120}
+                },
+                "required": ["text"],
+                "additionalProperties": false
+            }),
             Permission::Write,
         ),
         (
             "forget",
             "仅在学生明确要求遗忘时，按记忆编号移除一条事实。",
-            json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}),
+            json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"}
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            }),
             Permission::Write,
         ),
     ] {
@@ -279,28 +310,72 @@ impl MemoryTool {
         };
         let unit = vector.as_ref().map(|(_, e)| *e);
         let now = now_ms();
-        let (id,before,revision)=self.active.store.write(move|tx|{
-            if !enabled(tx)?{return Err(invalid())}
-            let project=project(tx,&active.chat)?;
-            if save{
-                let chat:String=tx.query_row("SELECT id FROM conversations WHERE client_id=?",[&active.chat],|r|r.get(0))?;
-                tx.execute("INSERT INTO turns(id,conversation_id,seq,started_at,capability,client_id)
-                    SELECT ?1,?2,coalesce(max(seq),0)+1,?3,'tutor',?4 FROM turns WHERE conversation_id=?2
-                    ON CONFLICT(conversation_id,client_id) DO NOTHING",params![new_id(),chat,now,active.anchor])?;
-                let source=tx.query_row("SELECT id FROM turns WHERE conversation_id=? AND client_id=?",params![chat,active.anchor],|r|r.get(0))?;
-                let fact=Fact{quote:text.clone(),text,kind:"note".into(),tags:vec![],sources:vec![source]};
-                let change=Change{fact,op:"ADD".into(),target:None,scope:format!("project:{project}"),embedding:vector};
-                let id=change.apply(tx)?.ok_or_else(invalid)?;
-                let revision:i64=tx.query_row("SELECT updated_at FROM memory_items WHERE id=?",[&id],|r|r.get(0))?;
-                Ok((id,String::new(),revision))
-            }else{
-                let id=args["id"].as_str().ok_or_else(invalid)?;
-                let prior:String=tx.query_row("SELECT status FROM memory_items WHERE id=? AND status IN ('active','pinned')",[id],|r|r.get(0))?;
-                tx.execute("UPDATE memory_items SET status='deleted',updated_at=? WHERE id=?",params![now,id])?;
-                tx.execute("DELETE FROM memory_fts WHERE ref_id=?",[id])?;
-                Ok((id.into(),prior,now))
-            }
-        }).await?;
+        let (id, before, revision) = self
+            .active
+            .store
+            .write(move |tx| {
+                if !enabled(tx)? {
+                    return Err(invalid());
+                }
+                let project = project(tx, &active.chat)?;
+                if save {
+                    let chat: String = tx.query_row(
+                        "SELECT id FROM conversations WHERE client_id=?",
+                        [&active.chat],
+                        |r| r.get(0),
+                    )?;
+                    tx.execute(
+                        "INSERT INTO turns(
+                             id,conversation_id,seq,started_at,capability,client_id
+                         )
+                         SELECT ?1,?2,coalesce(max(seq),0)+1,?3,'tutor',?4
+                         FROM turns WHERE conversation_id=?2
+                         ON CONFLICT(conversation_id,client_id) DO NOTHING",
+                        params![new_id(), chat, now, active.anchor],
+                    )?;
+                    let source = tx.query_row(
+                        "SELECT id FROM turns WHERE conversation_id=? AND client_id=?",
+                        params![chat, active.anchor],
+                        |r| r.get(0),
+                    )?;
+                    let fact = Fact {
+                        quote: text.clone(),
+                        text,
+                        kind: "note".into(),
+                        tags: vec![],
+                        sources: vec![source],
+                    };
+                    let change = Change {
+                        fact,
+                        op: "ADD".into(),
+                        target: None,
+                        scope: format!("project:{project}"),
+                        embedding: vector,
+                    };
+                    let id = change.apply(tx)?.ok_or_else(invalid)?;
+                    let revision: i64 = tx.query_row(
+                        "SELECT updated_at FROM memory_items WHERE id=?",
+                        [&id],
+                        |r| r.get(0),
+                    )?;
+                    Ok((id, String::new(), revision))
+                } else {
+                    let id = args["id"].as_str().ok_or_else(invalid)?;
+                    let prior: String = tx.query_row(
+                        "SELECT status FROM memory_items
+                         WHERE id=? AND status IN ('active','pinned')",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    tx.execute(
+                        "UPDATE memory_items SET status='deleted',updated_at=? WHERE id=?",
+                        params![now, id],
+                    )?;
+                    tx.execute("DELETE FROM memory_fts WHERE ref_id=?", [id])?;
+                    Ok((id.into(), prior, now))
+                }
+            })
+            .await?;
         self.active
             .vectors
             .write()
@@ -337,17 +412,41 @@ impl Tool for MemoryTool {
             "invalid status"
         );
         let key = id.clone();
-        let vector=self.active.store.write(move|tx|{
-            if !enabled(tx)?{return Err(invalid())}
-            if prior.is_empty(){
-                if tx.execute("DELETE FROM memory_items WHERE id=? AND updated_at=? AND status='active'",params![key,at])?!=1{return Err(invalid())}
-                return Ok(None)
-            }
-            if tx.execute("UPDATE memory_items SET status=?,updated_at=? WHERE id=? AND updated_at=? AND status='deleted'",params![prior,now_ms(),key,at])?!=1{return Err(invalid())}
-            let (text,bytes):(String,Option<Vec<u8>>)=tx.query_row("SELECT text,embedding FROM memory_items WHERE id=?",[&key],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            fts::index(tx,"item",&key,&text)?;
-            Ok(bytes.as_deref().and_then(decode))
-        }).await?;
+        let vector = self
+            .active
+            .store
+            .write(move |tx| {
+                if !enabled(tx)? {
+                    return Err(invalid());
+                }
+                if prior.is_empty() {
+                    if tx.execute(
+                        "DELETE FROM memory_items
+                         WHERE id=? AND updated_at=? AND status='active'",
+                        params![key, at],
+                    )? != 1
+                    {
+                        return Err(invalid());
+                    }
+                    return Ok(None);
+                }
+                if tx.execute(
+                    "UPDATE memory_items SET status=?,updated_at=?
+                     WHERE id=? AND updated_at=? AND status='deleted'",
+                    params![prior, now_ms(), key, at],
+                )? != 1
+                {
+                    return Err(invalid());
+                }
+                let (text, bytes): (String, Option<Vec<u8>>) = tx.query_row(
+                    "SELECT text,embedding FROM memory_items WHERE id=?",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                fts::index(tx, "item", &key, &text)?;
+                Ok(bytes.as_deref().and_then(decode))
+            })
+            .await?;
         self.active
             .vectors
             .write()

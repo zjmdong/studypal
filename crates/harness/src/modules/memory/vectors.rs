@@ -56,7 +56,9 @@ impl Flat {
             "SELECT id, embedding FROM memory_items
              WHERE status IN ('active', 'pinned') AND embed_model = ?1
              UNION ALL
-             SELECT id, embedding FROM memory_episodes WHERE embed_model = ?1",
+             SELECT id, embedding
+             FROM memory_episodes
+             WHERE embed_model = ?1",
         )?;
         let mut rows = stmt.query([version])?;
         while let Some(row) = rows.next()? {
@@ -167,7 +169,19 @@ pub fn rebuild(store: &Store, index: &Index, model: &dyn Embedder) -> anyhow::Re
         if !store.read(|c| Ok(super::write::enabled(c)?))? {
             break;
         }
-        let mut v = model.encode(Input::Passage, &text)?;
+        // Keep the original JSON for the optimistic update below. The vector
+        // must encode the same plain text as the initial episode write.
+        let passage;
+        let input = if episode {
+            let Ok(summary) = serde_json::from_str::<super::episodes::Episode>(&text) else {
+                continue;
+            };
+            passage = summary.embedding_text();
+            &passage
+        } else {
+            &text
+        };
+        let mut v = model.encode(Input::Passage, input)?;
         normalize(&mut v)?;
         let version = version.to_string();
         let key = id.clone();
@@ -188,7 +202,9 @@ pub fn rebuild(store: &Store, index: &Index, model: &dyn Embedder) -> anyhow::Re
             Ok(Some(
                 episode
                     || tx.query_row(
-                        "SELECT status IN ('active','pinned') FROM memory_items WHERE id=?",
+                        "SELECT status IN ('active','pinned')
+                         FROM memory_items
+                         WHERE id=?",
                         [id],
                         |r| r.get(0),
                     )?,
@@ -246,11 +262,17 @@ mod tests {
     #[test]
     fn reloads_only_current_embeddings_and_refreshes_on_change() {
         let (_dir, store) = super::super::database();
-        store.write_blocking(|tx|{
-            tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at)
-                VALUES('one','代数','goal','[1]',1,1,1)",[])?;
-            Ok(())
-        }).unwrap();
+        store
+            .write_blocking(|tx| {
+                tx.execute(
+                    "INSERT INTO memory_items(id,text,type,sources,valid_from,
+                     created_at,updated_at)
+                     VALUES('one','代数','goal','[1]',1,1,1)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
         let index = Index::default();
         let toggle = |enabled: bool| {
             store

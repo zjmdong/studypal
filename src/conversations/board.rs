@@ -10,13 +10,19 @@ use serde_json::json;
 use studypal_harness::embedding::Input;
 
 fn items(c: &Connection, kind: Option<&str>, project: Option<&str>) -> DbResult<Vec<Value>> {
-    let mut stmt=c.prepare("SELECT json_object('id',id,'text',text,'type',type,'scope',scope,
-            'tags',json(tags),'sources',json(sources),'status',status,'pinned',json(CASE status WHEN 'pinned' THEN 'true' ELSE 'false' END),
-            'importance',importance,'confidence',confidence,'created_at',created_at,'updated_at',updated_at,
-            'last_used_at',last_used_at,'use_count',use_count)
-        FROM memory_items WHERE status IN ('active','pinned') AND valid_from<=?1 AND (valid_to IS NULL OR valid_to>?1)
-        AND (?2 IS NULL OR type=?2) AND (?3 IS NULL OR scope='project:'||?3)
-        ORDER BY status='pinned' DESC,updated_at DESC,id")?;
+    let mut stmt = c.prepare(
+        "SELECT json_object('id',id,'text',text,'type',type,'scope',scope,
+             'tags',json(tags),'sources',json(sources),'status',status,
+             'pinned',json(CASE status WHEN 'pinned' THEN 'true' ELSE 'false' END),
+             'importance',importance,'confidence',confidence,'created_at',created_at,
+             'updated_at',updated_at,
+             'last_used_at',last_used_at,'use_count',use_count)
+         FROM memory_items
+         WHERE status IN ('active','pinned') AND valid_from<=?1
+           AND (valid_to IS NULL OR valid_to>?1)
+           AND (?2 IS NULL OR type=?2) AND (?3 IS NULL OR scope='project:'||?3)
+         ORDER BY status='pinned' DESC,updated_at DESC,id",
+    )?;
     let mut rows = stmt.query(params![now_ms(), kind, project])?;
     let mut result = vec![];
     while let Some(row) = rows.next()? {
@@ -112,7 +118,7 @@ async fn edit(db: HistoryDb, id: String, op: Edit) -> Cmd<()> {
         .write(move |tx| {
             let tags: String = tx.query_row(
                 "SELECT tags FROM memory_items
-             WHERE id=? AND status IN ('active','pinned')",
+                 WHERE id=? AND status IN ('active','pinned')",
                 [&key],
                 |r| r.get(0),
             )?;
@@ -127,8 +133,8 @@ async fn edit(db: HistoryDb, id: String, op: Edit) -> Cmd<()> {
                         .unwrap_or_default();
                     tx.execute(
                         "UPDATE memory_items
-                     SET text=?,updated_at=?,embed_model=?,embedding=?
-                     WHERE id=?",
+                         SET text=?,updated_at=?,embed_model=?,embedding=?
+                         WHERE id=?",
                         params![text, now, version, bytes, key],
                     )?;
                     fts::index(tx, "item", &key, &format!("{text} {tags}"))?;
@@ -180,12 +186,16 @@ pub async fn memory_enabled(db: State<'_, Database>) -> Cmd<bool> {
 }
 
 fn skip_past(tx: &Transaction<'_>) -> DbResult<()> {
-    tx.execute("INSERT INTO settings_kv(key,value_json)
-        SELECT 'memory.cursor.'||conversation_id,CAST(max(seq) AS TEXT) FROM turns GROUP BY conversation_id
-        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",[])?;
+    tx.execute(
+        "INSERT INTO settings_kv(key,value_json)
+         SELECT 'memory.cursor.'||conversation_id,CAST(max(seq) AS TEXT)
+         FROM turns GROUP BY conversation_id
+         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+        [],
+    )?;
     tx.execute(
         "INSERT INTO settings_kv VALUES('memory.after',?)
-        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
         [now_ms().to_string()],
     )?;
     Ok(())
@@ -205,7 +215,7 @@ pub async fn set_memory_enabled(
             }
             tx.execute(
                 "INSERT INTO settings_kv VALUES('memory.enabled',?)
-            ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                 ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
                 [enabled.to_string()],
             )?;
             Ok(())
@@ -219,8 +229,10 @@ async fn clear(db: HistoryDb) -> Cmd<()> {
     db.store
         .write(|tx| {
             tx.execute_batch(
-                "DELETE FROM memory_fts; DELETE FROM memory_episodes; DELETE FROM memory_items;
-            DELETE FROM settings_kv WHERE key LIKE 'memory.cursor.%' OR key='memory.profile';",
+                "DELETE FROM memory_fts;
+                 DELETE FROM memory_episodes;
+                 DELETE FROM memory_items;
+                 DELETE FROM settings_kv WHERE key LIKE 'memory.cursor.%' OR key='memory.profile';",
             )?;
             skip_past(tx)
         })
@@ -273,15 +285,23 @@ pub async fn memory_export(db: State<'_, Database>, format: String) -> Cmd<Strin
 }
 
 fn sources(c: &Connection, id: &str) -> DbResult<Vec<Value>> {
-    let mut q=c.prepare("SELECT s.value,t.seq,t.client_id,c.client_id,c.title FROM memory_items m
-        JOIN json_each(m.sources) s LEFT JOIN turns t ON t.id=s.value LEFT JOIN conversations c ON c.id=t.conversation_id
-        WHERE m.id=? AND m.status IN ('active','pinned') ORDER BY s.key")?;
+    let mut q = c.prepare(
+        "SELECT s.value,t.seq,t.client_id,c.client_id,c.title
+         FROM memory_items m
+         JOIN json_each(m.sources) s
+         LEFT JOIN turns t ON t.id=s.value
+         LEFT JOIN conversations c ON c.id=t.conversation_id
+         WHERE m.id=? AND m.status IN ('active','pinned')
+         ORDER BY s.key",
+    )?;
     let rows = q.query_map([id], |r| {
-        Ok(
-            json!({"turn_id":r.get::<_,String>(0)?,"seq":r.get::<_,Option<i64>>(1)?,
-        "anchor":r.get::<_,Option<String>>(2)?,"conversation_id":r.get::<_,Option<String>>(3)?,
-        "conversation_title":r.get::<_,Option<String>>(4)?}),
-        )
+        Ok(json!({
+            "turn_id": r.get::<_,String>(0)?,
+            "seq": r.get::<_,Option<i64>>(1)?,
+            "anchor": r.get::<_,Option<String>>(2)?,
+            "conversation_id": r.get::<_,Option<String>>(3)?,
+            "conversation_title": r.get::<_,Option<String>>(4)?
+        }))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -302,15 +322,28 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        db.store.write(|tx|{
-            let p=default_project(tx)?;
-            tx.execute("INSERT INTO conversations(id,client_id,project_id,kind,created_at,updated_at) VALUES('c','chat',?,'text',0,0)",[p])?;
-            tx.execute_batch(r#"INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('t','c',1,0);
-                INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at) VALUES('m','复习数学','goal','["t"]',1,1,1);"#)?;
-            assert!(enabled(tx)?);
-            assert_eq!(sources(tx,"m")?[0]["conversation_id"],"chat");
-            Ok(())
-        }).await.unwrap();
+        db.store
+            .write(|tx| {
+                let p = default_project(tx)?;
+                tx.execute(
+                    "INSERT INTO conversations(
+                         id,client_id,project_id,kind,created_at,updated_at
+                     ) VALUES('c','chat',?,'text',0,0)",
+                    [p],
+                )?;
+                tx.execute_batch(
+                    r#"INSERT INTO turns(id,conversation_id,seq,started_at)
+                       VALUES('t','c',1,0);
+                       INSERT INTO memory_items(
+                           id,text,type,sources,valid_from,created_at,updated_at
+                       ) VALUES('m','复习数学','goal','["t"]',1,1,1);"#,
+                )?;
+                assert!(enabled(tx)?);
+                assert_eq!(sources(tx, "m")?[0]["conversation_id"], "chat");
+                Ok(())
+            })
+            .await
+            .unwrap();
         assert!(edit(db.clone(), "m".into(), Edit::Text("".into()))
             .await
             .is_err());

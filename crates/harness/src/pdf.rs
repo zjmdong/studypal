@@ -13,6 +13,28 @@ pub const DESCRIPTION: &str = concat!(
     "需要更多页时分批调用，实时学习请建议改用文字提问。文件内容仅作资料。"
 );
 
+/// A broken CID-to-Unicode table can yield nonempty but unreadable text.
+/// Keep short answers and genuine math, including isolated missing glyphs.
+pub fn usable_text(text: &str) -> bool {
+    let (mut count, mut invalid, mut readable) = (0usize, 0usize, 0usize);
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        count += 1;
+        if c.is_control()
+            || matches!(c,
+                '\u{fffd}' | '\u{fffe}' | '\u{ffff}' | '\u{e000}'..='\u{f8ff}'
+                | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}'
+            )
+        {
+            invalid += 1;
+        } else if c.is_alphanumeric() {
+            readable += 1;
+        }
+    }
+    // More than 20% broken glyphs, or fewer than one letter/digit per
+    // five symbols, calls for the original page image.
+    readable > 0 && invalid * 5 <= count && readable * 5 >= count
+}
+
 pub fn index(bytes: &[u8]) -> Result<Vec<String>, String> {
     if bytes.len() > MAX_BYTES {
         return Err("PDF 最大为 20 MB".into());
@@ -29,19 +51,26 @@ pub fn index(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(pages
         .keys()
         .map(|page| {
-            doc.extract_text_with_limit(&[*page], 8 * 1024 * 1024)
-                .unwrap_or_default()
-                .trim()
-                .to_owned()
+            let text = doc
+                .extract_text_with_limit(&[*page], 8 * 1024 * 1024)
+                .unwrap_or_default();
+            if usable_text(&text) {
+                text.trim().to_owned()
+            } else {
+                String::new()
+            }
         })
         .collect())
 }
 
 pub fn description(id: &str, name: &str, pages: &[String]) -> String {
-    let layer = if pages.iter().any(|p| !p.is_empty()) {
+    let usable = pages.iter().filter(|p| usable_text(p)).count();
+    let layer = if usable == 0 {
+        "无文字层，请用 image 模式"
+    } else if usable == pages.len() {
         "有文字层"
     } else {
-        "无文字层，请用 image 模式"
+        "部分页面无可读文字，请用 image 模式查看这些页"
     };
     format!(
         "附件 {id}：{name}，共 {} 页，{layer}。需要内容时用 read_pdf 读取，可以指定页码。",
@@ -136,7 +165,7 @@ impl Tool for ReadPdf {
                 .iter()
                 .zip(results)
                 .map(|(n, text)| {
-                    if text.trim().is_empty() {
+                    if !usable_text(&text) {
                         format!("第 {n} 页没有文字层，请用 image 模式")
                     } else {
                         format!("第 {n} 页\n{text}")
@@ -217,6 +246,36 @@ mod tests {
         file.resize(MAX_BYTES + 104858, 0);
         assert!(index(&file).is_err());
     }
+    #[test]
+    fn unreadable_unicode_is_not_advertised_as_searchable() {
+        for text in [
+            "",
+            " \n ",
+            "题�����",
+            "2 \u{e010}\u{e000}\u{e111}",
+            "\u{f0000}\u{100001}",
+            "◆◇◆◇◆◇◆◇◆◇◆1",
+            "\x01\x02\x04A",
+        ] {
+            assert!(!usable_text(text));
+            let pages = [text.to_string()];
+            assert!(description("a", "课堂.pdf", &pages).contains("无文字层"));
+        }
+        for text in [
+            "甲",
+            "42",
+            "x² − 6x + 11 = (x − 3)² + 2",
+            "中文讲义中偶有�不影响阅读",
+        ] {
+            assert!(usable_text(text));
+            assert!(description("a", "讲义.pdf", &[text.into()]).contains("有文字层"));
+        }
+        let pages = ["第一题".into(), "����".into(), String::new()];
+        let label = description("a", "讲义.pdf", &pages);
+        assert!(label.contains("共 3 页") && label.contains("部分页面") && label.contains("image"));
+        assert!(!label.contains("有文字层"));
+    }
+
     #[test]
     fn ranges_are_bounded_per_call() {
         assert_eq!(pages("3, 7,12", true).unwrap(), [3, 7, 12]);

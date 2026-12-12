@@ -23,14 +23,22 @@ fn peak(ms: i64) -> bool {
     // schedules for 2026/2027. Refresh when the next annual notice is published.
     let holiday = match t.year() {
         2026 => {
-            matches!(t.month()*100+t.day(),101..=103|215..=223|404..=406|501..=505|619..=621|925..=927|1001..=1007)
+            matches!(
+                t.month() * 100 + t.day(),
+                101..=103 | 215..=223 | 404..=406
+                    | 501..=505 | 619..=621 | 925..=927 | 1001..=1007
+            )
         }
         2027 => {
-            matches!(t.month()*100+t.day(),101..=103|205..=213|403..=405|501..=505|609|915|1001..=1007)
+            matches!(
+                t.month() * 100 + t.day(),
+                101..=103 | 205..=213 | 403..=405
+                    | 501..=505 | 609 | 915 | 1001..=1007
+            )
         }
         _ => false,
     };
-    !holiday && t.weekday().number_from_monday() <= 5 && matches!(t.hour(),1..=3|6..=9)
+    !holiday && t.weekday().number_from_monday() <= 5 && matches!(t.hour(), 1..=3 | 6..=9)
 }
 
 // Official DeepSeek Flash BYOK rates, verified 2026-12-11 on
@@ -75,18 +83,31 @@ impl Bill {
 }
 
 fn usage(c: &Connection, id: &str, en: bool) -> DbResult<Value> {
-    Ok(c.query_row("SELECT sum(input_tokens),sum(cached_tokens),sum(output_tokens),sum(thinking_tokens),
-        count(input_tokens),sum(cost_cny),sum(cost_usd),count(cost_cny)
-        FROM turns t JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND input_tokens IS NOT NULL",[id],|r|{
-        let count=r.get::<_,i64>(4)?;
-        if count==0{return Ok(Value::Null)}
-        let mut v=json!({"input":r.get::<_,i64>(0)?,"cache_hit":r.get::<_,i64>(1)?,
-            "output":r.get::<_,i64>(2)?,"reasoning":r.get::<_,i64>(3)?,"turns":count});
-        if r.get::<_,i64>(7)?==count{
-            v["cost"]=cost([r.get(5)?,r.get(6)?],en);
-        }
-        Ok(v)
-    })?)
+    Ok(c.query_row(
+        "SELECT sum(input_tokens),sum(cached_tokens),sum(output_tokens),
+             sum(thinking_tokens), count(input_tokens),sum(cost_cny),sum(cost_usd),count(cost_cny)
+         FROM turns t
+         JOIN conversations c ON c.id=t.conversation_id
+         WHERE c.client_id=? AND input_tokens IS NOT NULL",
+        [id],
+        |r| {
+            let count = r.get::<_, i64>(4)?;
+            if count == 0 {
+                return Ok(Value::Null);
+            }
+            let mut v = json!({
+                "input": r.get::<_,i64>(0)?,
+                "cache_hit": r.get::<_,i64>(1)?,
+                "output": r.get::<_,i64>(2)?,
+                "reasoning": r.get::<_,i64>(3)?,
+                "turns": count
+            });
+            if r.get::<_, i64>(7)? == count {
+                v["cost"] = cost([r.get(5)?, r.get(6)?], en);
+            }
+            Ok(v)
+        },
+    )?)
 }
 
 #[tauri::command]
@@ -102,15 +123,38 @@ pub async fn conversation_usage(
 }
 #[tauri::command]
 pub async fn conversation_context(db: State<'_, Database>, id: String) -> Cmd<Value> {
-    db.db().await?.read(move|c|{
-        let row:Option<String>=c.query_row("SELECT context_json FROM turns t JOIN conversations c ON c.id=t.conversation_id
-            WHERE c.client_id=? AND context_json IS NOT NULL ORDER BY seq DESC LIMIT 1",[&id],|r|r.get(0)).optional()?;
-        match row{
-            Some(v)=>serde_json::from_str(&v).map_err(|_|invalid()),
-            None=>Ok(json!({"conversation_id":id,"used":0,"limit":256000,"window":0,"compact_at":179200,
-                "parts":(["system","tools","memory","summary","history","scene","input"].map(|key|json!({"key":key,"tokens":0}))) }))
-        }
-    }).await
+    db.db()
+        .await?
+        .read(move |c| {
+            let row: Option<String> = c
+                .query_row(
+                    "SELECT context_json FROM turns t
+                     JOIN conversations c ON c.id=t.conversation_id
+                     WHERE c.client_id=? AND context_json IS NOT NULL
+                     ORDER BY seq DESC LIMIT 1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match row {
+                Some(v) => serde_json::from_str(&v).map_err(|_| invalid()),
+                None => {
+                    let parts = [
+                        "system", "tools", "memory", "summary", "history", "scene", "input",
+                    ]
+                    .map(|key| json!({"key":key,"tokens":0}));
+                    Ok(json!({
+                        "conversation_id": id,
+                        "used": 0,
+                        "limit": 256000,
+                        "window": 0,
+                        "compact_at": 179200,
+                        "parts": parts
+                    }))
+                }
+            }
+        })
+        .await
 }
 #[tauri::command]
 pub async fn conversation_settings(db: State<'_, Database>, id: String) -> Cmd<turn::Settings> {
@@ -150,10 +194,17 @@ pub fn chat_models(url: Option<String>, model: Option<String>) -> Cmd<Vec<Value>
     if selection.provider == Some(ProviderId::DeepSeek) && ids[0] != DEFAULT_MODEL {
         ids.push(DEFAULT_MODEL);
     }
-    Ok(ids.into_iter().map(|id|{
-        let flash=selection.provider==Some(ProviderId::DeepSeek)&&id==DEFAULT_MODEL;
-        json!({"id":id,"name":id,"image":id!="deepseek-v4-pro","thinking":if flash{vec!["none","low","high","max"]}else{vec![]}})
-    }).collect())
+    Ok(ids
+        .into_iter()
+        .map(|id| {
+            let flash = selection.provider == Some(ProviderId::DeepSeek) && id == DEFAULT_MODEL;
+            json!({
+                "id": id, "name": id,
+                "image": id != "deepseek-v4-pro",
+                "thinking": if flash { vec!["none","low","high","max"] } else { vec![] }
+            })
+        })
+        .collect())
 }
 
 #[cfg(test)]

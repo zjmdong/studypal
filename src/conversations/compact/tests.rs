@@ -64,6 +64,7 @@ async fn seed(dir: &TempDir) -> Active {
     Active {
         store: db.store,
         files: db.files,
+        staging: db.staging,
         vectors: db.vectors,
         has_pdf: false,
         revision: 0,
@@ -99,18 +100,20 @@ fn answer() -> Script {
 }
 
 #[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<Value>>>);
+struct Events {
+    entries: Arc<Mutex<Vec<Value>>>,
+}
 
 impl Events {
     fn notify(&self) -> Notify {
         let log = self.clone();
         Arc::new(move |name, payload| {
             assert!(matches!(name, "compaction" | "compaction_context"));
-            log.0.lock().unwrap().push(payload);
+            log.entries.lock().unwrap().push(payload);
         })
     }
     fn check(&self, trigger: &str, success: bool) {
-        let e = self.0.lock().unwrap();
+        let e = self.entries.lock().unwrap();
         assert_eq!(e.len(), if success { 3 } else { 2 });
         assert_eq!(e[0]["state"], "started");
         assert_eq!(e[0]["trigger"], trigger);
@@ -155,7 +158,7 @@ async fn summary_before_send_and_in_background_refresh_context_and_survive_resta
         if trigger == "background" {
             assert!(plan.outcome.is_none());
             assert!(context.total() * 10 >= plan.limit * 7);
-            assert!(log.0.lock().unwrap().is_empty());
+            assert!(log.entries.lock().unwrap().is_empty());
             Reporter {
                 active: &active,
                 provider: &fake,
@@ -167,7 +170,7 @@ async fn summary_before_send_and_in_background_refresh_context_and_survive_resta
             .await;
         } else {
             assert!(!plan.outcome.unwrap().1);
-            assert_eq!(log.0.lock().unwrap()[2], context.snapshot("c"));
+            assert_eq!(log.entries.lock().unwrap()[2], context.snapshot("c"));
         }
         log.check(trigger, true);
         let anchor = active.anchor.clone();
@@ -177,7 +180,7 @@ async fn summary_before_send_and_in_background_refresh_context_and_survive_resta
             .store
             .read(|c| {
                 let saved = progress::completed(c, "c")?;
-                let events = log.0.lock().unwrap();
+                let events = log.entries.lock().unwrap();
                 assert_eq!(saved.len(), 1);
                 assert_eq!(saved[0]["after_turn"], anchor);
                 assert_eq!(saved[0]["id"], events[0]["id"]);
@@ -209,7 +212,7 @@ async fn abort_or_cancel_during_summary_always_closes_the_notice() {
             tokio::select! {
                 _ = &mut future => panic!("unexpected completion"),
                 _ = async {
-                    while log.0.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+                    while log.entries.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
                 } => {}
             }
             if !abort {
@@ -244,7 +247,7 @@ async fn failed_summary_and_omission_replay_only_completed_events() {
         log.notify(),
     )
     .await;
-    assert!(log.0.lock().unwrap().is_empty());
+    assert!(log.entries.lock().unwrap().is_empty());
     preflight(&active, &fake, &sel, &history, 3000, &cancel, log.notify()).await;
     log.check("before_send", false);
     let after = ledger(&sel, &ExtraBlocks::default(), &history[10..]).unwrap();

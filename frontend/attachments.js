@@ -40,7 +40,6 @@ async function prepareFile(file) {
   if (/\.pdf$/i.test(file.name)) {
     if (file.size > 20 * 1024 * 1024) throw Error("PDF 最大为 20 MB");
     return invoke("prepare_pdf", { name: file.name, chat: current.id,
-      url: cloudOptions(prefs, settings.keys).apis.chat.url || "",
       data: (await toDataURL(file)).split(",")[1],
     });
   }
@@ -112,7 +111,9 @@ function viewFile(item) {
   }
   if (item.text) {
     const pre = document.createElement("pre");
-    pre.textContent = item.text;
+    pre.textContent = /\.pdf$/i.test(item.name) && item.text.startsWith("本地 PDF 附件编号 ")
+      ? tr("PDF 已就绪，发送后可预览")
+      : item.text;
     content.append(pre);
   }
   dialog.show();

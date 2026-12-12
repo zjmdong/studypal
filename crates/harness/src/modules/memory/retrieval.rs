@@ -207,7 +207,12 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
 }
 
 pub fn used(tx: &Transaction<'_>, ids: &[String], now: i64) -> rusqlite::Result<()> {
-    let mut stmt=tx.prepare("UPDATE memory_items SET use_count=use_count+1,last_used_at=? WHERE id=? AND status IN ('active','pinned')")?;
+    let mut stmt = tx.prepare(
+        "UPDATE memory_items
+         SET use_count=use_count+1,last_used_at=?
+         WHERE id=?
+         AND status IN ('active','pinned')",
+    )?;
     for id in ids {
         stmt.execute(params![now, id])?;
     }
@@ -252,20 +257,46 @@ mod tests {
     #[test]
     fn duplicate_vectors_keep_the_recent_project_match() {
         let (_dir, store) = super::super::database();
-        store.write_blocking(|tx|{
-            let now=200*86_400_000_i64;
-            let mut index=Flat::default();
-            for (id,project,at) in [("a","q",now),("b","p",1),("c","p",now)]{
-                let v=[1.;DIM];index.upsert(id.into(),Some(v));
-                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,embedding,scope)
-                   VALUES(?1,?1,'event','[1]',1,?3,?3,?4,'project:'||?2)",params![id,project,at,blob(&v)])?;
-            }
-            let q=Query{now,project:"p",vector:Some(&[1.;DIM]),budget:512,limit:5,..Default::default()};
-            let hits=search(tx,&index,&q)?;
-            assert_eq!(hits.len(),1);assert_eq!(hits[0].id,"c");
-            assert_eq!(search(tx,&index,&Query{until:Some(now),..q})?[0].id,"b");
-            Ok(())
-        }).unwrap();
+        store
+            .write_blocking(|tx| {
+                let now = 200 * 86_400_000_i64;
+                let mut index = Flat::default();
+                for (id, project, at) in [("a", "q", now), ("b", "p", 1), ("c", "p", now)] {
+                    let v = [1.; DIM];
+                    index.upsert(id.into(), Some(v));
+                    tx.execute(
+                        "INSERT INTO memory_items(id,text,type,sources,valid_from,
+                         created_at,updated_at,embedding,scope)
+                         VALUES(?1,?1,'event','[1]',1,?3,?3,?4,'project:'||?2)",
+                        params![id, project, at, blob(&v)],
+                    )?;
+                }
+                let q = Query {
+                    now,
+                    project: "p",
+                    vector: Some(&[1.; DIM]),
+                    budget: 512,
+                    limit: 5,
+                    ..Default::default()
+                };
+                let hits = search(tx, &index, &q)?;
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].id, "c");
+                assert_eq!(
+                    search(
+                        tx,
+                        &index,
+                        &Query {
+                            until: Some(now),
+                            ..q
+                        }
+                    )?[0]
+                        .id,
+                    "b"
+                );
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
@@ -278,33 +309,86 @@ mod tests {
         );
         assert_eq!(compose("q", "s", &["a", "b", "c"]), "q\ns\nc\nb");
         let (_dir, store) = super::super::database();
-        store.write_blocking(move|tx|{
-            let mut index=Flat::default();
-            let words=["因式分解","英语听力","三角函数","光合作用","化学方程式","机械能","编程","分式","古诗","概率"];
-            for (i,text) in words.iter().enumerate(){
-                let mut v=[0.;DIM];v[i]=1.;
-                let id=i.to_string();index.upsert(id.clone(),Some(v));
-                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,embedding,scope)
-                   VALUES(?1,?2,'note','[1]',1,?3,?3,?4,'project:p')",params![id,text,now-1000,blob(&v)])?;
-                fts::index(tx,"item",&id,text)?;
-            }
-            let mut found=0;
-            for (i,text) in words.iter().enumerate(){
-                let mut v=[0.;DIM];v[i]=1.;
-                let q=Query{text,now,vector:Some(&v),project:"p",limit:5,budget:1024,..Default::default()};
-                let hits=search(tx,&index,&q)?;
-                found+=usize::from(hits.iter().any(|h|h.id==i.to_string()));
-                assert!(hits[0].line(now).contains("笔记"));
-                used(tx,&[hits[0].id.clone()],now)?;
-                assert!(search(tx,&index,&Query{kind:Some("goal"),..q})?.is_empty());
-            }
-            println!("fixed-vector smoke Recall@5={found}/10");assert!(found>=9);
-            tx.execute_batch("UPDATE memory_items SET status='pinned' WHERE id='0';
-                UPDATE memory_items SET status='deleted' WHERE id='1';")?;
-            let hits=search(tx,&index,&Query{now,text:"英语听力",limit:0,..Default::default()})?;
-            assert_eq!(hits.len(),1);assert_eq!(hits[0].id,"0");
-            assert_eq!(tx.query_row("SELECT sum(use_count) FROM memory_items",[],|r|r.get::<_,i64>(0))?,10);
-            Ok(())
-        }).unwrap();
+        store
+            .write_blocking(move |tx| {
+                let mut index = Flat::default();
+                let words = [
+                    "因式分解",
+                    "英语听力",
+                    "三角函数",
+                    "光合作用",
+                    "化学方程式",
+                    "机械能",
+                    "编程",
+                    "分式",
+                    "古诗",
+                    "概率",
+                ];
+                for (i, text) in words.iter().enumerate() {
+                    let mut v = [0.; DIM];
+                    v[i] = 1.;
+                    let id = i.to_string();
+                    index.upsert(id.clone(), Some(v));
+                    tx.execute(
+                        "INSERT INTO memory_items(id,text,type,sources,valid_from,
+                         created_at,updated_at,embedding,scope)
+                         VALUES(?1,?2,'note','[1]',1,?3,?3,?4,'project:p')",
+                        params![id, text, now - 1000, blob(&v)],
+                    )?;
+                    fts::index(tx, "item", &id, text)?;
+                }
+                let mut found = 0;
+                for (i, text) in words.iter().enumerate() {
+                    let mut v = [0.; DIM];
+                    v[i] = 1.;
+                    let q = Query {
+                        text,
+                        now,
+                        vector: Some(&v),
+                        project: "p",
+                        limit: 5,
+                        budget: 1024,
+                        ..Default::default()
+                    };
+                    let hits = search(tx, &index, &q)?;
+                    found += usize::from(hits.iter().any(|h| h.id == i.to_string()));
+                    assert!(hits[0].line(now).contains("笔记"));
+                    used(tx, &[hits[0].id.clone()], now)?;
+                    assert!(search(
+                        tx,
+                        &index,
+                        &Query {
+                            kind: Some("goal"),
+                            ..q
+                        }
+                    )?
+                    .is_empty());
+                }
+                println!("fixed-vector smoke Recall@5={found}/10");
+                assert!(found >= 9);
+                tx.execute_batch(
+                    "UPDATE memory_items SET status='pinned' WHERE id='0';
+                     UPDATE memory_items SET status='deleted' WHERE id='1';",
+                )?;
+                let hits = search(
+                    tx,
+                    &index,
+                    &Query {
+                        now,
+                        text: "英语听力",
+                        limit: 0,
+                        ..Default::default()
+                    },
+                )?;
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].id, "0");
+                assert_eq!(
+                    tx.query_row("SELECT sum(use_count) FROM memory_items", [], |r| r
+                        .get::<_, i64>(0))?,
+                    10
+                );
+                Ok(())
+            })
+            .unwrap();
     }
 }

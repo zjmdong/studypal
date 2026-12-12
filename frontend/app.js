@@ -616,10 +616,12 @@ async function switchChat(nextId) {
       if (visit !== navigation || !chats.has(nextId)) return;
     }
     const finishedChat = current.id;
-    historyWork(() => invoke("memory_finish", { id: finishedChat })).catch(() => {});
     deferredRefresh.delete(current.id);
     endStudy();
     cancelText();
+    // Both New Chat and a history selection come here. Queue the finish
+    // signal after endStudy has queued its final save for the old chat.
+    historyWork(() => invoke("memory_finish", { id: finishedChat })).catch(() => {});
     status("");
     current = next;
     id("prompt").value = "";
