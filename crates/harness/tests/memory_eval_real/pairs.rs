@@ -1,0 +1,223 @@
+//! Paired, isolated trials of the shipped tool and deferred writer. The model
+//! sees student text and ordinary history, never the expected operation or IDs
+//! identifying which item should change. Record only synthetic memory traffic.
+use super::*;
+use futures_util::StreamExt;
+use studypal_harness::{
+    embedding::Input,
+    llm::{Catalog, ChatRequest, EventStream, LlmError, Purpose, StreamEvent},
+    modules::memory::write::{Change, Fact},
+    store::now_ms,
+};
+
+#[derive(Default)]
+struct TraceRows(Vec<(Value, String)>);
+pub(super) struct Trace<'a> {
+    inner: &'a dyn Provider,
+    rows: Arc<Mutex<TraceRows>>,
+}
+impl<'a> Trace<'a> {
+    pub(super) fn new(inner: &'a dyn Provider) -> Self {
+        Self {
+            inner,
+            rows: Default::default(),
+        }
+    }
+    pub(super) fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut self.rows.lock().unwrap().0)
+            .into_iter()
+            .map(|(input, output)| {
+                let reply = serde_json::from_str::<Value>(&output).ok();
+                json!({"input":input,"output":reply})
+            })
+            .collect()
+    }
+}
+#[async_trait::async_trait]
+impl Provider for Trace<'_> {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+    async fn catalog(&self) -> Result<Catalog, LlmError> {
+        self.inner.catalog().await
+    }
+    async fn chat(
+        &self,
+        req: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        use studypal_harness::llm::{Content, Message, Part};
+        if let (Purpose::Memory, Some(Message::User(Content::Parts(parts)))) =
+            (req.purpose, req.messages.last())
+        {
+            if let [Part::Text(text)] = parts.as_slice() {
+                let i = {
+                    let mut rows = self.rows.lock().unwrap();
+                    let i = rows.0.len();
+                    rows.0.push((
+                        serde_json::from_str(text).unwrap_or_default(),
+                        String::new(),
+                    ));
+                    i
+                };
+                let rows = self.rows.clone();
+                return Ok(self
+                    .inner
+                    .chat(req, cancel)
+                    .await?
+                    .inspect_ok(move |event| {
+                        if let StreamEvent::Text(part) = event {
+                            rows.lock().unwrap().0[i].1.push_str(part);
+                        }
+                    })
+                    .boxed());
+            }
+        }
+        self.inner.chat(req, cancel).await
+    }
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    id: String,
+    old: String,
+    new: String,
+    decoy: String,
+    days: i64,
+    mode: String,
+}
+
+async fn arrange(active: &Active, pair: &Pair) -> Result<String> {
+    let model = super::super::current().context("missing E5")?;
+    let mut texts = vec![
+        pair.old.as_str(),
+        pair.decoy.as_str(),
+        "我喜欢用彩笔标出容易漏写的单位。",
+        "我每周三晚上练习英文书法。",
+        "我每次整理错题先写下解题思路。",
+        "我的下一个目标是学会做统计图。",
+        "我偏好用图形解释抽象的概念。",
+    ];
+    let pos = pair.id[1..].parse::<usize>()? % texts.len();
+    texts.rotate_right(pos);
+    let old_at = now_ms() - pair.days * 86_400_000;
+    let source = Source {
+        id: new_id(),
+        text: texts.join("\n"),
+    };
+    let prior = source.id.clone();
+    seed(active, "study", &[source]).await?;
+    let mut changes = Vec::new();
+    for text in texts {
+        let vector = model.encode(Input::Passage, text)?;
+        changes.push(Change {
+            fact: Fact {
+                text: text.into(),
+                kind: "note".into(),
+                tags: vec![],
+                quote: text.into(),
+                sources: vec![prior.clone()],
+            },
+            scope: "project:study".into(),
+            op: "ADD".into(),
+            target: None,
+            embedding: Some((model.version().into(), vector)),
+        });
+    }
+    let ids = active
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE turns SET started_at=?1,finished_at=?1 WHERE id=?2",
+                params![old_at, prior],
+            )?;
+            let mut ids = Vec::new();
+            for change in changes {
+                let id = change.apply(tx)?.expect("seed must be accepted");
+                tx.execute(
+                    "UPDATE memory_items SET valid_from=?1,created_at=?1,updated_at=?1 WHERE id=?2",
+                    params![old_at, id],
+                )?;
+                ids.push((id, change.embedding.unwrap().1));
+            }
+            Ok(ids)
+        })
+        .await?;
+    let old = ids[pos].0.clone();
+    let mut index = active.vectors.write().unwrap();
+    for (id, vector) in ids {
+        index.upsert(id, Some(vector));
+    }
+    Ok(old)
+}
+async fn current_turn(active: &Active) -> Result<String> {
+    let chat = active.chat.clone();
+    let anchor = active.anchor.clone();
+    Ok(active
+        .store
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO turns(id,conversation_id,client_id,seq,started_at)
+             VALUES(?,?,?,2,?) ON CONFLICT(conversation_id,client_id) DO NOTHING",
+                params![new_id(), chat, anchor, now_ms()],
+            )?;
+            Ok(tx.query_row(
+                "SELECT id FROM turns WHERE conversation_id=? AND client_id=?",
+                params![chat, anchor],
+                |r| r.get(0),
+            )?)
+        })
+        .await?)
+}
+async fn trial(ev: &Evaluation, round: usize) -> Result<()> {
+    let pairs: Vec<Pair> = serde_json::from_str(include_str!("pairs.json"))?;
+    for pair in pairs {
+        let (_dir, active) = isolated().await?;
+        let old = arrange(&active, &pair).await?;
+        let before = items(&active)?;
+        let trace = Trace::new(&ev.provider);
+        let mut tool = Value::Null;
+        if pair.mode == "explicit" {
+            let turn = Turn {
+                id: new_id(),
+                week: 1,
+                project: "study".into(),
+                user: pair.new.clone(),
+                explicit: true,
+            };
+            tool = explicit_in(&trace, &ev.selection, &turn, &active).await?;
+        }
+        let source = current_turn(&active).await?;
+        let writer = Writer {
+            accounting: None,
+            provider: &trace,
+            model: &ev.selection.model.id,
+            store: &active.store,
+            index: &active.vectors,
+            project: "study",
+            encoder: super::super::current(),
+            cancel: &CancellationToken::new(),
+        };
+        let applied = writer
+            .extract(&[Source {
+                id: source.clone(),
+                text: pair.new,
+            }])
+            .await
+            .ok();
+        ev.record(round,"pairs",json!({"case":pair.id,"source":source,"old":old,
+            "before":before,"immediate":tool["items"],"events":tool["events"],
+            "tool_ms":tool["elapsed_ms"],"items":items(&active)?,"trace":trace.take(),"applied":applied}))?;
+        println!("trial {round} {} recorded", pair.id);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "real requests, requires DEEPSEEK_API_KEY, STUDYPAL_E5_FIXTURE and new STUDYPAL_PAIR_RESULTS"]
+async fn memory_pairs_deepseek() -> Result<()> {
+    let ev = live_evaluation("STUDYPAL_PAIR_RESULTS")?;
+    stream::iter((1..=3).map(Ok))
+        .try_for_each_concurrent(3, |n| trial(&ev, n))
+        .await
+}

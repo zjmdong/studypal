@@ -1,4 +1,4 @@
-//! Fuse lexical and semantic candidates, then apply recency, project and diversity.
+//! Fuse lexical and semantic candidates, then apply recency, project and text deduplication.
 use super::{
     fts,
     vectors::{cosine, decode, Flat},
@@ -79,11 +79,19 @@ pub struct Hit {
     #[serde(skip)]
     pub vector: Option<Vector>,
 }
+pub fn recorded_at(at: i64) -> String {
+    DateTime::from_timestamp_millis(at)
+        .map(|d| {
+            d.with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 impl Hit {
     pub fn line(&self, now: i64) -> String {
-        let date = DateTime::from_timestamp_millis(self.at)
-            .map(|d| d.with_timezone(&Local).format("%m-%d").to_string())
-            .unwrap_or_default();
+        let date = recorded_at(self.at);
         let days = now.saturating_sub(self.at).max(0) / 86_400_000;
         let label = match self.kind.as_str() {
             "profile" => "档案",
@@ -109,6 +117,63 @@ impl Hit {
 // hundredth and allow 0.01 for phrasing / additional context in a tutor query.
 // This cutoff only affects semantic candidates. Exact terms still work offline.
 const MIN_COSINE: f32 = 0.88;
+
+// A large cosine can mean two versions of the same goal, or two
+// different activities. It can affect presentation order, never membership.
+// A numeric skeleton also works when there are no embeddings (e.g. offline).
+fn number_pattern(text: &str) -> String {
+    text.trim()
+        .trim_end_matches(['。', '！', '!'])
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|ch| if ch.is_numeric() { '#' } else { ch })
+        .fold(String::new(), |mut out, ch| {
+            if ch != '#' || !out.ends_with('#') {
+                out.push(ch);
+            }
+            out
+        })
+}
+
+fn related(a: &Hit, b: &Hit) -> bool {
+    if a.scope != b.scope || a.kind == "episode" || b.kind == "episode" {
+        return false;
+    }
+    if number_pattern(&a.text) == number_pattern(&b.text) {
+        return true;
+    }
+    // Embeddings alone may rate unrelated school subjects above 0.92.
+    // Also require at least half of each phrase's bigrams to match.
+    if !a
+        .vector
+        .as_ref()
+        .zip(b.vector.as_ref())
+        .is_some_and(|(x, y)| cosine(x, y) > 0.92)
+    {
+        return false;
+    }
+    fn pairs(text: &str) -> HashSet<(char, char)> {
+        let chars = text.chars().filter(|c| c.is_alphanumeric());
+        chars.clone().zip(chars.skip(1)).collect()
+    }
+    let (left, right) = (pairs(&a.text), pairs(&b.text));
+    let common = left.intersection(&right).count();
+    common >= 2 && common * 2 >= left.len().max(right.len())
+}
+
+fn newest_first(hits: &mut [Hit], ranked: &[usize]) {
+    // Promote within related results only. Don't use similarity in a sort
+    // comparator (it is not transitive), or disturb independent results.
+    for (pos, &i) in ranked.iter().enumerate() {
+        let mut latest = i;
+        for &j in &ranked[pos + 1..] {
+            if hits[j].at > hits[latest].at && related(&hits[i], &hits[j]) {
+                latest = j;
+            }
+        }
+        hits.swap(i, latest);
+    }
+}
 
 pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<Vec<Hit>> {
     // Include lexical-only searches, fusion, reranking and the token budget.
@@ -191,25 +256,24 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
             .then_with(|| b.at.cmp(&a.at))
             .then_with(|| a.id.cmp(&b.id))
     });
-    let mut unique = Vec::<Hit>::new();
-    for h in hits {
-        if !h.pinned
-            && unique.iter().any(|p| {
-                p.text == h.text
-                    || p.vector
-                        .as_ref()
-                        .zip(h.vector.as_ref())
-                        .is_some_and(|(a, b)| cosine(a, b) > 0.92)
-            })
-        {
-            continue;
-        }
-        unique.push(h);
-    }
+    // Pins outside the candidate set have no rank. Keep them outside the
+    // bounded rerank so a large collection of pins cannot make it quadratic.
+    let ranked = hits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| ranks.contains_key(&h.id).then_some(i))
+        .collect::<Vec<_>>();
+    newest_first(&mut hits, &ranked);
+    let mut seen = HashSet::new();
+    hits.retain(|h| {
+        let content = h.text.trim().trim_end_matches(['。', '！', '!']);
+        let first = seen.insert((h.scope.clone(), content.to_owned()));
+        first || h.pinned
+    });
     let est = TokenEstimator::default();
     let mut left = q.budget;
     let mut result = Vec::new();
-    for hit in unique.into_iter().skip(q.offset) {
+    for hit in hits.into_iter().skip(q.offset) {
         let cost = est.text(&hit.line(q.now));
         if !hit.pinned && (left < cost || result.len() >= q.limit) {
             continue;
@@ -239,6 +303,43 @@ mod tests {
     use super::*;
     use crate::embedding::DIM;
     use crate::modules::memory::vectors::blob;
+    #[test]
+    fn similar_memories_keep_the_new_goal_and_both_practices() {
+        let (_dir, store) = super::super::database();
+        store.write_blocking(|tx| {
+            let mut index = Flat::default();
+            let mut query=[0.;DIM];
+            query[0]=1.;
+            let now=1_800_000_000_000i64;
+            for (id,text,age) in [
+                ("a","化学目标85分",3000),
+                ("b","化学目标95分",1000),
+                ("c","我每周三晚上练听力",2500),
+                ("d","我每周三晚上练口语",2000),
+                ("e","我每周四晚上练听力",1500),
+                ("f","化学目标95分。",5000),
+                ("g","化学目标8.5分",6000)
+            ] {
+                index.upsert(id.into(),Some(query));
+                tx.execute("INSERT INTO memory_items(id,text,type,sources,valid_from,created_at,updated_at,scope,embedding,importance)
+                    VALUES(?1,?2,'note','[1]',1,?3,?3,'project:p',?4,?5)", params![id,text,now-age,blob(&query),if id=="a" {1.} else {0.1}])?;
+                fts::index(tx,"item",id,text)?;
+            }
+            for vector in [None,Some(&query)] {
+                let hits=search(tx,&index,&Query{text:"化学目标",now,limit:8,budget:2000,vector,..Default::default()})?;
+                let ids=hits.iter().map(|h|h.id.as_str()).collect::<Vec<_>>();
+                assert_eq!(ids[0],"b");
+                assert!(ids.contains(&"a") && ids.contains(&"g") && !ids.contains(&"f"));
+                assert!(hits[0].line(now).contains(&recorded_at(now-1000)));
+                assert_ne!(recorded_at(now-1000),recorded_at(now-3000));
+                if vector.is_some() {
+                    assert!(ids.contains(&"c") && ids.contains(&"d") && ids.contains(&"e"));
+                }
+            }
+            Ok(())
+        }).unwrap();
+    }
+
     #[test]
     fn unrelated_vectors_and_pins_do_not_pollute_search_and_lexical_hits_win() {
         let (_dir, store) = super::super::database();
@@ -333,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_vectors_keep_the_recent_project_match() {
+    fn identical_vectors_keep_distinct_text_with_recent_project_match_first() {
         let (_dir, store) = super::super::database();
         store
             .write_blocking(|tx| {
@@ -358,8 +459,10 @@ mod tests {
                     ..Default::default()
                 };
                 let hits = search(tx, &index, &q)?;
-                assert_eq!(hits.len(), 1);
-                assert_eq!(hits[0].id, "c");
+                assert_eq!(
+                    hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+                    ["c", "a", "b"]
+                );
                 assert_eq!(
                     search(
                         tx,
