@@ -40,6 +40,7 @@ mod context;
 pub mod documents;
 pub mod files;
 pub mod jobs;
+pub mod memory_stats;
 pub mod projects;
 #[cfg(test)]
 mod quota_tests;
@@ -54,6 +55,7 @@ pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
 #[derive(Clone)]
 struct HistoryDb {
     storage: Arc<storage::Tracker>,
+    projection: Arc<memory_stats::Cache>,
     vectors: modules::memory::vectors::Index,
     store: Store,
     files: PathBuf,
@@ -347,6 +349,7 @@ impl HistoryDb {
         };
         Ok(Self {
             storage: Default::default(),
+            projection: Default::default(),
             vectors: Arc::new(std::sync::RwLock::new(vectors)),
             store,
             files,

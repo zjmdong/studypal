@@ -40,8 +40,11 @@ pub async fn memory_list(
         let (kind, project) = (r#type.as_deref(), project_id.as_deref());
         let mut rows = items(c, kind, project)?;
         if let Some(text) = query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let vector =
-                crate::embedding::current().and_then(|m| m.encode(Input::Query, text).ok());
+            let vector = if enabled(c)? {
+                crate::embedding::current().and_then(|m| m.encode(Input::Query, text).ok())
+            } else {
+                None
+            };
             let q = Query {
                 text,
                 vector: vector.as_ref(),
@@ -87,7 +90,11 @@ async fn edit(db: HistoryDb, id: String, op: Edit) -> Cmd<()> {
             return Err("记忆内容应为 1 到 120 个字".into());
         }
         let input = text.clone();
+        let store = db.store.clone();
         tokio::task::spawn_blocking(move || {
+            if !store.read(|c| Ok(enabled(c)?)).ok()? {
+                return None;
+            }
             let model = crate::embedding::current()?;
             Some((
                 model.version().to_string(),
@@ -99,30 +106,54 @@ async fn edit(db: HistoryDb, id: String, op: Edit) -> Cmd<()> {
     } else {
         None
     };
-    let vector = embedding.as_ref().map(|e| e.1);
     let key = id.clone();
-    let replace=db.store.write(move|tx|{
-        let tags:String=tx.query_row("SELECT tags FROM memory_items WHERE id=? AND status IN ('active','pinned')",[&key],|r|r.get(0))?;
-        let now=now_ms();
-        match op{
-            Edit::Text(text)=>{
-                history(tx,&key,"manual")?;
-                let (version,bytes)=embedding.map(|(name,v)|(Some(name),Some(blob(&v)))).unwrap_or_default();
-                tx.execute("UPDATE memory_items SET text=?,updated_at=?,embed_model=?,embedding=? WHERE id=?",params![text,now,version,bytes,key])?;
-                fts::index(tx,"item",&key,&format!("{text} {tags}"))?;
+    let saved = db
+        .store
+        .write(move |tx| {
+            let tags: String = tx.query_row(
+                "SELECT tags FROM memory_items
+             WHERE id=? AND status IN ('active','pinned')",
+                [&key],
+                |r| r.get(0),
+            )?;
+            let now = now_ms();
+            match op {
+                Edit::Text(text) => {
+                    history(tx, &key, "manual")?;
+                    let encoding = if enabled(tx)? { embedding } else { None };
+                    let (version, bytes) = encoding
+                        .as_ref()
+                        .map(|(name, v)| (Some(name), Some(blob(v))))
+                        .unwrap_or_default();
+                    tx.execute(
+                        "UPDATE memory_items
+                     SET text=?,updated_at=?,embed_model=?,embedding=?
+                     WHERE id=?",
+                        params![text, now, version, bytes, key],
+                    )?;
+                    fts::index(tx, "item", &key, &format!("{text} {tags}"))?;
+                    Ok(Some(encoding.map(|(_, v)| v)))
+                }
+                Edit::Pin(pin) => {
+                    tx.execute(
+                        "UPDATE memory_items SET status=?,updated_at=? WHERE id=?",
+                        params![if pin { "pinned" } else { "active" }, now, key],
+                    )?;
+                    Ok(None)
+                }
+                Edit::Delete => {
+                    tx.execute(
+                        "UPDATE memory_items SET status='deleted',updated_at=? WHERE id=?",
+                        params![now, key],
+                    )?;
+                    tx.execute("DELETE FROM memory_fts WHERE ref_id=?", [key])?;
+                    Ok(Some(None))
+                }
             }
-            Edit::Pin(pin)=>{
-                tx.execute("UPDATE memory_items SET status=?,updated_at=? WHERE id=?",params![if pin{"pinned"}else{"active"},now,key])?;
-                return Ok(false)
-            }
-            Edit::Delete=>{
-                tx.execute("UPDATE memory_items SET status='deleted',updated_at=? WHERE id=?",params![now,key])?;
-                tx.execute("DELETE FROM memory_fts WHERE ref_id=?",[key])?;
-            }
-        }
-        Ok(true)
-    }).await.map_err(|_|"记忆不存在或无法修改")?;
-    if replace {
+        })
+        .await
+        .map_err(|_| "记忆不存在或无法修改")?;
+    if let Some(vector) = saved {
         db.vectors
             .write()
             .unwrap_or_else(|p| p.into_inner())

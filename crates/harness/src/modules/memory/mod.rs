@@ -1,30 +1,38 @@
 //! Local memory. Disabled recall does not drop a student's data.
 pub mod episodes;
 pub mod fts;
+pub mod projection;
 pub mod retrieval;
 pub mod vectors;
 pub mod write;
 use crate::registry::module::Module;
 use crate::store::{changelog::Logged, Migration};
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    id: "memory/0001_init",
-    sql: include_str!("schema.sql"),
-    logged: &[
-        Logged {
-            table: "memory_items",
-            key: "id",
-        },
-        Logged {
-            table: "memory_episodes",
-            key: "id",
-        },
-        Logged {
-            table: "memory_history",
-            key: "item_id",
-        },
-    ],
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        id: "memory/0001_init",
+        sql: include_str!("schema.sql"),
+        logged: &[
+            Logged {
+                table: "memory_items",
+                key: "id",
+            },
+            Logged {
+                table: "memory_episodes",
+                key: "id",
+            },
+            Logged {
+                table: "memory_history",
+                key: "item_id",
+            },
+        ],
+    },
+    Migration {
+        id: "memory/0002_vector_dates",
+        sql: include_str!("dates.sql"),
+        logged: &[],
+    },
+];
 
 pub fn module() -> Module {
     Module {

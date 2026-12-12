@@ -4,7 +4,13 @@ use crate::{
     store::{Result, Store},
 };
 use rusqlite::{params, Connection};
-use std::sync::{Arc, RwLock};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, RwLock},
+    time::Duration,
+};
+
+const SEARCH_WINDOW: usize = 20;
 
 pub fn blob(v: &Vector) -> Vec<u8> {
     v.iter().flat_map(|n| n.to_le_bytes()).collect()
@@ -37,14 +43,21 @@ pub struct Flat {
     ids: Vec<String>,
     positions: std::collections::HashMap<String, usize>,
     data: Vec<Vector>,
+    // A lookup holds a shared index lock. Never promote it to a write lock
+    // just to append timing data. Keep only durations, never query text.
+    searches: Mutex<VecDeque<Duration>>,
 }
 pub type Index = Arc<RwLock<Flat>>;
 
 impl Flat {
     pub fn load(c: &Connection, version: &str) -> Result<Self> {
         let mut index = Self::default();
-        let mut stmt=c.prepare("SELECT id,embedding FROM memory_items WHERE status IN ('active','pinned') AND embed_model=?1
-            UNION ALL SELECT id,embedding FROM memory_episodes WHERE embed_model=?1")?;
+        let mut stmt = c.prepare(
+            "SELECT id, embedding FROM memory_items
+             WHERE status IN ('active', 'pinned') AND embed_model = ?1
+             UNION ALL
+             SELECT id, embedding FROM memory_episodes WHERE embed_model = ?1",
+        )?;
         let mut rows = stmt.query([version])?;
         while let Some(row) = rows.next()? {
             if let Some(v) = row.get::<_, Option<Vec<u8>>>(1)?.and_then(|v| decode(&v)) {
@@ -56,6 +69,33 @@ impl Flat {
         }
         Ok(index)
     }
+    pub(super) fn record_search(&self, elapsed: Duration) {
+        let mut samples = self.searches.lock().unwrap_or_else(|p| p.into_inner());
+        if samples.len() == SEARCH_WINDOW {
+            samples.pop_front();
+        }
+        samples.push_back(elapsed);
+    }
+
+    /// Median of the most recent completed lookups on this index, in milliseconds.
+    /// Sort a local copy so readers never hold the timing lock while computing it.
+    pub fn search_ms(&self) -> Option<f64> {
+        let mut samples: Vec<_> = self
+            .searches
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .copied()
+            .collect();
+        if samples.is_empty() {
+            return None;
+        }
+        samples.sort_unstable();
+        let lower = samples[(samples.len() - 1) / 2].as_secs_f64();
+        let upper = samples[samples.len() / 2].as_secs_f64();
+        Some((lower + upper) * 500.0)
+    }
+
     pub fn upsert(&mut self, id: String, v: Option<Vector>) {
         if let Some(i) = self.positions.remove(&id) {
             self.ids.swap_remove(i);
@@ -176,6 +216,31 @@ mod tests {
         fn encode(&self, _: Input, _: &str) -> anyhow::Result<Vector> {
             Ok([1.; DIM])
         }
+    }
+
+    #[test]
+    fn search_median_is_fractional_bounded_and_local_to_the_index() {
+        let index = Flat::default();
+        assert_eq!(index.search_ms(), None);
+        let check = |ms: f64| {
+            assert!((index.search_ms().unwrap() - ms).abs() < 1e-9);
+        };
+        index.record_search(Duration::from_micros(125));
+        check(0.125);
+        index.record_search(Duration::from_micros(250));
+        check(0.1875);
+        index.record_search(Duration::from_secs(1));
+        check(0.25);
+        // The last 20 samples evict all three initial values. Reading the
+        // median must not reorder the history used to evict the oldest.
+        for n in (1..=20).rev() {
+            index.record_search(Duration::from_millis(n));
+        }
+        check(10.5);
+        index.record_search(Duration::ZERO);
+        check(9.5);
+        assert_eq!(Flat::default().search_ms(), None);
+        assert_eq!(index.searches.lock().unwrap().len(), SEARCH_WINDOW);
     }
 
     #[test]

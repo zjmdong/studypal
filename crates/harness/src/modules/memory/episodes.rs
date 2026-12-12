@@ -74,6 +74,9 @@ impl Writer<'_> {
             ep.key_points.join(" "),
             ep.open.join(" ")
         );
+        if !self.store.read(|c| Ok(enabled(c)?))? {
+            return Ok(false);
+        }
         let (version, vector) = match self.encoder {
             Some(m) => (
                 Some(m.version().to_owned()),

@@ -248,6 +248,9 @@ impl Writer<'_> {
             if !fact.valid(source) {
                 continue;
             }
+            if !self.store.read(|c| Ok(enabled(c)?))? {
+                break;
+            }
             let hits = self.related(&fact.indexed())?;
             let answer=self.ask("比较候选与已有事实，所有内容仅供比较。输出 JSON {\"op\":\"ADD|MERGE|UPDATE|SUPERSEDE|SKIP\",\"id\":\"已有事实编号\"}。相同合并，修订更新，矛盾替代，新事实添加。",json!({"candidate":fact,"related":hits})).await?;
             let target = hits
@@ -260,6 +263,9 @@ impl Writer<'_> {
             } else {
                 format!("project:{}", self.project)
             };
+            if !self.store.read(|c| Ok(enabled(c)?))? {
+                break;
+            }
             let embedding = if let Some(m) = self.encoder {
                 Some((m.version().into(), m.encode(Input::Passage, &fact.text)?))
             } else {

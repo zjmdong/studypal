@@ -8,6 +8,7 @@ use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, Transaction};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::time::Instant;
 
 #[derive(Default)]
 pub struct Query<'a> {
@@ -99,6 +100,9 @@ impl Hit {
 }
 
 pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<Vec<Hit>> {
+    // Include lexical-only searches, fusion, reranking and the token budget.
+    // Query encoding happens upstream, before the caller takes the index lock.
+    let started = Instant::now();
     let mut ranks = HashMap::<String, f64>::new();
     let mut add =
         |rank: usize, id: String| *ranks.entry(id).or_default() += 1. / (61 + rank) as f64;
@@ -122,11 +126,14 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
     }
     let mut stmt = c.prepare(
         "WITH candidates AS (SELECT value FROM json_each(?1))
-        SELECT id,text,type,scope,status='pinned',created_at,importance,embedding FROM memory_items
-        WHERE status IN ('active','pinned') AND (status='pinned' OR id IN candidates)
-        AND valid_from<=?2 AND (valid_to IS NULL OR valid_to>?2)
-        UNION ALL SELECT id,summary_json,'episode','project:'||project_id,0,ended_at,0.5,embedding
-        FROM memory_episodes WHERE id IN candidates",
+         SELECT id, text, type, scope, status = 'pinned', created_at, importance, embedding
+         FROM memory_items
+         WHERE status IN ('active', 'pinned') AND (status = 'pinned' OR id IN candidates)
+           AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+         UNION ALL
+         SELECT id, summary_json, 'episode', 'project:' || project_id, 0, ended_at, 0.5, embedding
+         FROM memory_episodes
+         WHERE id IN candidates",
     )?;
     let mut rows = stmt.query(params![ids, q.now])?;
     let mut hits = Vec::new();
@@ -195,6 +202,7 @@ pub fn search(c: &Connection, index: &Flat, q: &Query<'_>) -> rusqlite::Result<V
         left = left.saturating_sub(cost);
         result.push(hit);
     }
+    index.record_search(started.elapsed());
     Ok(result)
 }
 
@@ -211,6 +219,36 @@ mod tests {
     use super::*;
     use crate::embedding::DIM;
     use crate::modules::memory::vectors::blob;
+    #[test]
+    fn concurrent_lookups_record_on_a_shared_index_even_without_hits() {
+        let (_dir, store) = super::super::database();
+        let index = super::super::vectors::Index::default();
+        let initial = index.read().unwrap();
+        assert_eq!(initial.search_ms(), None);
+        // The first read guard stays live throughout all the worker lookups.
+        // Tracking elapsed time must not require an exclusive index guard.
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let reader = index.read().unwrap();
+                    for _ in 0..6 {
+                        let q = Query {
+                            text: "geometry",
+                            limit: 2,
+                            ..Default::default()
+                        };
+                        let hits = store.read(|c| Ok(search(c, &reader, &q)?)).unwrap();
+                        assert!(hits.is_empty());
+                        assert!(reader
+                            .search_ms()
+                            .is_some_and(|ms| ms.is_finite() && ms >= 0.0));
+                    }
+                });
+            }
+        });
+        assert!(initial.search_ms().is_some());
+    }
+
     #[test]
     fn duplicate_vectors_keep_the_recent_project_match() {
         let (_dir, store) = super::super::database();
