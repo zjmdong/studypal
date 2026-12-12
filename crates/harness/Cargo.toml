@@ -19,6 +19,7 @@ testing = []
 # baseline (tests/fixtures/baseline-0.2.0) depends on it. Check with
 # `cargo tree -e features -i serde_json` after adding a dependency.
 [dependencies]
+lopdf = { version = "0.48", default-features = false }
 anyhow = "1"
 async-trait = "0.1"
 # The speech channel: the same crates and versions the app already uses.

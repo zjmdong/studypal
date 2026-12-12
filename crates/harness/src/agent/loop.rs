@@ -178,7 +178,7 @@ impl AgentLoop<'_> {
             speech,
             cancel: cancel.clone(),
             usage: *usage,
-            deadline: Instant::now() + self.budget.tool_time.min(Budget::default().tool_time),
+            deadline: Instant::now() + self.budget.tool_time.min(Duration::from_secs(120)),
         };
         let result = self
             .rounds(&mut state, request)
@@ -193,7 +193,7 @@ impl AgentLoop<'_> {
         state: &mut RunningTurn<'_>,
         mut request: ChatRequest,
     ) -> Result<(), TurnFailure> {
-        let mut rounds_left = self.budget.tool_rounds.min(Budget::default().tool_rounds);
+        let mut rounds_left = self.budget.tool_rounds.min(20);
         let mut forced = false;
         loop {
             if !forced
@@ -403,6 +403,7 @@ impl AgentLoop<'_> {
                 .iter()
                 .any(|s| s.name == call.name && s.permission == Permission::Read)
         };
+        let mut pictures = Vec::new();
         let mut rest = calls;
         let mut messages = Vec::with_capacity(calls.len());
         while !rest.is_empty() {
@@ -440,10 +441,22 @@ impl AgentLoop<'_> {
                         reason
                     })
                 };
-                Message::Tool { call_id: call.id.clone(), content: result.content }
+                (call.id.clone(),result)
             });
-            messages.extend(join_all(group).await);
+            for (call_id, result) in join_all(group).await {
+                if !result.images.is_empty() {
+                    pictures.push(crate::llm::Part::Text(result.content.clone()));
+                    pictures.extend(result.images.into_iter().map(crate::llm::Part::Image));
+                }
+                messages.push(Message::Tool {
+                    call_id,
+                    content: result.content,
+                });
+            }
             rest = remaining;
+        }
+        if !pictures.is_empty() {
+            messages.push(Message::User(Content::Parts(pictures)));
         }
         messages
     }

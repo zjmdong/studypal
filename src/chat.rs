@@ -166,21 +166,6 @@ pub fn project_key(reveal: bool, service: String, url: String) -> Result<String,
 }
 
 #[tauri::command]
-pub async fn pdf_pages(data: String) -> Result<Vec<String>, String> {
-    if data.len() > 14 * 1024 * 1024 {
-        return Err("PDF 最大为 10 MB".into());
-    }
-    let bytes = STANDARD.decode(data).map_err(|_| "文件内容无效")?;
-    if bytes.len() > 10 * 1024 * 1024 {
-        return Err("PDF 最大为 10 MB".into());
-    }
-    tokio::task::spawn_blocking(move || crate::pdf::render(&bytes))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub fn open_chat_link(href: String) -> Result<(), String> {
     let url = reqwest::Url::parse(&href).map_err(|_| "链接格式无效")?;
     if !matches!(url.scheme(), "https" | "http") || url.host().is_none() {

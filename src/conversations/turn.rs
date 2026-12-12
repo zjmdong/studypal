@@ -45,6 +45,8 @@ mod effort {
 #[derive(Clone)]
 pub struct Active {
     pub store: Store,
+    pub(super) files: PathBuf,
+    pub has_pdf: bool,
     pub chat: String,
     pub anchor: String,
     pub settings: Settings,
@@ -68,9 +70,11 @@ impl Database {
     pub async fn bind(&self, chat: &str, anchor: String) -> Cmd<Active> {
         let db = self.db().await?;
         let id = chat.to_owned();
-        let settings = db.read(move |c| settings(c, &id)).await?;
+        let (settings,has_pdf)=db.read(move|c|Ok((settings(c,&id)?,c.query_row("SELECT EXISTS(SELECT 1 FROM attachments a JOIN turns t ON a.turn_id=t.id JOIN conversations c ON t.conversation_id=c.id WHERE c.client_id=? AND a.kind='pdf')",[id],|r|r.get(0))?))).await?;
         Ok(Active {
             store: db.store,
+            files: db.files,
+            has_pdf,
             chat: chat.into(),
             anchor,
             settings,

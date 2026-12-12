@@ -6,7 +6,7 @@ use windows::{
     Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
 };
 
-pub fn render(bytes: &[u8]) -> Result<Vec<String>> {
+pub fn render(bytes: &[u8], pages: &[u32]) -> Result<Vec<String>> {
     let _apartment = crate::sensors::Apartment::new()?;
     let stream = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&stream)?;
@@ -16,12 +16,10 @@ pub fn render(bytes: &[u8]) -> Result<Vec<String>> {
     stream.Seek(0)?;
     let document = PdfDocument::LoadFromStreamAsync(&stream)?.join()?;
     let count = document.PageCount()?;
-    ensure!(
-        (1..=6).contains(&count),
-        "每份 PDF 支持 1–6 页，请选取需要讨论的页面。"
-    );
     let mut images = Vec::new();
-    for index in 0..count {
+    for &number in pages {
+        ensure!((1..=count).contains(&number), "PDF 页码无效");
+        let index = number - 1;
         let page = document.GetPage(index)?;
         let size = page.Size()?;
         ensure!(size.Width > 0. && size.Height > 0., "PDF 页面尺寸无效");

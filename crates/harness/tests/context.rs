@@ -100,7 +100,7 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
             ));
         }
         let est = TokenEstimator::default();
-        let out = Context {
+        let mut out = Context {
             system,
             extras: &ExtraBlocks::default(),
             history: &history,
@@ -125,6 +125,13 @@ async fn check_cases(folder: &str, count: usize, check_runner: bool) {
                 .sum::<u64>(),
             "{case}"
         );
+        if case == "text-math-pdf-pages" {
+            out.request
+                .tools
+                .push(studypal_harness::registry::schema::tool_schema(
+                    &studypal_harness::pdf::ReadPdf::definition(),
+                ));
+        }
         let actual = serde_json::to_vec(&out.request.body(&out.wire)).unwrap();
         assert!(
             expected == actual,

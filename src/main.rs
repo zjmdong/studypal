@@ -138,7 +138,7 @@ fn main() {
             chat::preview_instruction,
             chat::project_key,
             credentials::save_service_key,
-            chat::pdf_pages,
+            conversations::documents::prepare_pdf,
             chat::open_chat_link,
             chat::check_service,
             developer_panel::set_developer_mode,
