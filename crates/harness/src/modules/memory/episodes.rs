@@ -45,7 +45,9 @@ impl Writer<'_> {
             let mut query=c.prepare("SELECT t.started_at,t.finished_at,t.id,json_extract(q.content_json,'$.text'),json_extract(a.content_json,'$.text')
                 FROM turns t JOIN model_messages q ON q.turn_id=t.id AND q.seq=0
                 JOIN model_messages a ON a.turn_id=t.id AND a.seq=1
-                WHERE t.conversation_id=?1 AND t.status='ok' AND t.finished_at>coalesce(
+                WHERE t.conversation_id=?1 AND t.status='ok' AND t.started_at>coalesce(
+                    (SELECT CAST(value_json AS INTEGER) FROM settings_kv WHERE key='memory.after'),-1)
+                AND t.finished_at>coalesce(
                     (SELECT max(ended_at) FROM memory_episodes WHERE conversation_id=?1),-1)
                 ORDER BY t.seq LIMIT 100")?;
             let mut rows=query.query([conversation])?;
@@ -83,7 +85,8 @@ impl Writer<'_> {
         let (chat, id) = (conversation.to_owned(), new_id());
         let key = id.clone();
         let saved=self.store.write(move|tx|{
-            if !enabled(tx)?{return Ok(false)}
+            if !enabled(tx)? || tx.query_row("SELECT EXISTS(SELECT 1 FROM settings_kv WHERE key='memory.after' AND CAST(value_json AS INTEGER)>=?)",
+                [start],|r|r.get::<_,bool>(0))?{return Ok(false)}
             let n=tx.execute("INSERT OR IGNORE INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json,embedding,embed_model)
                 SELECT ?1,id,project_id,?3,?4,?5,?6,?7 FROM conversations WHERE id=?2 AND deleted=0",
                 params![key,chat,start,end,json,vector.as_ref().map(blob),version])?;

@@ -34,9 +34,11 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
+pub mod board;
 pub mod compact;
 mod context;
 pub mod documents;
+pub mod files;
 pub mod jobs;
 pub mod projects;
 pub mod recall;

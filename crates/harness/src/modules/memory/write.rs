@@ -276,7 +276,13 @@ impl Writer<'_> {
             if self.cancel.is_cancelled() {
                 break;
             }
-            if let Some(id) = self.store.write(move |tx| Ok(change.apply(tx)?)).await? {
+            if let Some(id) = self.store.write(move |tx| {
+                // Clearing or resuming while extraction was in flight must not restore old data.
+                if tx.query_row("SELECT EXISTS(SELECT 1 FROM turns t JOIN settings_kv s ON s.key='memory.after'
+                    WHERE t.id IN (SELECT value FROM json_each(?)) AND t.started_at<=CAST(s.value_json AS INTEGER))",
+                    [json!(change.fact.sources).to_string()],|r|r.get::<_,bool>(0))? {return Ok(None)}
+                Ok(change.apply(tx)?)
+            }).await? {
                 count += 1;
                 let mut index = self.index.write().unwrap_or_else(|p| p.into_inner());
                 if op == "SUPERSEDE" {

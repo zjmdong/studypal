@@ -101,6 +101,8 @@ struct Bridge {
     flash: bool,
     en: bool,
     bound: bool,
+    pdf_names: std::collections::HashMap<String, String>,
+    started_tools: Mutex<std::collections::HashMap<String, Instant>>,
     error: Mutex<Option<String>>,
     turn: Arc<Mutex<String>>,
 }
@@ -111,6 +113,73 @@ impl Bridge {
     }
 }
 
+fn tool_title(
+    name: &str,
+    preview: &str,
+    files: &std::collections::HashMap<String, String>,
+) -> (String, String) {
+    let args: Value = serde_json::from_str(preview).unwrap_or_default();
+    let mut safe = json!({});
+    let title = match name {
+        "read_pdf" => {
+            let file = args["attachment_id"]
+                .as_str()
+                .and_then(|k| files.get(k))
+                .filter(|s| {
+                    !s.contains("sk-")
+                        && !s.contains("Bearer")
+                        && !s.contains("://")
+                        && !s.chars().any(char::is_control)
+                })
+                .map(|s| s.chars().take(80).collect())
+                .unwrap_or_else(|| "PDF".to_string());
+            let pages = args["pages"].as_str().filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.chars().all(|c| c.is_ascii_digit() || ", -".contains(c))
+            });
+            if let Some(p) = pages {
+                safe = json!({"pages":p});
+                format!("读取 {file} 第 {p} 页")
+            } else {
+                format!("读取 {file}")
+            }
+        }
+        "read_turns" => "查阅对话原文".into(),
+        "read_aloud" => "朗读选定内容".into(),
+        "search_memory" => "搜索学习记忆".into(),
+        "remember" => "保存学习记忆".into(),
+        "forget" => "移除学习记忆".into(),
+        _ => "使用工具".into(),
+    };
+    (title, safe.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn tool_titles_show_pages_but_never_raw_arguments() {
+    let names = [("a".to_owned(), "讲义.pdf".to_owned())]
+        .into_iter()
+        .collect();
+    let (title, args) = tool_title(
+        "read_pdf",
+        r#"{"attachment_id":"a","pages":"57","extra":"private"}"#,
+        &names,
+    );
+    assert_eq!(title, "读取 讲义.pdf 第 57 页");
+    assert_eq!(args, r#"{"pages":"57"}"#);
+    for name in [
+        "remember",
+        "forget",
+        "read_aloud",
+        "read_turns",
+        "search_memory",
+    ] {
+        let (title, args) = tool_title(name, r#"{"text":"private"}"#, &names);
+        assert!(!title.is_empty());
+        assert_eq!(args, "{}");
+    }
+}
 impl EventSink for Bridge {
     fn send(&self, e: &Envelope) {
         match &e.event {
@@ -119,6 +188,50 @@ impl EventSink for Bridge {
                 if !self.cancel.is_cancelled() {
                     (self.notify)("stage", json!({"text": "正在思考"}));
                 }
+            }
+            TurnEvent::ToolStarted {
+                call_id,
+                name,
+                args_preview,
+            } if self.bound && !self.cancel.is_cancelled() => {
+                self.started_tools
+                    .lock()
+                    .unwrap()
+                    .insert(call_id.clone(), Instant::now());
+                let (title, args) = tool_title(name, args_preview, &self.pdf_names);
+                (self.notify)(
+                    "tool_started",
+                    json!({"turn_id":e.turn_id,"call_id":call_id,"name":name,"title":title,"args_preview":args}),
+                );
+            }
+            TurnEvent::ToolFinished {
+                call_id,
+                ok,
+                summary,
+                card,
+            } if self.bound && !self.cancel.is_cancelled() => {
+                let ms = self
+                    .started_tools
+                    .lock()
+                    .unwrap()
+                    .remove(call_id)
+                    .map_or(0, |t| t.elapsed().as_millis() as u64);
+                let summary = if *ok {
+                    "已完成"
+                } else if summary.contains("超时") || summary.contains("时间") {
+                    "操作超时，请重试"
+                } else if summary.contains("取消") {
+                    "本轮已取消"
+                } else if summary.contains("页") {
+                    "无法读取所选页面，请检查页码和文件"
+                } else {
+                    "工具未能完成，请检查参数或权限"
+                };
+                (self.notify)(
+                    "tool_finished",
+                    json!({"turn_id":e.turn_id,"call_id":call_id,"ok":ok,"ms":ms,"summary":summary,
+                    "card":card.as_ref().filter(|c|c.kind=="memory")}),
+                );
             }
             TurnEvent::RequestUsage {
                 usage,
@@ -374,6 +487,11 @@ async fn run_inner(
             && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL,
         en: options.language == "en",
         bound: options.turn.is_some(),
+        pdf_names: match &options.turn {
+            Some(active) if active.has_pdf => active.pdf_names().await,
+            _ => Default::default(),
+        },
+        started_tools: Mutex::default(),
         error: Mutex::new(None),
         turn: turn.clone(),
     });

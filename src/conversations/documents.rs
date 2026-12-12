@@ -127,3 +127,15 @@ impl PageSource for Documents {
         }).await.map_err(|_|STORAGE_ERROR)?
     }
 }
+
+impl turn::Active {
+    pub async fn pdf_names(&self) -> HashMap<String, String> {
+        let active = self.clone();
+        tokio::task::spawn_blocking(move||active.store.read(|c|{
+            let mut q=c.prepare("SELECT a.client_id,a.description FROM attachments a JOIN turns t ON a.turn_id=t.id
+                JOIN conversations c ON t.conversation_id=c.id WHERE c.client_id=? AND a.kind='pdf'")?;
+            let rows=q.query_map([active.chat],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            Ok(rows.collect::<rusqlite::Result<HashMap<_,_>>>()?)
+        })).await.ok().and_then(Result::ok).unwrap_or_default()
+    }
+}

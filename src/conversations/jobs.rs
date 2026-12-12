@@ -128,7 +128,7 @@ impl Job {
             writer.extract(&source).await?;
             store.write(move|tx|{
                 if enabled(tx)?{
-                    tx.execute("INSERT INTO settings_kv VALUES('memory.cursor.'||?1,?2) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",params![id,last.to_string()])?;
+                    tx.execute("INSERT INTO settings_kv VALUES('memory.cursor.'||?1,?2) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json WHERE CAST(value_json AS INTEGER)<CAST(excluded.value_json AS INTEGER)",params![id,last.to_string()])?;
                 }
                 Ok(())
             }).await?;

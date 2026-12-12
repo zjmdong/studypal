@@ -525,3 +525,66 @@ async fn memory_tools_require_intent_undo_and_respect_the_switch() {
         .await
         .is_ok());
 }
+
+#[tokio::test]
+async fn tool_bridge_reports_titles_duration_and_safe_previews() {
+    use crate::tutor_turn::{run, selection, TutorTurn};
+    use studypal_harness::{
+        channels::scene::Scene,
+        registry::capability::Kind,
+        testing::{FakeProvider, Script},
+    };
+    let (_dir, db) = database().await;
+    db.import(vec![chat("a", json!([]))], vec![]).await.unwrap();
+    let active = turn::Active {
+        vectors: db.vectors.clone(),
+        store: db.store.clone(),
+        files: db.files.clone(),
+        has_pdf: false,
+        chat: "a".into(),
+        anchor: "question".into(),
+        settings: Default::default(),
+    };
+    let options = crate::options::Options {
+        turn: Some(active),
+        ..Default::default()
+    };
+    let model = selection(&options).unwrap();
+    let provider = FakeProvider::with([
+        Script::call("call", "search_memory", r#"{"query":"private"}"#),
+        Script::answer(r#"{"sentences":[{"display":"完成","speech":"完成"}]}"#),
+    ]);
+    let events = Arc::new(std::sync::Mutex::new(vec![]));
+    let observed = events.clone();
+    let input = TutorTurn {
+        options: &options,
+        kind: Kind::Text,
+        conversation: "a",
+        question: "查一下",
+        scene: &Scene::default(),
+        history: &[],
+        voice: None,
+        started: std::time::Instant::now(),
+        offset_ms: 0,
+    };
+    run(
+        &provider,
+        &model,
+        input,
+        Arc::new(move |name, v| {
+            if name.starts_with("tool_") {
+                observed.lock().unwrap().push((name.to_string(), v))
+            }
+        }),
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].1["title"], "搜索学习记忆");
+    assert_eq!(events[1].1["ok"], true);
+    assert!(events[1].1["ms"].is_number());
+    assert!(!format!("{events:?}").contains("private"));
+}
