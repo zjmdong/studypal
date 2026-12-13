@@ -115,15 +115,32 @@ impl Flat {
         }
     }
     pub fn nearest(&self, q: &Vector, k: usize) -> Vec<(String, f32)> {
+        self.nearest_in(q, k, 0..self.data.len())
+    }
+
+    // Select the eligible channel before ranking. Unrelated projects,
+    // episodes and mandatory items cannot consume its candidate slots.
+    pub(super) fn nearest_among<'a>(
+        &self,
+        q: &Vector,
+        k: usize,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Vec<(String, f32)> {
+        self.nearest_in(q, k, ids.filter_map(|id| self.positions.get(id).copied()))
+    }
+
+    fn nearest_in(
+        &self,
+        q: &Vector,
+        k: usize,
+        positions: impl Iterator<Item = usize>,
+    ) -> Vec<(String, f32)> {
         let mut unit = *q;
         if k == 0 || normalize(&mut unit).is_err() {
             return vec![];
         }
-        let mut scores: Vec<_> = self
-            .data
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (i, cosine(&unit, v)))
+        let mut scores: Vec<_> = positions
+            .map(|i| (i, cosine(&unit, &self.data[i])))
             .collect();
         let cmp =
             |a: &(usize, f32), b: &(usize, f32)| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0));

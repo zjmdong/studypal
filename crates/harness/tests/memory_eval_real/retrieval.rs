@@ -4,6 +4,7 @@
 #[path = "retrieval_pairs.rs"]
 mod retrieval_pairs;
 use super::{verified, LocalModel, FILES};
+use crate::conversations::recall::{EPISODE_BUDGET, EPISODE_LIMIT};
 use anyhow::{ensure, Result};
 use chrono::NaiveDate;
 use rusqlite::params;
@@ -11,11 +12,12 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashSet, path::PathBuf, time::Instant};
 use studypal_harness::{
+    agent::context::{BOARD_TITLE, CONVERSATION_LIMIT},
     embedding::{Embedder, Input},
     llm::tokens::TokenEstimator,
     modules::memory::{
         fts,
-        retrieval::{compose, midnight, search, Query},
+        retrieval::{self, compose, midnight, search, Query},
         vectors::{self, Index},
         MIGRATIONS,
     },
@@ -81,12 +83,16 @@ struct Metrics {
     empty: usize,
     returned: usize,
     latency: Vec<f64>,
-    profile: u64,
-    recall_tokens: u64,
+    board_tokens: u64,
+    agenda_tokens: u64,
+    episode_tokens: u64,
+    in_scope: usize,
+    complete: usize,
+    outside: usize,
 }
 
 impl Metrics {
-    fn observe(&mut self, expected: &[String], found: &[&str], ms: f64) {
+    fn observe(&mut self, expected: &[String], found: &[String], ms: f64, ranked: bool) {
         self.latency.push(ms);
         self.returned += found.len();
         if expected.is_empty() {
@@ -96,8 +102,12 @@ impl Metrics {
         }
         self.positives += 1;
         let mut correct = 0;
-        for (rank, id) in found.iter().take(5).enumerate() {
-            if expected.iter().any(|label| label == *id) {
+        for (rank, id) in found
+            .iter()
+            .take(if ranked { 5 } else { found.len() })
+            .enumerate()
+        {
+            if expected.contains(id) {
                 if correct == 0 {
                     self.rr += 1. / (rank + 1) as f64;
                 }
@@ -112,22 +122,35 @@ impl Metrics {
         self.latency.sort_by(f64::total_cmp);
         let n = self.latency.len();
         let pos = self.positives as f64;
-        // Macro-average ranking over answerable queries. An empty ground truth
-        // is scored separately. Short result lists still divide by 5 for P@5.
-        println!(
-            "{}",
+        let mut summary = json!({
+            "summary":mode, "positive_trials":self.positives, "negative_trials":self.negatives,
+            "mean_results":self.returned as f64/n as f64,
+            "median_ms":(self.latency[(n-1)/2]+self.latency[n/2])/2.,
+            "p95_ms":self.latency[(n*95).div_ceil(100)-1],
+        });
+        // Automatic context is in stable board order. Only explicit board
+        // searches are ranked and should return no hits for unrelated queries.
+        let details = if mode.ends_with("question") {
             json!({
-                "summary":mode, "positive_trials":self.positives, "negative_trials":self.negatives,
-                "recall_at_5":self.recall/pos, "mrr_at_5":self.rr/pos,
-                "precision_at_5":self.precision/pos, "unrelated_empty":self.empty as f64/self.negatives as f64,
-                "mean_results":self.returned as f64/n as f64,
-                "mean_profile_tokens": self.profile as f64/n as f64,
-                "mean_recall_tokens": self.recall_tokens as f64/n as f64,
-                "mean_injected_tokens":(self.profile+self.recall_tokens) as f64/n as f64,
-                "median_ms":(self.latency[(n-1)/2]+self.latency[n/2])/2.,
-                "p95_ms":self.latency[(n*95).div_ceil(100)-1],
+                "recall_all_labels":self.recall/pos, "in_scope_positive_trials":self.in_scope,
+                "in_scope_complete":self.complete, "out_of_scope_labels":self.outside,
+                "mean_board_tokens":self.board_tokens as f64/n as f64,
+                "mean_agenda_tokens":self.agenda_tokens as f64/n as f64,
+                "mean_episode_tokens":self.episode_tokens as f64/n as f64,
+                "mean_injected_tokens":(self.board_tokens+self.agenda_tokens+self.episode_tokens) as f64/n as f64,
             })
-        );
+        } else {
+            json!({
+                "recall_at_5":self.recall/pos, "mrr_at_5":self.rr/pos,
+                "precision_at_5":self.precision/pos,
+                "unrelated_empty":self.empty as f64/self.negatives as f64,
+            })
+        };
+        summary
+            .as_object_mut()
+            .unwrap()
+            .extend(details.as_object().unwrap().clone());
+        println!("{summary}");
     }
 }
 
@@ -197,9 +220,10 @@ fn measure(
     question: &mut Metrics,
     board: &mut Metrics,
 ) -> Result<()> {
-    // Simulate a new question with no prior context, plus unscoped board search.
-    // Keep each path's own project boost and result limit. Time includes query
-    // encoding and the full shared retrieval function, excluding diagnostics.
+    // Automatic context for a fresh chat vs unscoped, explicit board search.
+    // Time includes encoding and retrieval but excludes diagnostics.
+    let est = TokenEstimator::default();
+    let limit = u64::from(CONVERSATION_LIMIT);
     for mode in ["question", "board"] {
         let metrics = if mode == "question" {
             &mut *question
@@ -209,10 +233,11 @@ fn measure(
         for trial in 1..=3 {
             for c in cases.iter().filter(|c| c.split != "calibration") {
                 let split = &c.split;
-                let (text, project, limit, budget) = if mode == "question" {
-                    (compose(&c.text, "", &[]), c.project.as_str(), 8, 4000)
+                let automatic = mode == "question";
+                let (text, project) = if automatic {
+                    (compose(&c.text, "", &[]), c.project.as_str())
                 } else {
-                    (c.text.clone(), "", 100, u64::MAX)
+                    (c.text.clone(), "")
                 };
                 let start = Instant::now();
                 let vector = model.encode(Input::Query, &text)?;
@@ -221,40 +246,99 @@ fn measure(
                     vector: Some(&vector),
                     project,
                     now,
-                    limit,
-                    budget,
-                    matches_only: mode == "board",
-                    local_context: mode == "question",
+                    local_context: automatic,
                     ..Default::default()
                 };
-                let hits = store.read(|conn| Ok(search(conn, index, &q)?))?;
+                let (board, hits) = store.read(|conn| {
+                    if automatic {
+                        let board = retrieval::board(
+                            conn,
+                            index,
+                            &Query {
+                                text: &c.text,
+                                budget: (limit * 8 / 100).saturating_sub(est.text(BOARD_TITLE)),
+                                ..q
+                            },
+                        )?;
+                        let episodes = retrieval::episodes(
+                            conn,
+                            index,
+                            &Query {
+                                limit: EPISODE_LIMIT,
+                                budget: EPISODE_BUDGET.min(limit / 100),
+                                ..q
+                            },
+                        )?;
+                        Ok((Some(board), episodes))
+                    } else {
+                        Ok((
+                            None,
+                            search(
+                                conn,
+                                index,
+                                &Query {
+                                    limit: 100,
+                                    budget: u64::MAX,
+                                    ..q
+                                },
+                            )?,
+                        ))
+                    }
+                })?;
                 let ms = start.elapsed().as_secs_f64() * 1000.;
-                let ids = hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>();
-                metrics.observe(&c.relevant, &ids, ms);
-                // Match Active::recall and the per-entry costs in Context::assemble.
-                // No chat history, project instructions or budget trimming here.
-                let mut profile_tokens = 0;
-                let mut recall_tokens = 0;
-                if q.local_context {
-                    let profile = store
-                        .read(|conn| crate::conversations::recall::profile(conn, project, now))?;
-                    let est = TokenEstimator::default();
-                    for e in &profile {
-                        profile_tokens += est.text(&e.text);
+                let mut ids = vec![];
+                let (mut board_tokens, mut agenda_tokens, mut episode_tokens) = (0, 0, 0);
+                let mut outside: Vec<&String> = vec![];
+                if let Some(board) = board {
+                    // Independent check against fixture ownership. The frozen
+                    // labels include cross-project questions that remain valid
+                    // for explicit search but must not leak into a fresh chat.
+                    let visible = store.read(|conn| {
+                        let mut stmt = conn
+                            .prepare("SELECT id FROM memory_items WHERE scope IN ('global', ?1)")?;
+                        let rows = stmt
+                            .query_map([format!("project:{project}")], |r| r.get::<_, String>(0))?;
+                        Ok(rows.collect::<rusqlite::Result<HashSet<_>>>()?)
+                    })?;
+                    let mut block = BOARD_TITLE.to_string();
+                    for entry in board.entries {
+                        block.push('\n');
+                        block.push_str(&entry.text);
+                        ids.push(entry.id);
                     }
-                    for h in &hits {
-                        if !profile.iter().any(|e| e.id == h.id) {
-                            recall_tokens += est.text(&h.context_for(q.text));
-                        }
+                    ensure!(
+                        !board.overflow
+                            && ids.len() == visible.len()
+                            && visible.iter().all(|id| ids.contains(id))
+                    );
+                    outside.extend(c.relevant.iter().filter(|id| !visible.contains(*id)));
+                    metrics.outside += outside.len();
+                    if outside.len() < c.relevant.len() {
+                        metrics.in_scope += 1;
+                        metrics.complete += usize::from(
+                            c.relevant
+                                .iter()
+                                .all(|id| !visible.contains(id) || ids.contains(id)),
+                        );
                     }
-                    metrics.profile += profile_tokens;
-                    metrics.recall_tokens += recall_tokens;
+                    if !ids.is_empty() {
+                        board_tokens = est.text(&block);
+                    }
+                    episode_tokens = hits.iter().map(|h| est.text(&h.context_line())).sum();
+                    agenda_tokens = board.agenda.as_deref().map_or(0, |s| est.text(s));
+                    metrics.agenda_tokens += agenda_tokens;
+                    metrics.board_tokens += board_tokens;
+                    metrics.episode_tokens += episode_tokens;
                 }
+                let board_count = ids.len();
+                ids.extend(hits.iter().map(|h| h.id.clone()));
+                metrics.observe(&c.relevant, &ids, ms, !automatic);
                 let lexical = store.read(|conn| Ok(fts::search(conn, &text)?))?;
                 println!(
                     "{}",
                     json!({
-                        "split":split,"profile_tokens":profile_tokens,"recall_tokens":recall_tokens,"mode":mode,"trial":trial,"query":c.text,"project":project,
+                        "split":split,"board_tokens":board_tokens,"agenda_tokens":agenda_tokens,"episode_tokens":episode_tokens,
+                        "board_count":board_count,"outside":outside,"mode":mode,"trial":trial,"query":c.text,"project":project,
                         "expected":c.relevant,"hits":ids,"ms":ms,
                         "lexical":lexical,"nearest":index.nearest(&vector,50),
                     })

@@ -199,7 +199,7 @@ fn estimates_and_response_usage_calibration() {
 }
 
 #[test]
-fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
+fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     let scene = Scene::default();
     let entries = |id: &str| {
         vec![Entry {
@@ -208,8 +208,10 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
         }]
     };
     let extras = ExtraBlocks {
-        profile: entries("profile"),
-        recall: entries("memory"),
+        board: entries("a").into_iter().chain(entries("b")).collect(),
+        board_dropped: Some(6),
+        agenda: Some("当天安排".into()),
+        episodes: entries("episode"),
         checkpoint: entries("checkpoint"),
     };
     let history: Vec<_> = (1..=3)
@@ -242,25 +244,72 @@ fn budget_removes_recall_then_profile_then_oldest_whole_turn() {
     let all = ctx.assemble(&selection, &est).unwrap();
     assert_eq!(all.ledger.available, 30_000 - 8192);
     let total = all.ledger.total();
-    for (short, trimmed, turns) in [(1, 1, 3), (81, 2, 3), (161, 3, 2)] {
+    assert_eq!(all.ledger.blocks[1].entries, ["a", "b"]);
+    assert_eq!(all.ledger.board_dropped, Some(6));
+    let board = Message::System(format!(
+        "{BOARD_TITLE}\n{}\n{}",
+        "字".repeat(80),
+        "字".repeat(80)
+    ));
+    assert_eq!(all.request.messages[1], board);
+    assert_eq!(all.ledger.blocks[1].tokens, est.message(&board));
+    let agenda = Message::System("当天安排".into());
+    assert_eq!(all.request.messages[2], agenda);
+    assert_eq!(all.ledger.agenda_tokens, Some(est.message(&agenda)));
+    assert_eq!(
+        total,
+        all.request
+            .messages
+            .iter()
+            .map(|m| est.message(m))
+            .sum::<u64>()
+    );
+    let snapshot = all.ledger.snapshot("chat");
+    assert_eq!(
+        total,
+        snapshot["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["tokens"].as_u64().unwrap())
+            .sum::<u64>()
+    );
+    for (short, trimmed, turns) in [
+        (1, 1, vec![1, 2, 3]),
+        (all.ledger.blocks[2].tokens + 1, 2, vec![2, 3]),
+    ] {
         ctx.max_context = (total - short) as u32;
         let out = ctx.assemble(&selection, &est).unwrap();
         assert_eq!(out.ledger.trimmed, trimmed);
-        assert_eq!(
-            out.ledger.turns,
-            if turns == 3 {
-                vec![1, 2, 3]
-            } else {
-                vec![2, 3]
-            }
-        );
+        assert_eq!(out.ledger.turns, turns);
         assert!(out.ledger.blocks[2].entries.is_empty());
-        assert_eq!(out.ledger.blocks[1].entries.is_empty(), trimmed >= 2);
+        assert_eq!(out.ledger.blocks[1].entries, ["a", "b"]);
+        assert_eq!(out.request.messages[1], board);
+        assert_eq!(out.request.messages[2], agenda);
         assert_eq!(out.ledger.blocks[3].entries, ["checkpoint"]);
     }
+    // A tool round must count the two board IDs as a single message.
+    let mut request = all.request.clone();
+    let mut reports = Vec::new();
+    let mut accounting = Accounting {
+        ledger: all.ledger.clone(),
+        previous_len: request.messages.len(),
+        estimator: &est,
+        reports: &mut reports,
+    };
+    accounting.ledger.available = total as u32;
+    request.messages.push(Message::System("补".into()));
+    accounting.prepare(&mut request).unwrap();
+    assert_eq!(accounting.ledger.turns, [2, 3]);
+    assert_eq!(request.messages[..5], all.request.messages[..5]);
+    assert_eq!(
+        request.messages[5..request.messages.len() - 1],
+        all.request.messages[7..]
+    );
     ctx.max_context = 1;
     let out = ctx.assemble(&selection, &est).unwrap();
     assert!(out.ledger.turns.is_empty());
+    assert_eq!(out.request.messages[1], board);
     assert_eq!(out.request.messages.first(), all.request.messages.first());
     assert_eq!(out.request.messages.last(), all.request.messages.last());
     assert!(out.ledger.total() > u64::from(out.ledger.available));

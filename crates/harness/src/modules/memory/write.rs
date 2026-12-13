@@ -2,11 +2,10 @@
 mod candidates;
 mod decision;
 mod evidence;
-mod numbers;
+pub(super) mod numbers;
 mod pending;
-pub(crate) mod schedule;
 use super::{
-    fts,
+    fts, schedule,
     vectors::{blob, Index},
 };
 use crate::{

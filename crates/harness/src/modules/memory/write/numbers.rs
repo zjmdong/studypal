@@ -25,13 +25,13 @@ pub(super) fn numerals(text: &str) -> impl Iterator<Item = (Range<usize>, Option
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Part<'a> {
+pub(in crate::modules::memory) enum Part<'a> {
     Char(char),
     Number(i128),
     Literal(&'a str),
 }
 
-pub(super) fn key(text: &str) -> Vec<Part<'_>> {
+pub(in crate::modules::memory) fn key(text: &str) -> Vec<Part<'_>> {
     parts(text).into_iter().map(|(part, _)| part).collect()
 }
 

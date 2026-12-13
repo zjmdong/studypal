@@ -861,11 +861,23 @@ async fn memory_tools_require_intent_undo_and_respect_the_switch() {
         .unwrap();
     db.store
         .write(|tx| {
-            tx.execute("UPDATE memory_items SET type='preference'", [])?;
+            use studypal_harness::modules::memory::{retrieval, vectors};
             let project = default_project(tx)?;
-            assert_eq!(recall::profile(tx, &project, now_ms())?.len(), 1);
+            let board = || {
+                retrieval::board(
+                    tx,
+                    &vectors::Flat::default(),
+                    &retrieval::Query {
+                        project: &project,
+                        now: now_ms(),
+                        budget: u64::MAX,
+                        ..Default::default()
+                    },
+                )
+            };
+            assert_eq!(board()?.entries.len(), 1);
             tx.execute("UPDATE memory_items SET valid_to=0", [])?;
-            assert!(recall::profile(tx, &project, now_ms())?.is_empty());
+            assert!(board()?.entries.is_empty());
             tx.execute(
                 "INSERT INTO settings_kv VALUES('memory.enabled','false')",
                 [],

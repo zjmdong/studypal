@@ -12,16 +12,19 @@ fn request() -> Turn {
 }
 
 #[tokio::test]
-async fn profile_shows_both_legacy_goals_with_times_in_reverse_order() -> Result<()> {
+async fn board_shows_both_legacy_goals_in_chronological_order() -> Result<()> {
     let (_dir, active) = isolated().await?;
     seed(&active, "study", &[]).await?;
     active.store.write(|tx|{
         tx.execute_batch("INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
         VALUES ('a','化学目标85分','goal','project:study','[1]',1,1000,1000),
                ('z','化学目标95分','goal','project:study','[1]',1,2000,2000)")?;
-        let profile=crate::conversations::recall::profile(tx,"study",3000)?;
-        assert_eq!(profile.len(),2);
-        for (item,(id,at)) in profile.iter().zip([("z",2000),("a",1000)]) {
+        use studypal_harness::modules::memory::{retrieval, vectors};
+        let board=retrieval::board(tx,&vectors::Flat::default(),&retrieval::Query {
+            project:"study",now:3000,budget:u64::MAX,..Default::default()
+        })?.entries;
+        assert_eq!(board.len(),2);
+        for (item,(id,at)) in board.iter().zip([("a",1000),("z",2000)]) {
             assert_eq!(item.id,id);
             assert!(item.text.contains(&studypal_harness::modules::memory::retrieval::recorded_at(at)));
         }
@@ -429,16 +432,87 @@ async fn recall_request_labels_the_original_after_the_current_record() -> Result
     let body = serde_json::to_string(&request)?
         .replace(&recorded_at(1000), "earlier-time")
         .replace(&recorded_at(2000), "later-time");
-    let current = body.find("有效记忆（").context("current record")?;
+    let current = body
+        .find("[note · later-time] 每周做两次听写练习。")
+        .context("current record")?;
     let prior = body
-        .find("[旧记录，记录于 earlier-time")
+        .find("（此前记为：每周做三次听写练习。")
         .context("prior record")?;
-    ensure!(current < prior && body[prior..].contains("已更新为「每周做两次听写练习。」"));
+    ensure!(current < prior && body[prior..].contains("于 later-time 更新）"));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("crates/harness/tests/memory_eval_real/history.request.json");
     if std::env::var_os("STUDYPAL_BLESS_GOLDEN").is_some() {
         std::fs::write(&fixture, &body)?;
     }
     assert_eq!(body, std::fs::read_to_string(fixture)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn note_and_event_share_one_board_after_the_project_rules_and_before_episodes() -> Result<()>
+{
+    use studypal_harness::agent::{context::BOARD_TITLE, devlog::DevLog};
+    use studypal_harness::modules::memory::fts;
+    let (_dir, active) = isolated().await?;
+    seed(&active, "study", &[]).await?;
+    let chat_id = active.chat.clone();
+    active.store.write(move |tx| {
+        tx.execute_batch(
+            "UPDATE projects SET instructions='请简短作答' WHERE id='study';
+             INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
+             VALUES ('n','每天早上晨读古文','note','global',json_array('s'),1,2,2),
+                    ('e','校运会','event','project:study',json_array('s'),1,1,1),
+                    ('o','不带入的正文','note','project:other',json_array('s'),1,1,1);"
+        )?;
+        tx.execute(
+            "INSERT INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json)
+             VALUES('ep',?1,'study',1,2,?2)",
+             params![chat_id,json!({"topic":"校运会","summary":"答疑材料","key_points":[],"open":[],"sources":["s"]}).to_string()])?;
+        fts::index(tx,"episode","ep","校运会")?;
+        Ok(())
+    }).await?;
+    let chat = FakeProvider::with([Script::answer(
+        r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
+    )]);
+    let mut question = request();
+    question.user = "周四有哪些安排？校运会呢？".into();
+    question.explicit = false;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let log = DevLog::default();
+    log.set_enabled(true);
+    explicit_recorded_in(
+        &chat,
+        &selection,
+        &question,
+        &active,
+        log.recorder(&[]).map(Arc::new),
+    )
+    .await?;
+    let body = chat.requests()[0].body(&selection.wire);
+    let messages = &body["messages"];
+    ensure!(messages[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("请简短作答"));
+    let board = messages[1]["content"].as_str().context("board")?;
+    ensure!(
+        board.starts_with(BOARD_TITLE) && board.contains("校运会") && board.contains("晨读古文")
+    );
+    ensure!(!body.to_string().contains("不带入的正文"));
+    ensure!(messages[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("按这份列表列全"));
+    ensure!(messages[2]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
+    ensure!(messages[3]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("[学习片段"));
+    let ledger = &log.records()[0].ledgers[0];
+    ensure!(
+        ledger["agenda_tokens"].as_u64().is_some_and(|n| n > 0)
+            && ledger["blocks"][1]["entries"] == json!(["e", "n"])
+            && ledger["board_dropped"].is_null()
+    );
     Ok(())
 }

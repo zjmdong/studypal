@@ -35,8 +35,14 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
+#[path = "board_sample.rs"]
+mod board_sample;
+#[path = "crowded.rs"]
+mod crowded;
 #[path = "diagnostics.rs"]
 mod diagnostics;
+#[path = "replay_board.rs"]
+mod replay_board;
 #[path = "weekday.rs"]
 mod weekday;
 
@@ -69,12 +75,14 @@ impl Provider for Meter<'_> {
         let mut entries = 0;
         let mut history = 0;
         let mut history_lines = vec![];
+        let mut system_lines = vec![];
         for msg in req.messages.iter().skip(1) {
             if let Message::System(text) = msg {
+                system_lines.push(text);
                 entries += est.text(text);
-                if text.starts_with("[旧记录，") {
-                    history += est.text(text);
-                    history_lines.push(text);
+                for line in text.lines().filter(|s| s.starts_with("（此前记为：")) {
+                    history += est.text(line);
+                    history_lines.push(line);
                 }
             }
         }
@@ -85,6 +93,7 @@ impl Provider for Meter<'_> {
             rows.push(json!({
                 "model":req.model, "purpose":req.purpose, "started_at":started,
                 "entry_tokens":entries,"history_tokens":history,"history_lines":history_lines,
+                "system_lines":system_lines,
                 "reasoning":format!("{:?}", req.reasoning),
                 "usage":null, "cost_cny_nano":null, "error":null,
                 "error_stage":null,"error_kind":null,"http_status":null,
