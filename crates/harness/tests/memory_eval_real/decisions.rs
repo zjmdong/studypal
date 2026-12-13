@@ -24,6 +24,15 @@ struct Case {
     days: i64,
     decoy: String,
     ask: String,
+    old_ask: Option<String>,
+    decoy_ask: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FollowUp {
+    id: String,
+    old_ask: String,
+    decoy_ask: Option<String>,
 }
 
 // Per-case metering on real provider traffic. Record only usage and error
@@ -48,13 +57,30 @@ impl Provider for Meter<'_> {
         req: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
+        use studypal_harness::llm::{tokens::TokenEstimator, Message};
         let started = now_ms();
+        // Count only injected entries, without question, instructions or
+        // tool schemas. These are local estimates, not billable tokens.
+        let est = TokenEstimator::default();
+        let mut entries = 0;
+        let mut history = 0;
+        let mut history_lines = vec![];
+        for msg in req.messages.iter().skip(1) {
+            if let Message::System(text) = msg {
+                entries += est.text(text);
+                if text.starts_with("[旧记录，") {
+                    history += est.text(text);
+                    history_lines.push(text);
+                }
+            }
+        }
         let flash = req.model == DEFAULT_MODEL;
         let calls = self.calls.clone();
         let i = {
             let mut rows = calls.lock().unwrap();
             rows.push(json!({
                 "model":req.model, "purpose":req.purpose, "started_at":started,
+                "entry_tokens":entries,"history_tokens":history,"history_lines":history_lines,
                 "reasoning":format!("{:?}", req.reasoning),
                 "usage":null, "cost_cny_nano":null, "error":null
             }));
@@ -226,11 +252,24 @@ async fn trial(ev: &Evaluation, case: &Case, i: usize) -> Result<Value> {
     fresh(&mut active).await?;
     let reply = explicit_in(&meter, &ev.selection, &turn(&case.ask, false), &active).await?;
     meter.collect("reply", &mut calls);
+    let mut direct = vec![];
+    // Each question starts a separate chat, with no answer from another
+    // question in the conversation. The original database snapshot is shared.
+    for (target, question, text) in [
+        ("old", &case.old_ask, &case.old),
+        ("decoy", &case.decoy_ask, &case.decoy),
+    ] {
+        let Some(ask) = question else { continue };
+        fresh(&mut active).await?;
+        let response = explicit_in(&meter, &ev.selection, &turn(ask, false), &active).await?;
+        meter.collect(target, &mut calls);
+        direct.push(json!({"target":target,"text":text,"ask":ask,"reply":response}));
+    }
     Ok(json!({
         "source":source,"old":old,"before":before,"immediate":tool["items"],
         "events":tool["events"],"tool_ms":tool["elapsed_ms"],"completed":tool["completed"],
         "applied":applied,"items":saved,"reply":reply,"probe":probe,
-        "trace":memory,"calls":calls
+        "trace":memory,"calls":calls,"direct":direct
     }))
 }
 
@@ -271,34 +310,20 @@ async fn decision_development_recall() -> Result<()> {
     Ok(())
 }
 
-// The old holdout is now a development split. Reserve one result per version
-// in the same evidence directory for v2. live_evaluation uses create_new.
-fn guard_holdout_v2(version: &str, cases: &[Case]) -> Result<()> {
+// Public development splits may be compared repeatedly. Reserve v3 for
+// one final batch of three passes; live_evaluation uses create_new.
+fn guard_holdout_v3(version: &str, cases: &[Case]) -> Result<()> {
     let path = PathBuf::from(std::env::var("STUDYPAL_DECISION_RESULTS")?);
-    let expected = format!("holdout_v2-{version}.jsonl");
-    ensure!(path.file_name().and_then(|n| n.to_str()) == Some(expected.as_str()));
-    ensure!(!path.try_exists()?, "holdout_v2 result already exists");
-    ensure!((1..=60).all(|i| cases.iter().any(|c| c.id == format!("v{i:02}"))));
-    if version == "after" {
-        let mut pending: std::collections::HashSet<_> = (1..=3)
-            .flat_map(|round| cases.iter().map(move |c| (c.id.clone(), round)))
-            .collect();
-        let baseline = std::fs::read_to_string(path.with_file_name("holdout_v2-before.jsonl"))?;
-        for line in baseline.lines() {
-            let row: Value = serde_json::from_str(line)?;
-            let id = row["case"].as_str().context("missing baseline case")?;
-            let round = row["round"].as_u64().context("missing baseline round")?;
-            ensure!(
-                row["split"] == "holdout_v2"
-                    && row["version"] == "before"
-                    && row["suite"] == "decisions"
-                    && row["model"] == DEFAULT_MODEL
-                    && pending.remove(&(id.to_owned(), round)),
-                "unexpected holdout_v2 baseline row"
-            );
-        }
-        ensure!(pending.is_empty(), "incomplete holdout_v2 baseline");
-    }
+    ensure!(
+        version == "after"
+            && path.file_name().and_then(|n| n.to_str()) == Some("holdout_v3-after.jsonl")
+    );
+    ensure!(!path.try_exists()?, "holdout_v3 result already exists");
+    ensure!((1..=60).all(|i| cases.iter().any(|c| c.id == format!("t{i:02}"))));
+    ensure!(cases
+        .iter()
+        .filter(|c| matches!(c.category.as_str(), "parallel" | "unrelated"))
+        .all(|c| c.old_ask.as_ref().is_some_and(|q| !q.trim().is_empty())));
     Ok(())
 }
 
@@ -312,12 +337,26 @@ async fn memory_decisions_deepseek() -> Result<()> {
         "development" => (include_str!("development.json"), 24),
         "holdout" => (include_str!("holdout.json"), 60),
         "holdout_v2" => (include_str!("holdout_v2.json"), 60),
+        "holdout_v3" => (include_str!("holdout_v3.json"), 60),
         _ => anyhow::bail!("unknown decision split"),
     };
-    let cases: Vec<Case> = serde_json::from_str(data)?;
+    let mut cases: Vec<Case> = serde_json::from_str(data)?;
     ensure!(cases.len() == count);
-    if split == "holdout_v2" {
-        guard_holdout_v2(&version, &cases)?;
+    if split == "holdout_v3" {
+        guard_holdout_v3(&version, &cases)?;
+    } else if matches!(split.as_str(), "holdout" | "holdout_v2") {
+        let extra: Vec<FollowUp> = serde_json::from_str(include_str!("old_questions.json"))?;
+        for case in cases
+            .iter_mut()
+            .filter(|c| matches!(c.category.as_str(), "parallel" | "unrelated"))
+        {
+            let q = extra
+                .iter()
+                .find(|q| q.id == case.id)
+                .context("missing follow-up")?;
+            case.old_ask = Some(q.old_ask.clone());
+            case.decoy_ask.clone_from(&q.decoy_ask);
+        }
     }
     let ev = live_evaluation("STUDYPAL_DECISION_RESULTS")?;
     ensure!(
