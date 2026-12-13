@@ -24,16 +24,19 @@ struct Item {
 
 // Only current originals participate, and only after scope and budget selection.
 // A stable sort retains board order among entries for the same time of day.
-fn agenda(items: &[Item]) -> String {
+fn agenda(items: &[Item], question: &Recurrence) -> String {
     let mut lines: Vec<_> = items.iter().filter_map(|i| i.slot.as_ref()).collect();
     lines.sort_by_key(|(order, _)| *order);
-    let mut text = String::from("按记忆推算的当天安排");
+    let mut text = format!(
+        "按记忆推算，{}适用的安排共 {} 项（请全部列出，不要合并或删减）：",
+        question.heading_scope(),
+        lines.len()
+    );
     if lines.is_empty() {
         text.push_str("\n没有匹配的已标注安排。");
     }
-    for (_, line) in lines {
-        text.push_str("\n- ");
-        text.push_str(line);
+    for (i, (_, line)) in lines.iter().enumerate() {
+        text.push_str(&format!("\n{}. {line}", i + 1));
     }
     let unknown = items.iter().filter(|i| !i.timed).count();
     if unknown != 0 {
@@ -94,8 +97,8 @@ pub fn board_with_encoder(
             let slot = schedule
                 .as_ref()
                 .zip(question.as_ref())
-                .and_then(|(time, filter)| time.order_for(filter))
-                .map(|order| (order, body.clone()));
+                .and_then(|(time, filter)| time.slot_for(filter))
+                .map(|(order, period)| (order, format!("{period}：{body}")));
             let mut text = format!("[{kind} · {}] {body}", recorded_at(at));
             if let Some(old) = row.get::<_, Option<String>>(5)? {
                 let date = recorded_at(row.get(6)?);
@@ -163,7 +166,7 @@ pub fn board_with_encoder(
         dropped: count - items.len(),
         agenda: question
             .filter(|_| !items.is_empty())
-            .map(|_| agenda(&items)),
+            .map(|q| agenda(&items, &q)),
         entries: items.into_iter().map(|x| x.entry).collect(),
         tokens,
         overflow,

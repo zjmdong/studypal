@@ -299,16 +299,19 @@ fn day_and_period_change_only_the_derived_message_not_the_board() {
             assert!(base.entries.iter().zip(&other.entries).all(|(a,b)|a.text==b.text));
         }
         assert_eq!(weekday.agenda.unwrap(),
-            "按记忆推算的当天安排\n- 每个工作日早上练字。〔周一至周五·早上〕\n- 每天午后读书。〔每天·午后〕\n- 周二傍晚排练。〔周二·傍晚〕\n- 晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
+            "按记忆推算，周二适用的安排共 4 项（请全部列出，不要合并或删减）：\n1. 早上：每个工作日早上练字。〔周一至周五·早上〕\n2. 午后：每天午后读书。〔每天·午后〕\n3. 傍晚：周二傍晚排练。〔周二·傍晚〕\n4. 晚上：晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
         assert_eq!(evening.agenda.unwrap(),
-            "按记忆推算的当天安排\n- 晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
+            "按记忆推算，晚上适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 晚上：晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
         assert_eq!(weekend.agenda.unwrap(),
-            "按记忆推算的当天安排\n- 周末上午上课。〔周六至周日·上午〕\n另有 1 条记录未写明时间，见记忆块");
+            "按记忆推算，周日上午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 上午：周末上午上课。〔周六至周日·上午〕\n另有 1 条记录未写明时间，见记忆块");
+        let empty = read("周二上午")?;
+        assert_eq!(empty.agenda.unwrap(),
+            "按记忆推算，周二上午适用的安排共 0 项（请全部列出，不要合并或删减）：\n没有匹配的已标注安排。\n另有 1 条记录未写明时间，见记忆块");
         // Keep the protected original and never bring dropped rows back via the agenda.
         let tiny = board(tx,&index,&Query {text:"周二",budget:1,..query()})?;
         assert_eq!(ids(&tiny),["b"]);
         assert_eq!(tiny.dropped,5);
-        assert_eq!(tiny.agenda.unwrap(),"按记忆推算的当天安排\n- 每个工作日早上练字。〔周一至周五·早上〕");
+        assert_eq!(tiny.agenda.unwrap(),"按记忆推算，周二适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每个工作日早上练字。〔周一至周五·早上〕");
         Ok(())
     }).unwrap();
 }

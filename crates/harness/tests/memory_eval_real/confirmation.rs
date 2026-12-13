@@ -503,7 +503,7 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         .as_str()
         .unwrap()
         .contains("按这份列表列全"));
-    ensure!(messages[2]["content"]=="按记忆推算的当天安排\n- 每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
+    ensure!(messages[2]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
     ensure!(messages[3]["content"]
         .as_str()
         .unwrap()

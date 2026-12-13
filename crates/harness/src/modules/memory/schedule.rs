@@ -342,9 +342,26 @@ impl Recurrence {
         format!("〔{}〕", parts.join("；"))
     }
 
+    /// The heading names the requested scope, not the scope of an item.
+    pub(crate) fn heading_scope(&self) -> String {
+        self.0
+            .iter()
+            .map(|s| {
+                let mut name = if s.days == 0 {
+                    String::new()
+                } else {
+                    day_label(s.days)
+                };
+                name.push_str(&s.time_label);
+                name
+            })
+            .collect::<Vec<_>>()
+            .join("、")
+    }
+
     /// An omitted weekday includes every day, but an omitted time cannot
     /// satisfy a specific period. Sort on the earliest matching period only.
-    pub(crate) fn order_for(&self, question: &Self) -> Option<u8> {
+    pub(crate) fn slot_for(&self, question: &Self) -> Option<(u8, &str)> {
         self.0
             .iter()
             .flat_map(|item| {
@@ -358,15 +375,15 @@ impl Recurrence {
                         item.times & q.times
                     };
                     if times != 0 {
-                        Some(times.trailing_zeros() as u8)
+                        Some((times.trailing_zeros() as u8, item.time_label.as_str()))
                     } else if q.times == 0 {
-                        Some(u8::MAX)
+                        Some((u8::MAX, "未写时段"))
                     } else {
                         None
                     }
                 })
             })
-            .min()
+            .min_by_key(|(order, _)| *order)
     }
 }
 
@@ -450,7 +467,9 @@ mod tests {
     }
 
     fn matches(item: &str, question: &str) -> Option<u8> {
-        Recurrence::parse(item)?.order_for(&Recurrence::question(question)?)
+        Recurrence::parse(item)?
+            .slot_for(&Recurrence::question(question)?)
+            .map(|(order, _)| order)
     }
 
     #[test]
