@@ -60,7 +60,7 @@ async fn reasserting_an_extracted_habit_keeps_its_id_and_both_sources() -> Resul
             r#"{"text":"我每周日下午整理错题本。"}"#,
         ),
         Script::answer(
-            r#"{"decision":"same","target":1,"slot":"每周整理错题本","evidence":"每周日下午整理错题本"}"#,
+            r#"{"decision":"same","values":[],"target":1,"slot":"每周整理错题本","evidence":"每周日下午整理错题本"}"#,
         ),
         Script::answer(
             r#"{"sentences":[{"display":"之前已经记着了。","speech":"之前已经记着了。"}]}"#,

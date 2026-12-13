@@ -124,6 +124,7 @@ mod tests {
     async fn save_pair(
         next: &str,
         script: Script,
+        confirmation: Option<&str>,
     ) -> (tempfile::TempDir, Active, ToolContext, String, String) {
         assert!(crate::test_mode::data_dir().is_none());
         let dir = tempfile::tempdir().unwrap();
@@ -147,7 +148,8 @@ mod tests {
             .call(&ctx, json!({"text":OLD}))
             .await;
         active.anchor = "second".into();
-        let provider = FakeProvider::with([script]);
+        let provider =
+            FakeProvider::with(std::iter::once(script).chain(confirmation.map(Script::answer)));
         let comparison = recall::Comparison {
             provider: &provider,
             model: "local",
@@ -159,7 +161,7 @@ mod tests {
             [1]
         .call(&ctx, json!({"text":next}))
         .await;
-        assert_eq!(provider.calls(), 1);
+        assert_eq!(provider.calls(), 1 + usize::from(confirmation.is_some()));
         (
             dir,
             active,
@@ -184,7 +186,12 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_replacement_and_undo_restore_one_searchable_goal() {
-        let (_dir, active, ctx, old, new) = save_pair(NEW, Script::answer(REPLACE)).await;
+        let (_dir, active, ctx, old, new) = save_pair(
+            NEW,
+            Script::answer(REPLACE),
+            Some(r#"{"yes":true,"name":"期末数学"}"#),
+        )
+        .await;
         let tools = recall::tools(&active, "");
         assert_eq!(current(&active), [NEW]);
         let args = json!({"query":"数学目标"});
@@ -199,13 +206,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undo_after_a_veto_only_removes_the_new_fact() {
+        let (_dir, active, ctx, _, new) =
+            save_pair(NEW, Script::answer(REPLACE), Some(r#"{"yes":false}"#)).await;
+        assert_eq!(current(&active), [OLD, NEW]);
+        recall::tools(&active, "")[1]
+            .undo(&ctx, &new)
+            .await
+            .unwrap();
+        assert_eq!(current(&active), [OLD]);
+    }
+
+    #[tokio::test]
     async fn failed_comparison_or_evidence_mismatch_keeps_both_facts() {
         for (text, reply) in [
             (NEW, Script::refuse(ErrorCode::Timeout, "timeout")),
             ("我的期末英语目标改成120分", Script::answer(REPLACE)),
             ("我的期末数学目标是120分", Script::answer(REPLACE)),
         ] {
-            let (_dir, active, _, _, _) = save_pair(text, reply).await;
+            let (_dir, active, _, _, _) = save_pair(text, reply, None).await;
             assert_eq!(current(&active), [OLD, text]);
         }
     }
