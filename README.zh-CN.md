@@ -122,35 +122,32 @@
 
 ```mermaid
 flowchart LR
-    subgraph PC["你的电脑"]
-        direction LR
-        subgraph Sense["感知（离线）"]
-            CAM["📷 摄像头"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
-            DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
-            MIC["🎙️ 麦克风"] --> KWS["唤醒词<br/>sherpa-onnx"]
-            KWS --> VAD["句尾判断<br/>WebRTC VAD"]
-        end
-        subgraph Harness["StudyPal harness（Rust）"]
-            CTX["上下文<br/>规则 · 记忆 · 对话 · 纸面"]
-            LOOP["Agent 循环"]
-            TOOLS["工具<br/>读 PDF · 翻看对话 · 记忆 · 朗读"]
-            MEM[("本地数据库<br/>对话 · 文件 · 记忆")]
-        end
+    subgraph Sense["你的电脑（离线）"]
+        CAM["📷 摄像头"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
+        DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
+        MIC["🎙️ 麦克风"] --> KWS["唤醒词<br/>sherpa-onnx"]
+        KWS --> VAD["句尾判断<br/>WebRTC VAD"]
+    end
+    subgraph Harness["StudyPal harness（Rust，在你的电脑上）"]
+        CTX["上下文<br/>规则、记忆、对话、纸面"] --> LOOP["Agent 循环"]
+        LOOP --> TOOLS["工具<br/>读 PDF、翻看对话、记忆、朗读"]
+        TOOLS --> LOOP
+        MEM["本地数据库<br/>对话、文件、记忆"] --> CTX
+        TOOLS --> MEM
+        LOOP -->|每轮结束后更新记忆| MEM
     end
     subgraph Cloud["模型服务"]
         ASR["语音转文字"]
         LLM["视觉对话模型<br/>可开启思考"]
         TTS["文字转语音"]
     end
-    VAD --> ASR --> CTX
+    VAD --> ASR
+    ASR --> CTX
     HAND --> CTX
-    MEM --> CTX
-    CTX --> LOOP
-    LOOP <--> LLM
-    LOOP <--> TOOLS
-    TOOLS <--> MEM
-    LOOP -- "每轮结束后更新记忆" --> MEM
-    LOOP --> TTS --> SPK["🔊 语音提示"]
+    LOOP --> LLM
+    LLM --> LOOP
+    LOOP --> TTS
+    TTS --> SPK["🔊 语音提示"]
     LOOP --> UI["💬 带公式的回答"]
 ```
 

@@ -122,35 +122,32 @@ Camera and microphone are processed on your computer. Conversations, files and m
 
 ```mermaid
 flowchart LR
-    subgraph PC["Your computer"]
-        direction LR
-        subgraph Sense["Sensing (offline)"]
-            CAM["📷 Webcam"] --> DOC["Paper detection<br/>ONNX + OpenCV"]
-            DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
-            MIC["🎙️ Microphone"] --> KWS["Wake word<br/>sherpa-onnx"]
-            KWS --> VAD["End of speech<br/>WebRTC VAD"]
-        end
-        subgraph Harness["StudyPal harness (Rust)"]
-            CTX["Context<br/>rules · memory · chat · page"]
-            LOOP["Agent loop"]
-            TOOLS["Tools<br/>read PDF · look back · memory · read aloud"]
-            MEM[("Local database<br/>chats · files · memory")]
-        end
+    subgraph Sense["Your computer (offline)"]
+        CAM["📷 Webcam"] --> DOC["Paper detection<br/>ONNX + OpenCV"]
+        DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
+        MIC["🎙️ Microphone"] --> KWS["Wake word<br/>sherpa-onnx"]
+        KWS --> VAD["End of speech<br/>WebRTC VAD"]
+    end
+    subgraph Harness["StudyPal harness (Rust, on your computer)"]
+        CTX["Context<br/>rules, memory, chat, page"] --> LOOP["Agent loop"]
+        LOOP --> TOOLS["Tools<br/>read PDF, look back, memory, read aloud"]
+        TOOLS --> LOOP
+        MEM["Local database<br/>chats, files, memory"] --> CTX
+        TOOLS --> MEM
+        LOOP -->|learns after each turn| MEM
     end
     subgraph Cloud["Model service"]
         ASR["Speech → text"]
         LLM["Vision chat model<br/>with thinking"]
         TTS["Text → speech"]
     end
-    VAD --> ASR --> CTX
+    VAD --> ASR
+    ASR --> CTX
     HAND --> CTX
-    MEM --> CTX
-    CTX --> LOOP
-    LOOP <--> LLM
-    LOOP <--> TOOLS
-    TOOLS <--> MEM
-    LOOP -- "learns after each turn" --> MEM
-    LOOP --> TTS --> SPK["🔊 Spoken hint"]
+    LOOP --> LLM
+    LLM --> LOOP
+    LOOP --> TTS
+    TTS --> SPK["🔊 Spoken hint"]
     LOOP --> UI["💬 Answer with KaTeX"]
 ```
 
