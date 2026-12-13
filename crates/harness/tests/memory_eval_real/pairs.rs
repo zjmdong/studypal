@@ -5,16 +5,48 @@ use super::*;
 use futures_util::StreamExt;
 use studypal_harness::{
     embedding::Input,
-    llm::{Catalog, ChatRequest, EventStream, LlmError, Purpose, StreamEvent},
+    llm::{Catalog, ChatRequest, EventStream, FinishReason, LlmError, Purpose, StreamEvent},
     modules::memory::write::{Change, Fact},
     store::now_ms,
 };
 
 #[derive(Default)]
-struct TraceRows(Vec<(Value, String)>);
+struct TraceCall {
+    input: Value,
+    output: String,
+    complete: bool,
+}
+
+// A single trial issues its memory calls serially. Join an update proposal
+// only to the immediately following verification of that exact pair. A
+// positive answer is not proof of a commit: the locked recheck can veto it.
+fn replacement(input: &Value, proposal: &Value, next: Option<&TraceCall>) -> Value {
+    let reason = &proposal["reason"];
+    let target = input["related"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == proposal["target"]));
+    let Some(call) = next.filter(|call| {
+        target.is_some_and(|r| r["text"] == call.input["old"])
+            && input["candidate"] == call.input["fact"]
+            && input["statement"] == call.input["statement"]
+    }) else {
+        return json!({"reason":reason, "check":"not_asked", "answer":null});
+    };
+    let check = if call.input["check"] == "previous_slot_cancelled" {
+        "previous_slot_cancelled"
+    } else {
+        "standard"
+    };
+    let answer = serde_json::from_str::<Value>(&call.output)
+        .ok()
+        .filter(|v| call.complete && v.as_object().is_some_and(|o| o.len() == 1))
+        .and_then(|v| v["yes"].as_bool());
+    json!({"reason":reason, "check":check, "answer":answer})
+}
+
 pub(super) struct Trace<'a> {
     inner: &'a dyn Provider,
-    rows: Arc<Mutex<TraceRows>>,
+    rows: Arc<Mutex<Vec<TraceCall>>>,
 }
 impl<'a> Trace<'a> {
     pub(super) fn new(inner: &'a dyn Provider) -> Self {
@@ -24,11 +56,16 @@ impl<'a> Trace<'a> {
         }
     }
     pub(super) fn take(&self) -> Vec<Value> {
-        std::mem::take(&mut self.rows.lock().unwrap().0)
-            .into_iter()
-            .map(|(input, output)| {
-                let reply = serde_json::from_str::<Value>(&output).ok();
-                json!({"input":input,"output":reply})
+        let rows = std::mem::take(&mut *self.rows.lock().unwrap());
+        rows.iter()
+            .enumerate()
+            .map(|(i, call)| {
+                let reply = serde_json::from_str::<Value>(&call.output).unwrap_or_default();
+                let mut row = json!({"input":call.input,"output":reply,"complete":call.complete});
+                if reply["decision"] == "update" {
+                    row["replacement"] = replacement(&call.input, &reply, rows.get(i + 1));
+                }
+                row
             })
             .collect()
     }
@@ -53,11 +90,11 @@ impl Provider for Trace<'_> {
             if let [Part::Text(text)] = parts.as_slice() {
                 let i = {
                     let mut rows = self.rows.lock().unwrap();
-                    let i = rows.0.len();
-                    rows.0.push((
-                        serde_json::from_str(text).unwrap_or_default(),
-                        String::new(),
-                    ));
+                    let i = rows.len();
+                    rows.push(TraceCall {
+                        input: serde_json::from_str(text).unwrap_or_default(),
+                        ..Default::default()
+                    });
                     i
                 };
                 let rows = self.rows.clone();
@@ -65,10 +102,14 @@ impl Provider for Trace<'_> {
                     .inner
                     .chat(req, cancel)
                     .await?
-                    .inspect_ok(move |event| {
-                        if let StreamEvent::Text(part) = event {
-                            rows.lock().unwrap().0[i].1.push_str(part);
+                    .inspect_ok(move |event| match event {
+                        StreamEvent::Text(part) => rows.lock().unwrap()[i].output.push_str(part),
+                        StreamEvent::Done {
+                            finish: FinishReason::Stop,
+                        } => {
+                            rows.lock().unwrap()[i].complete = true;
                         }
+                        _ => {}
                     })
                     .boxed());
             }
@@ -230,4 +271,36 @@ async fn memory_parallel_deepseek() -> Result<()> {
     stream::iter((1..=3).map(Ok))
         .try_for_each_concurrent(3, |n| trial(&ev, n, include_str!("parallel.json")))
         .await
+}
+
+#[test]
+fn trace_distinguishes_veto_from_missing_or_unrelated_verification() {
+    let input = json!({"candidate":"周二", "statement":"改到周二",
+                       "related":[{"id":1,"text":"周一"}]});
+    let proposal = json!({"decision":"update","target":1,"reason":"explicit_change"});
+    let mut verification = TraceCall {
+        input: json!({"old":"周一","fact":"周二","statement":"改到周二"}),
+        output: r#"{"yes":true}"#.into(),
+        complete: true,
+    };
+    let check = |next: Option<&TraceCall>| replacement(&input, &proposal, next);
+    assert_eq!(check(None)["check"], "not_asked");
+    assert_eq!(
+        check(Some(&verification)),
+        json!({
+            "reason":"explicit_change","check":"standard","answer":true
+        })
+    );
+    verification.input["check"] = json!("previous_slot_cancelled");
+    verification.output = r#"{"yes":false}"#.into();
+    assert_eq!(
+        check(Some(&verification)),
+        json!({
+            "reason":"explicit_change","check":"previous_slot_cancelled","answer":false
+        })
+    );
+    verification.complete = false;
+    assert_eq!(check(Some(&verification))["answer"], Value::Null);
+    verification.input["old"] = json!("周五");
+    assert_eq!(check(Some(&verification))["check"], "not_asked");
 }

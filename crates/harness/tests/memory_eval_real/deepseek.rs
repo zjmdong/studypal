@@ -129,7 +129,10 @@ fn items(active: &Active) -> Result<Vec<Value>> {
 async fn explicit(provider: &dyn Provider, selection: &Selection, t: &Turn) -> Result<Value> {
     let (_dir, active) = isolated().await?;
     seed(&active, &t.project, &[]).await?;
-    explicit_in(provider, selection, t, &active).await
+    let trace = pairs::Trace::new(provider);
+    let mut reply = explicit_in(&trace, selection, t, &active).await?;
+    reply["trace"] = json!(trace.take());
+    Ok(reply)
 }
 
 async fn explicit_in(
