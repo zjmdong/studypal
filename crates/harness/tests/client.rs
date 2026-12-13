@@ -2,6 +2,8 @@
 //! goes to the internet.
 
 mod common;
+#[path = "common/turn.rs"]
+mod turn;
 
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -248,6 +250,90 @@ async fn sends_every_0_2_0_request_byte_for_byte() {
             .count();
         assert_eq!(studypal, 0, "BYOK sends no StudyPal headers");
     }
+}
+
+#[tokio::test]
+async fn incomplete_sentence_document_retries_once_and_bills_both_responses() {
+    use studypal_harness::{
+        agent::events::{Envelope, EventBus, EventSink, TurnEvent, TurnStatus},
+        channels::scene::Scene,
+        llm::{
+            catalog::{select_for_settings, ChatSettings},
+            tokens::TokenEstimator,
+        },
+        registry::executor::Executor,
+    };
+    #[derive(Default)]
+    struct Events(Mutex<Vec<TurnEvent>>);
+    impl EventSink for Events {
+        fn send(&self, e: &Envelope) {
+            self.0.lock().unwrap().push(e.event.clone());
+        }
+    }
+    // The SSE stream itself is complete. Only the document in the assistant
+    // message is broken. Include usage in a separate, later chunk.
+    let reply = |content: &str| {
+        let text =
+            serde_json::json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
+        let usage = serde_json::json!({"usage":{"prompt_tokens":15,"prompt_cache_hit_tokens":9,"completion_tokens":4}});
+        Reply::stream(format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_bytes())
+    };
+    let server = Server::start(vec![
+        reply(r#"{"sentences":[{"display":"broken"#),
+        reply(turn::ANSWER),
+    ])
+    .await;
+    let cap = turn::capability();
+    let selection =
+        select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let log = Arc::new(Events::default());
+    let report = turn::runner(
+        &provider(&server, selection.wire),
+        &selection,
+        &Executor::new(),
+        &EventBus::new(64, vec![log.clone()]),
+        &TokenEstimator::default(),
+    )
+    .run(&cap, turn::input(&Scene::default()), Default::default())
+    .await;
+    let sent = server.seen();
+    let events = log.0.lock().unwrap();
+    let captions = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::Sentence { display, speech } => Some((display.as_str(), speech.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let receipts = events
+        .iter()
+        .filter(|e| matches!(e, TurnEvent::RequestUsage { .. }))
+        .count();
+    println!(
+        "requests={} receipts={receipts} usage={:?} captions={captions:?}",
+        sent.len(),
+        report.usage
+    );
+    assert_eq!(report.status, TurnStatus::Completed);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].body, sent[1].body);
+    assert_eq!(captions, [("First.", "First."), ("Second.", "Second.")]);
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Error { .. })));
+    assert_eq!(receipts, 2);
+    assert_eq!(
+        (
+            report.usage.input_tokens,
+            report.usage.cached_tokens,
+            report.usage.output_tokens
+        ),
+        (30, 18, 8)
+    );
+    assert_eq!(report.ledgers.len(), 2);
+    assert_eq!(report.ledgers[0].total(), report.ledgers[1].total());
+    assert_eq!(report.messages.len(), 1);
+    assert!(
+        matches!(&report.messages[0], Message::Assistant{content:Some(s),..} if s==turn::ANSWER)
+    );
 }
 
 #[tokio::test]

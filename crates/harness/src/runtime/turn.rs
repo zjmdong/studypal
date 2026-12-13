@@ -1,7 +1,7 @@
 use crate::agent::{
     context::{AnsweredTurn, Context, ExtraBlocks, Ledger},
     events::{EventBus, Turn, TurnEvent, TurnStatus},
-    r#loop::{append_messages, finish_turn, AgentLoop, History, SpeakLine},
+    r#loop::{append_messages, finish_turn, AgentLoop, History, SpeakLine, TurnProgress},
 };
 use crate::channels::{
     output::{Line, ReplyEnd, ReplyProcessor, Sentences},
@@ -18,6 +18,7 @@ use crate::registry::{
 };
 use anyhow::ensure;
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -112,7 +113,7 @@ pub struct TurnSteps<'a> {
     speech: Option<Box<SpeakLine<'a>>>,
     messages: Messages,
     ledgers: Vec<Ledger>,
-    usage: Usage,
+    progress: TurnProgress,
 }
 
 impl TurnSteps<'_> {
@@ -197,7 +198,7 @@ impl TurnSteps<'_> {
             self.turn.clone(),
             self.cancel,
             self.speech.as_deref(),
-            &mut self.usage,
+            &mut self.progress,
         )
         .await
     }
@@ -235,13 +236,25 @@ impl TurnRunner<'_> {
         // the turn ends) is given up when its ticket is dropped, so later speech never
         // waits for it.
         let (sender, receiver) = speech
-            .map(|_| mpsc::unbounded_channel::<(Line, Ticket)>())
+            .map(|_| mpsc::unbounded_channel::<(Line, Ticket, bool)>())
             .unzip();
         let speak_line = speech.zip(sender).map(|(output, sender)| {
             let queue = output.queue;
+            let turn = turn.clone();
+            let first = AtomicBool::new(true);
             Box::new(move |line: Line| {
+                // A format error can end generation in this same poll, before
+                // the voice task ever runs. Commit the first caption now.
+                // Later captions still wait for the previous sentence's audio.
+                let captioned = first.swap(false, Ordering::Relaxed);
+                if captioned {
+                    turn.lock().unwrap().emit(TurnEvent::Sentence {
+                        display: line.display.clone(),
+                        speech: line.speech.clone(),
+                    });
+                }
                 // A send after the voice has stopped drops the line and frees its place.
-                let _ = sender.send((line, queue.ticket()));
+                let _ = sender.send((line, queue.ticket(), captioned));
             }) as Box<SpeakLine<'_>>
         });
         let mut steps = TurnSteps {
@@ -254,7 +267,10 @@ impl TurnRunner<'_> {
             speech: speak_line,
             messages: Messages::default(),
             ledgers: Vec::new(),
-            usage: Usage::default(),
+            progress: TurnProgress {
+                usage: Usage::default(),
+                can_retry_format: matches!(cap.output, OutputMode::Sentences),
+            },
         };
         let generate = async {
             let result = match &cap.run {
@@ -276,6 +292,7 @@ impl TurnRunner<'_> {
                         speech: script,
                     },
                     ticket,
+                    captioned,
                 )) = lines.recv().await
                 {
                     if cancel.is_cancelled() {
@@ -283,10 +300,12 @@ impl TurnRunner<'_> {
                     }
                     let text = (!speech.cancel.is_cancelled())
                         .then(|| spoken_text(&display, &script, speech.wake_words));
-                    turn.lock().unwrap().emit(TurnEvent::Sentence {
-                        display,
-                        speech: script,
-                    });
+                    if !captioned {
+                        turn.lock().unwrap().emit(TurnEvent::Sentence {
+                            display,
+                            speech: script,
+                        });
+                    }
                     let Some(text) = text else {
                         drop(ticket); // Muted: give the place up now.
                         continue;
@@ -303,13 +322,18 @@ impl TurnRunner<'_> {
             Ok(())
         };
         let result = tokio::try_join!(generate, speak).map(|_| ());
-        let status = finish_turn(&mut turn.lock().unwrap(), &cancel, steps.usage, result);
+        let status = finish_turn(
+            &mut turn.lock().unwrap(),
+            &cancel,
+            steps.progress.usage,
+            result,
+        );
         TurnReport {
             turn_id,
             status,
             messages: steps.messages.0,
             ledgers: steps.ledgers,
-            usage: steps.usage,
+            usage: steps.progress.usage,
         }
     }
 }

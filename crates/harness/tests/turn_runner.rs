@@ -150,6 +150,31 @@ async fn pipeline_runs_two_steps_under_one_turn() {
 }
 
 #[tokio::test]
+async fn later_pipeline_steps_cannot_repeat_an_answer_already_shown() {
+    let cap = CapabilityManifest {
+        run: RunMode::Pipeline(Box::new(TwoSteps)),
+        ..turn::capability()
+    };
+    let fake = FakeProvider::with([
+        Script::answer(turn::ANSWER),
+        Script::answer("{"),
+        Script::answer(turn::ANSWER),
+    ]);
+    let sel = select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let report = turn::runner(
+        &fake,
+        &sel,
+        &Executor::new(),
+        &EventBus::default(),
+        &TokenEstimator::default(),
+    )
+    .run(&cap, turn::input(&Scene::default()), Default::default())
+    .await;
+    assert_eq!(report.status, TurnStatus::Failed);
+    assert_eq!(fake.calls(), 2);
+}
+
+#[tokio::test]
 async fn json_output_checks_the_declared_schema() {
     let schema =
         jsonschema::draft202012::new(&json!({"type":"object","required":["answer"]})).unwrap();
@@ -174,6 +199,7 @@ async fn json_output_checks_the_declared_schema() {
         .run(&cap, turn::input(&Scene::default()), Default::default())
         .await;
         assert_eq!(report.status, status);
+        assert_eq!(fake.calls(), 1);
     }
 }
 
