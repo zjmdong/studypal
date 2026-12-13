@@ -8,10 +8,6 @@ static SEGMENT: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 static MATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[a-z0-9]+(?:\s*[\^*/+=−-]\s*[a-z0-9]+)+").unwrap());
 
-pub(super) fn tags(text: &str) -> Vec<jieba_rs::Tag<'_>> {
-    SEGMENT.tag(text, true)
-}
-
 pub fn tokens(text: &str) -> Vec<String> {
     let lower = text.to_lowercase().replace('²', "^2").replace('³', "^3");
     let mut words: Vec<_> = SEGMENT

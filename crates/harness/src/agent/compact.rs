@@ -73,6 +73,29 @@ pub async fn structured(
     parts: Vec<Part>,
     cancel: &CancellationToken,
 ) -> Generation<Value> {
+    structured_with_timeout(
+        provider,
+        model,
+        purpose,
+        system,
+        parts,
+        cancel,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+}
+
+// The deadline belongs inside generation so a receipt received before a
+// stalled finish marker still reaches the caller for accounting.
+pub(crate) async fn structured_with_timeout(
+    provider: &dyn Provider,
+    model: &str,
+    purpose: Purpose,
+    system: &str,
+    parts: Vec<Part>,
+    cancel: &CancellationToken,
+    timeout: std::time::Duration,
+) -> Generation<Value> {
     let request = ChatRequest {
         model: model.into(),
         messages: vec![
@@ -134,7 +157,7 @@ pub async fn structured(
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("cancelled"),
-        r = tokio::time::timeout(std::time::Duration::from_secs(60), work) =>
+        r = tokio::time::timeout(timeout, work) =>
             r.unwrap_or(Err("timeout")),
     };
     child.cancel();
@@ -201,6 +224,30 @@ pub async fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deadline_preserves_usage_already_reported_by_the_provider() {
+        use crate::testing::{FakeProvider, Script};
+        use std::time::Duration;
+
+        let fake = FakeProvider::with([Script::new()
+            .usage(20, 5, 10)
+            .delay(Duration::from_secs(2))
+            .done(FinishReason::Stop)]);
+        let call = structured_with_timeout(
+            &fake,
+            "model",
+            Purpose::Memory,
+            "system",
+            vec![Part::Text("input".into())],
+            &CancellationToken::new(),
+            Duration::from_millis(80),
+        )
+        .await;
+        assert_eq!(call.result.unwrap_err(), "timeout");
+        assert!(call.receipt.is_some());
+    }
+
     #[test]
     fn requires_sources_and_recent_quarter() {
         let mut v = json!({"goal":{"seq":1,"text":"代数"},"student_state":{"seq":2,"text":"复习"},"open":[],"resolved":[],"attempts":[],"quotes":[],"refs":[]});

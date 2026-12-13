@@ -60,6 +60,9 @@ async fn reasserting_an_extracted_habit_keeps_its_id_and_both_sources() -> Resul
             r#"{"text":"我每周日下午整理错题本。"}"#,
         ),
         Script::answer(
+            r#"{"decision":"same","target":1,"slot":"每周整理错题本","evidence":"每周日下午整理错题本"}"#,
+        ),
+        Script::answer(
             r#"{"sentences":[{"display":"之前已经记着了。","speech":"之前已经记着了。"}]}"#,
         ),
     ]);
@@ -73,7 +76,10 @@ async fn reasserting_an_extracted_habit_keeps_its_id_and_both_sources() -> Resul
     assert_eq!(current[0]["text"], "每周日下午整理错题本");
     assert_eq!(current[0]["sources"].as_array().unwrap().len(), 2);
     assert_eq!(current[0]["sources"][0], "first");
-    let receipt = chat.requests()[1].body(&selection.wire);
+    let requests = chat.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].purpose, studypal_harness::llm::Purpose::Memory);
+    let receipt = requests[2].body(&selection.wire);
     let text = receipt["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap();

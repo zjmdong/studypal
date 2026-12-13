@@ -37,7 +37,9 @@ use studypal_harness::agent::events::{
 };
 use studypal_harness::channels::output::Captions;
 use studypal_harness::channels::speech::SpeechQueue;
-use studypal_harness::llm::catalog::{select_for_settings, ChatSettings, Selection};
+use studypal_harness::llm::catalog::{
+    select_for_settings, ChatSettings, ProviderId, Selection, DEFAULT_MODEL,
+};
 use studypal_harness::llm::tokens::TokenEstimator;
 use studypal_harness::llm::{
     Catalog, ChatRequest, EventStream, LlmError, Message, Provider, Purpose,
@@ -80,6 +82,16 @@ pub fn selection(options: &Options) -> Result<Selection, String> {
         turn.apply(&mut model);
     }
     Ok(model)
+}
+
+// Memory calls use the student's existing endpoint. Only the official
+// DeepSeek endpoint supports both this Flash model ID and its billing rates.
+fn memory_model(selection: &Selection) -> (&str, bool) {
+    if selection.provider == Some(ProviderId::DeepSeek) {
+        (DEFAULT_MODEL, true)
+    } else {
+        (&selection.model.id, false)
+    }
 }
 
 fn tutor_error(error: &LlmError) -> String {
@@ -385,8 +397,9 @@ async fn run_inner(
     background: Option<studypal_harness::llm::ByokProvider>,
 ) -> Result<Answered, String> {
     let options = input.options;
-    let flash = selection.provider == Some(studypal_harness::llm::catalog::ProviderId::DeepSeek)
-        && selection.model.id == studypal_harness::llm::catalog::DEFAULT_MODEL;
+    let flash =
+        selection.provider == Some(ProviderId::DeepSeek) && selection.model.id == DEFAULT_MODEL;
+    let (memory_model, memory_flash) = memory_model(selection);
     let _memory_activity = options
         .turn
         .as_ref()
@@ -520,8 +533,8 @@ async fn run_inner(
             }
             let comparison = crate::conversations::recall::Comparison {
                 provider: &recorded,
-                model: &selection.model.id,
-                flash,
+                model: memory_model,
+                flash: memory_flash,
                 notify: notify.clone(),
                 recorder: recorder.as_deref(),
             };
@@ -682,8 +695,8 @@ async fn run_inner(
                 crate::conversations::jobs::completed(
                     turn,
                     provider,
-                    &selection.model.id,
-                    flash,
+                    memory_model,
+                    memory_flash,
                     bridge.notify.clone(),
                     recorder.clone(),
                     report.turn_id.clone(),
@@ -862,6 +875,35 @@ pub async fn answer_text(
     answer(cloud, input, notify, recorder, cancel)
         .await
         .map(|answered| answered.status)
+}
+
+#[test]
+fn memory_uses_flash_only_on_the_official_provider_without_changing_chat() {
+    for (url, model, expected) in [
+        (
+            studypal_harness::llm::catalog::preset(ProviderId::DeepSeek).base_url,
+            "another-model",
+            (DEFAULT_MODEL, true),
+        ),
+        ("https://example.invalid", "custom", ("custom", false)),
+        (
+            "https://example.invalid",
+            DEFAULT_MODEL,
+            (DEFAULT_MODEL, false),
+        ),
+    ] {
+        let selected = select_for_settings(
+            &ChatSettings {
+                url: url.into(),
+                model: model.into(),
+            },
+            Purpose::Chat,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(memory_model(&selected), expected);
+        assert_eq!(selected.model.id, model);
+    }
 }
 
 #[cfg(test)]

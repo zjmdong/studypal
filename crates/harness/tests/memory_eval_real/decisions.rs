@@ -147,15 +147,15 @@ fn writer<'a>(
 // shortcuts and the student's ability to elicit a successful tool call.
 // No changes are applied and no paid requests are made by this probe.
 async fn probe(active: &Active, text: &str) -> Result<Value> {
-    let provider = FakeProvider::with([Script::answer(r#"{"op":"ADD","decision":"new"}"#)]);
+    let provider = FakeProvider::with([Script::answer(r#"{"decision":"new"}"#)]);
     let trace = pairs::Trace::new(&provider);
     let fact = without_request(text);
     let query = super::super::current()
         .context("missing E5")?
         .encode(Input::Query, fact)?;
     let _ = writer(active, &trace, &CancellationToken::new())
-        .decide(fact, text, Some(&query), None)
-        .await?;
+        .decide(fact, text, Some(&query))
+        .await;
     let rows = trace.take();
     Ok(rows
         .first()
@@ -232,6 +232,43 @@ async fn trial(ev: &Evaluation, case: &Case, i: usize) -> Result<Value> {
         "applied":applied,"items":saved,"reply":reply,"probe":probe,
         "trace":memory,"calls":calls
     }))
+}
+
+#[tokio::test]
+#[ignore = "offline development recall gate, requires STUDYPAL_E5_FIXTURE"]
+async fn decision_development_recall() -> Result<()> {
+    let dir = PathBuf::from(std::env::var("STUDYPAL_E5_FIXTURE")?);
+    for (remote, size, hash) in super::super::FILES {
+        ensure!(super::super::verified(
+            &dir.join(remote.rsplit('/').next().unwrap()),
+            size,
+            hash
+        )?);
+    }
+    ensure!(super::super::MODEL
+        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .is_ok());
+    let cases: Vec<Case> = serde_json::from_str(include_str!("development.json"))?;
+    let (mut found, mut total) = (0, 0);
+    for (i, case) in cases.iter().enumerate() {
+        if matches!(case.category.as_str(), "parallel" | "unrelated") {
+            continue;
+        }
+        let (_dir, active) = isolated().await?;
+        arrange(&active, case, i).await?;
+        let list = probe(&active, &case.new).await?;
+        let related = list.as_array().context("expected candidate list")?;
+        ensure!(related.len() <= 10);
+        total += 1;
+        if related.iter().any(|r| r["text"] == case.old) {
+            found += 1;
+        } else {
+            println!("miss {}", case.id);
+        }
+    }
+    println!("candidate recall {found}/{total}");
+    ensure!(total == 16 && found * 100 >= 98 * total);
+    Ok(())
 }
 
 #[tokio::test]
