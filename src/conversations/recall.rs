@@ -34,8 +34,22 @@ pub(crate) fn describe_memory(system: &mut String, dropped: usize) {
     "问自己的安排、目标或习惯时直接据此答，无需先查。",
     "多条默认同时成立，按问题列全，不让学生二选一。同一事项确实只能有一个值时取最新的。",
     "“此前记为”是旧值，问现在时不用，除非实际是另一件事。学习片段只是过去对话的摘要，有效安排以记忆块为准。",
-    "有「按记忆推算的当天安排」时，按这份列表列全，不要删减，也不要说某项不适用。回答里提到的数量要和清单的总数一致。"
+    "有「按记忆推算的当天安排」时，按这份列表列全，不要删减，也不要说某项不适用。回答里提到的数量要和清单的总数一致。",
+    "第二部分未计入清单总数，请按原文判断是否适用，已取消或已改走的不算当天安排。"
     ));
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_NOW: i64;
+}
+
+fn turn_time() -> i64 {
+    #[cfg(test)]
+    if let Ok(now) = TEST_NOW.try_with(|t| *t) {
+        return now;
+    }
+    now_ms()
 }
 
 pub(crate) const EPISODE_LIMIT: usize = 3;
@@ -102,6 +116,9 @@ impl Active {
     }
 
     pub async fn recall(&self, plan: &mut Plan, question: &str, scene: &Scene) -> Option<String> {
+        // One local date per turn, even if recall is disabled or spans midnight.
+        let now = turn_time();
+        plan.extras.today = retrieval::calendar_line(now);
         let limit = plan.limit;
         let recent: Vec<_> = plan
             .history
@@ -139,7 +156,6 @@ impl Active {
                         r.get(0)
                     })?;
                 let index = active.vectors.read().unwrap_or_else(|p| p.into_inner());
-                let now = now_ms();
                 let q = Query {
                     text: &current,
                     vector: board_vector,

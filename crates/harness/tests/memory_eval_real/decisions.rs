@@ -35,6 +35,8 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
+#[path = "agenda_grid.rs"]
+mod agenda_grid;
 #[path = "board_sample.rs"]
 mod board_sample;
 #[path = "crowded.rs"]

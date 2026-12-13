@@ -1,6 +1,7 @@
 //! A schedule may have multiple slots. Extract the slots before comparing
 //! quantities so that the 一 in 周一 is not treated as a count.
 use super::write::{numbers, without_request};
+use chrono::{Datelike, NaiveDate, Weekday};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -156,8 +157,13 @@ fn interval(first: u8, last: u8) -> Option<u8> {
     Some(last | (last - first))
 }
 
+const NAMES: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+pub(super) fn weekday_name(day: Weekday) -> &'static str {
+    NAMES[day.num_days_from_monday() as usize]
+}
+
 fn day_label(days: u8) -> String {
-    const NAMES: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
     match days {
         0 => "未写星期".into(),
         ALL => "每天".into(),
@@ -259,6 +265,45 @@ impl Recurrence {
             .iter()
             .any(|s| s.days != ALL || s.times != 0)
             .then_some(query)
+    }
+
+    /// Resolve only question text. Never turn a relative reference in a saved
+    /// note into a recurring event. Calendar weekdays wrap even across DST.
+    pub(crate) fn question_on(text: &str, today: Option<NaiveDate>) -> Option<(Self, String)> {
+        static RELATIVE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new("大后天|今天|今晚|明天|明早|明晚|后天|昨天").unwrap());
+        let mut labels = Vec::new();
+        let resolved = RELATIVE.replace_all(text, |m: &regex::Captures<'_>| {
+            let word = &m[0];
+            let Some(day) = today.map(|d| d.weekday()) else {
+                return word.to_owned();
+            };
+            let target = match word {
+                "今天" | "今晚" => day,
+                "明天" | "明早" | "明晚" => day.succ(),
+                "后天" => day.succ().succ(),
+                "昨天" => day.pred(),
+                _ => return word.to_owned(),
+            };
+            let time = match word {
+                "今晚" | "明晚" => "晚上",
+                "明早" => "早上",
+                _ => "",
+            };
+            let day = weekday_name(target);
+            let token = format!("{day}{time}");
+            labels.push((
+                token.clone(),
+                format!("{word}（星期{}）", day.trim_start_matches('周')),
+            ));
+            token
+        });
+        let query = Self::question(&resolved)?;
+        let mut heading = query.heading_scope();
+        for (token, label) in labels {
+            heading = heading.replacen(&token, &label, 1);
+        }
+        Some((query, heading))
     }
 
     fn scan(text: &str) -> Option<Self> {

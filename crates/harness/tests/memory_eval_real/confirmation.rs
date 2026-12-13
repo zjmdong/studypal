@@ -427,7 +427,12 @@ async fn recall_request_labels_the_original_after_the_current_record() -> Result
     question.explicit = false;
     question.user = "我现在每周做几次听写练习？".into();
     let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
-    explicit_in(&chat, &selection, &question, &active).await?;
+    crate::conversations::recall::TEST_NOW
+        .scope(
+            fixed_day(),
+            explicit_in(&chat, &selection, &question, &active),
+        )
+        .await?;
     let request = chat.requests()[0].body(&selection.wire);
     let body = serde_json::to_string(&request)?
         .replace(&recorded_at(1000), "earlier-time")
@@ -503,8 +508,11 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         .as_str()
         .unwrap()
         .contains("按这份列表列全"));
-    ensure!(messages[2]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
-    ensure!(messages[3]["content"]
+    ensure!(messages[2]["content"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("今天是 ") && s.ends_with("（本机时间）")));
+    ensure!(messages[3]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
+    ensure!(messages[4]["content"]
         .as_str()
         .unwrap()
         .starts_with("[学习片段"));

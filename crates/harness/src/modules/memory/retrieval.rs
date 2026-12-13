@@ -48,10 +48,25 @@ pub fn midnight(date: NaiveDate) -> Option<i64> {
             .timestamp_millis(),
     )
 }
+fn local_date(now: i64) -> Option<NaiveDate> {
+    Some(
+        DateTime::from_timestamp_millis(now)?
+            .with_timezone(&Local)
+            .date_naive(),
+    )
+}
+
+pub fn calendar_line(now: i64) -> Option<String> {
+    let date = local_date(now)?;
+    let day = super::schedule::weekday_name(date.weekday());
+    Some(format!(
+        "今天是 {date}，星期{}（本机时间）",
+        day.trim_start_matches('周')
+    ))
+}
+
 pub fn range(text: &str, now: i64) -> Option<(i64, i64)> {
-    let today = DateTime::from_timestamp_millis(now)?
-        .with_timezone(&Local)
-        .date_naive();
+    let today = local_date(now)?;
     let (end, n) = if text.contains("昨天") {
         (today, 1)
     } else if text.contains("上周") || text.contains("上星期") {

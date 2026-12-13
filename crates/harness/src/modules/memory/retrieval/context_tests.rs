@@ -306,13 +306,60 @@ fn day_and_period_change_only_the_derived_message_not_the_board() {
             "按记忆推算，周日上午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 上午：周末上午上课。〔周六至周日·上午〕\n另有 1 条记录未写明时间，见记忆块");
         assert!(read("周三上午")?.agenda.is_none());
         assert!(read("凌晨")?.agenda.is_none());
-        assert_eq!(read("周二上午")?.agenda.unwrap(),
-            "按记忆推算，周二上午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 原文提到周二，时段未能识别：周二傍晚排练。〔周二·傍晚〕\n另有 1 条记录未写明时间，见记忆块");
+        assert!(read("周二上午")?.agenda.is_none());
         // Keep the protected original and never bring dropped rows back via the agenda.
         let tiny = board(tx,&index,&Query {text:"周二",budget:1,..query()})?;
         assert_eq!(ids(&tiny),["b"]);
         assert_eq!(tiny.dropped,5);
         assert_eq!(tiny.agenda.unwrap(),"按记忆推算，周二适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每个工作日早上练字。〔周一至周五·早上〕");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn local_clock_resolves_relative_questions_without_changing_the_board() {
+    let (_dir, store) = database();
+    store.write_blocking(|tx| {
+        tx.execute_batch(
+            "INSERT INTO memory_items(id,type,scope,text,valid_from,created_at,updated_at,sources,status)
+             VALUES ('a','note','project:p','周四下午打羽毛球。',1,1,1,'[1]','active'),
+                    ('b','note','project:p','每周四晚上练听力。',1,2,2,'[1]','active'),
+                    ('c','note','project:p','每周四晚上做生物题。',1,3,3,'[1]','active'),
+                    ('d','note','project:p','每周一早上读书。',1,4,4,'[1]','active'),
+                    ('e','note','project:p','每周一晚上下棋。',1,5,5,'[1]','active'),
+                    ('f','note','project:p','周日晚上练球。',1,6,6,'[1]','active'),
+                    ('g','note','project:p','周二中午练字。',1,7,7,'[1]','active');"
+        )?;
+        let index = Flat::default();
+        let read = |day, text| {
+            let now = midnight(NaiveDate::from_ymd_opt(2026,12,day).unwrap()).unwrap();
+            board(tx, &index, &Query { now, text, ..query() })
+        };
+        let sunday = midnight(NaiveDate::from_ymd_opt(2026,12,13).unwrap()).unwrap();
+        assert_eq!(calendar_line(sunday).unwrap(), "今天是 2026-12-13，星期日（本机时间）");
+        let base = read(13,"周四下午要做什么？")?;
+        assert_eq!(base.agenda.as_deref(),Some("按记忆推算，周四下午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 下午：周四下午打羽毛球。〔周四·下午〕"));
+        for (day, ask, scope, activities) in [
+            (13,"今天","今天（星期日）",&["练球"][..]),
+            (13,"今晚","今晚（星期日）",&["练球"]),
+            (13,"明天","明天（星期一）",&["读书","下棋"]),
+            (13,"明早","明早（星期一）",&["读书"]),
+            (13,"明晚","明晚（星期一）",&["下棋"]),
+            (13,"后天","后天（星期二）",&["练字"]),
+            (14,"昨天","昨天（星期日）",&["练球"]),
+            (16,"明天下午","明天（星期四）下午",&["打羽毛球"]),
+            (16,"明晚","明晚（星期四）",&["练听力","做生物题"]),
+            (16,"下周四下午","周四下午",&["打羽毛球"]),
+        ] {
+            let result=read(day,ask)?;
+            assert!(base.entries.iter().map(|e| &e.text).eq(result.entries.iter().map(|e| &e.text)));
+            let message=result.agenda.unwrap();
+            assert!(message.starts_with(&format!("按记忆推算，{scope}适用的安排共 {} 项", activities.len())), "{message}");
+            assert!(activities.iter().all(|a| message.contains(a)), "{message}");
+            assert!(!message.contains("另有"));
+        }
+        assert!(read(13,"大后天")?.agenda.is_none());
+        assert!(read(16,"今晚")?.agenda.is_none());
         Ok(())
     }).unwrap();
 }
@@ -337,9 +384,13 @@ fn agenda_supplements_only_visible_originals_once_and_omits_empty_message() {
         assert!(sunday.agenda.is_none());
         assert!(sunday.entries[0].text.contains("本周日晚上演讲。"));
         assert_eq!(read("礼拜四")?.agenda.unwrap(),
-            "按记忆推算，周四适用的安排共 3 项（请全部列出，不要合并或删减）：\n1. 早上：周四早画速写。〔周四·早上〕\n2. 原文提到周四，时段未能识别：下星期四晚上演讲。\n3. 原文提到周四，时段未能识别：礼拜四练球，周二不练了。\n另有 1 条记录未写明时间，见记忆块");
+            "按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：周四早画速写。〔周四·早上〕\n另有 2 条记录原文提到周四，但时间未能识别，请对照原文判断是否适用：\n- 下星期四晚上演讲。\n- 礼拜四练球，周二不练了。\n另有 1 条记录未写明时间，见记忆块");
         assert_eq!(read("晚上")?.agenda.unwrap(),
-            "按记忆推算，晚上适用的安排共 2 项（请全部列出，不要合并或删减）：\n1. 原文提到晚上，时段未能识别：下星期四晚上演讲。\n2. 原文提到晚上，时段未能识别：每天做口算从早上改成晚上。\n另有 1 条记录未写明时间，见记忆块");
+            "没有能确定适用的安排\n另有 2 条记录原文提到晚上，但时间未能识别，请对照原文判断是否适用：\n- 下星期四晚上演讲。\n- 每天做口算从早上改成晚上。\n另有 1 条记录未写明时间，见记忆块");
+        let old_day = read("周二下午")?.agenda.unwrap();
+        assert!(old_day.starts_with("没有能确定适用的安排\n另有 1 条记录原文提到周二"));
+        assert!(!old_day.contains("共 0 项"));
+        assert!(!read("周四下午")?.agenda.unwrap().contains("画速写"));
         Ok(())
     }).unwrap();
 }

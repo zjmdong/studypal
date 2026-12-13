@@ -288,6 +288,11 @@ async fn memory_eval_deepseek() -> Result<()> {
         .await
 }
 
+fn fixed_day() -> i64 {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+    studypal_harness::modules::memory::retrieval::midnight(day).unwrap()
+}
+
 #[tokio::test]
 async fn explicit_probe_confirms_database_write() -> Result<()> {
     use studypal_harness::testing::{FakeProvider, Script};
@@ -304,7 +309,9 @@ async fn explicit_probe_confirms_database_write() -> Result<()> {
         .into_iter()
         .find(|t| t.user == "请记住：我的目标是期末数学考到 120 分以上")
         .unwrap();
-    let row = explicit(&provider, &selection, &sample).await?;
+    let row = crate::conversations::recall::TEST_NOW
+        .scope(fixed_day(), explicit(&provider, &selection, &sample))
+        .await?;
     let request = provider.requests()[0].body(&selection.wire);
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("crates/harness/tests/memory_eval_real/remember.request.json");
@@ -590,7 +597,9 @@ async fn remember_repeat_request_reports_existing_id() -> Result<()> {
     // A standalone save now finishes locally. A mixed turn still requires
     // a follow-up and may receive another call for the same fact.
     sample.user.push_str("。另外，二加二等于多少？");
-    let row = explicit(&provider, &selection, &sample).await?;
+    let row = crate::conversations::recall::TEST_NOW
+        .scope(fixed_day(), explicit(&provider, &selection, &sample))
+        .await?;
     assert_eq!(row["completed"], true);
     assert_eq!(row["items"].as_array().unwrap().len(), 1);
     let id = row["items"][0]["id"].as_str().unwrap();
