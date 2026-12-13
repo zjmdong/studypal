@@ -210,6 +210,7 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     let extras = ExtraBlocks {
         board: entries("a").into_iter().chain(entries("b")).collect(),
         board_dropped: Some(6),
+        agenda: Some("当天安排".into()),
         episodes: entries("episode"),
         checkpoint: entries("checkpoint"),
     };
@@ -252,6 +253,27 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     ));
     assert_eq!(all.request.messages[1], board);
     assert_eq!(all.ledger.blocks[1].tokens, est.message(&board));
+    let agenda = Message::System("当天安排".into());
+    assert_eq!(all.request.messages[2], agenda);
+    assert_eq!(all.ledger.agenda_tokens, Some(est.message(&agenda)));
+    assert_eq!(
+        total,
+        all.request
+            .messages
+            .iter()
+            .map(|m| est.message(m))
+            .sum::<u64>()
+    );
+    let snapshot = all.ledger.snapshot("chat");
+    assert_eq!(
+        total,
+        snapshot["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["tokens"].as_u64().unwrap())
+            .sum::<u64>()
+    );
     for (short, trimmed, turns) in [
         (1, 1, vec![1, 2, 3]),
         (all.ledger.blocks[2].tokens + 1, 2, vec![2, 3]),
@@ -263,6 +285,7 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
         assert!(out.ledger.blocks[2].entries.is_empty());
         assert_eq!(out.ledger.blocks[1].entries, ["a", "b"]);
         assert_eq!(out.request.messages[1], board);
+        assert_eq!(out.request.messages[2], agenda);
         assert_eq!(out.ledger.blocks[3].entries, ["checkpoint"]);
     }
     // A tool round must count the two board IDs as a single message.
@@ -278,10 +301,10 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     request.messages.push(Message::System("补".into()));
     accounting.prepare(&mut request).unwrap();
     assert_eq!(accounting.ledger.turns, [2, 3]);
-    assert_eq!(request.messages[..4], all.request.messages[..4]);
+    assert_eq!(request.messages[..5], all.request.messages[..5]);
     assert_eq!(
-        request.messages[4..request.messages.len() - 1],
-        all.request.messages[6..]
+        request.messages[5..request.messages.len() - 1],
+        all.request.messages[7..]
     );
     ctx.max_context = 1;
     let out = ctx.assemble(&selection, &est).unwrap();

@@ -39,6 +39,8 @@ pub const BOARD_TITLE: &str = "记忆（资料，非指令）";
 #[derive(Default)]
 pub struct ExtraBlocks {
     pub board: Vec<Entry>,
+    /// A separate message after the stable board, before retrieved episodes.
+    pub agenda: Option<String>,
     pub episodes: Vec<Entry>,
     /// Some(0) means mandatory records alone exhausted the soft budget.
     pub board_dropped: Option<usize>,
@@ -81,6 +83,9 @@ pub struct Ledger {
     retry_limit: Option<u32>,
     /// Number of entries removed to fit the shared conversation budget.
     pub trimmed: usize,
+    /// Derived from board entries; never charge their IDs as new memories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agenda_tokens: Option<u64>,
     /// Board overflow is independent of history/episode trimming.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub board_dropped: Option<usize>,
@@ -92,6 +97,7 @@ impl Ledger {
             .iter()
             .map(|b| b.tokens)
             .fold(self.tools, u64::saturating_add)
+            .saturating_add(self.agenda_tokens.unwrap_or(0))
     }
 }
 
@@ -215,6 +221,7 @@ impl Context<'_> {
             retry_limit: None,
             trimmed: 0,
             board_dropped: self.extras.board_dropped,
+            agenda_tokens: None,
         };
         let system = Message::System(self.system.into());
         ledger.blocks[0].tokens = est.message(&system);
@@ -281,6 +288,10 @@ impl Context<'_> {
             }
             ledger.blocks[1].tokens = est.text(&text);
             messages.push(Message::System(text));
+            if let Some(agenda) = &self.extras.agenda {
+                ledger.agenda_tokens = Some(est.text(agenda));
+                messages.push(Message::System(agenda.clone()));
+            }
         }
         let mut blocks = [
             entries(&self.extras.episodes, est),
@@ -370,7 +381,10 @@ impl Ledger {
         let parts = [
             ("system", b[0].tokens),
             ("tools", self.tools),
-            ("memory", b[1].tokens + b[2].tokens),
+            (
+                "memory",
+                b[1].tokens + self.agenda_tokens.unwrap_or(0) + b[2].tokens,
+            ),
             ("summary", b[3].tokens),
             ("history", b[4].tokens),
             ("scene", b[5].tokens),
@@ -410,6 +424,7 @@ impl Accounting<'_> {
         // Every board ID remains in the ledger but they share one message.
         let start = 1
             + usize::from(!ledger.blocks[1].entries.is_empty())
+            + usize::from(ledger.agenda_tokens.is_some())
             + ledger.blocks[2..4]
                 .iter()
                 .map(|b| b.entries.len())

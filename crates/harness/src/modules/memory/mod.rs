@@ -3,6 +3,7 @@ pub mod episodes;
 pub mod fts;
 pub mod projection;
 pub mod retrieval;
+mod schedule;
 pub mod vectors;
 pub mod write;
 use crate::registry::module::Module;

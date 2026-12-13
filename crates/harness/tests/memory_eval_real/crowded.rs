@@ -171,6 +171,7 @@ async fn trial(ev: &Evaluation, s: Arc<Student>, round: usize, epoch: i64) -> Re
         row["calls"] = json!(calls);
         row["dropped"] = ledger["board_dropped"].clone();
         row["board_tokens"] = ledger["blocks"][1]["tokens"].clone();
+        row["agenda_tokens"] = ledger["agenda_tokens"].clone();
         row["available"] = ledger["available"].clone();
         row["unchanged"] = json!(unchanged);
         ev.record(round, "crowded_v1", row)?;

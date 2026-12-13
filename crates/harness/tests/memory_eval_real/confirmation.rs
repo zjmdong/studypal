@@ -460,7 +460,7 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         tx.execute_batch(
             "UPDATE projects SET instructions='请简短作答' WHERE id='study';
              INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
-             VALUES ('n','晨读古文','note','global',json_array('s'),1,2,2),
+             VALUES ('n','每天早上晨读古文','note','global',json_array('s'),1,2,2),
                     ('e','校运会','event','project:study',json_array('s'),1,1,1),
                     ('o','不带入的正文','note','project:other',json_array('s'),1,1,1);"
         )?;
@@ -475,7 +475,7 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
     )]);
     let mut question = request();
-    question.user = "校运会".into();
+    question.user = "周四有哪些安排？校运会呢？".into();
     question.explicit = false;
     let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
     let log = DevLog::default();
@@ -499,13 +499,20 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         board.starts_with(BOARD_TITLE) && board.contains("校运会") && board.contains("晨读古文")
     );
     ensure!(!body.to_string().contains("不带入的正文"));
-    ensure!(messages[2]["content"]
+    ensure!(messages[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("按这份列表列全"));
+    ensure!(messages[2]["content"]=="按记忆推算的当天安排\n- 每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
+    ensure!(messages[3]["content"]
         .as_str()
         .unwrap()
         .starts_with("[学习片段"));
     let ledger = &log.records()[0].ledgers[0];
     ensure!(
-        ledger["blocks"][1]["entries"] == json!(["e", "n"]) && ledger["board_dropped"].is_null()
+        ledger["agenda_tokens"].as_u64().is_some_and(|n| n > 0)
+            && ledger["blocks"][1]["entries"] == json!(["e", "n"])
+            && ledger["board_dropped"].is_null()
     );
     Ok(())
 }

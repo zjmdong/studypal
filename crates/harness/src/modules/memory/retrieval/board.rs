@@ -1,10 +1,12 @@
 //! The board is a stable snapshot. Only an overflow may invoke relevance ranking.
-use super::{fuse, recorded_at, Flat, Query};
+use super::{super::schedule::Recurrence, fuse, recorded_at, Flat, Query};
 use crate::{agent::context::Entry, embedding::Vector, llm::tokens::TokenEstimator};
 use rusqlite::{params, Connection};
 
 pub struct Board {
     pub entries: Vec<Entry>,
+    /// Question-dependent text is never part of the stable board prefix.
+    pub agenda: Option<String>,
     /// Per-entry estimates include the leading newline but not the common header.
     pub tokens: u64,
     pub overflow: bool,
@@ -16,6 +18,28 @@ struct Item {
     cost: u64,
     keep: bool,
     at: i64,
+    timed: bool,
+    slot: Option<(u8, String)>,
+}
+
+// Only current originals participate, and only after scope and budget selection.
+// A stable sort retains board order among entries for the same time of day.
+fn agenda(items: &[Item]) -> String {
+    let mut lines: Vec<_> = items.iter().filter_map(|i| i.slot.as_ref()).collect();
+    lines.sort_by_key(|(order, _)| *order);
+    let mut text = String::from("按记忆推算的当天安排");
+    if lines.is_empty() {
+        text.push_str("\n没有匹配的已标注安排。");
+    }
+    for (_, line) in lines {
+        text.push_str("\n- ");
+        text.push_str(line);
+    }
+    let unknown = items.iter().filter(|i| !i.timed).count();
+    if unknown != 0 {
+        text.push_str(&format!("\n另有 {unknown} 条记录未写明时间，见记忆块"));
+    }
+    text
 }
 
 // Read the current row and its immediate predecessor together. Never follow
@@ -54,12 +78,24 @@ pub fn board_with_encoder(
 ) -> rusqlite::Result<Board> {
     let threshold = q.now.saturating_sub(90 * 86_400_000);
     let est = TokenEstimator::default();
+    let question = Recurrence::question(q.text);
     let mut stmt = c.prepare_cached(BOARD)?;
     let mut items = stmt
         .query_map(params![format!("project:{}", q.project), q.now], |row| {
             let at: i64 = row.get(3)?;
             let kind: String = row.get(1)?;
-            let body: String = row.get(2)?;
+            let mut body: String = row.get(2)?;
+            let schedule = Recurrence::parse(&body);
+            if let Some(time) = &schedule {
+                body.push_str(&time.label());
+            }
+            // Copy only matching current text, before adding the timestamp
+            // or the immediately preceding version.
+            let slot = schedule
+                .as_ref()
+                .zip(question.as_ref())
+                .and_then(|(time, filter)| time.order_for(filter))
+                .map(|order| (order, body.clone()));
             let mut text = format!("[{kind} · {}] {body}", recorded_at(at));
             if let Some(old) = row.get::<_, Option<String>>(5)? {
                 let date = recorded_at(row.get(6)?);
@@ -67,6 +103,8 @@ pub fn board_with_encoder(
             }
             Ok(Item {
                 at,
+                timed: schedule.is_some(),
+                slot,
                 keep: row.get::<_, bool>(4)? || at >= threshold,
                 cost: est.text(&format!("\n{text}")),
                 entry: Entry {
@@ -123,6 +161,9 @@ pub fn board_with_encoder(
     }
     Ok(Board {
         dropped: count - items.len(),
+        agenda: question
+            .filter(|_| !items.is_empty())
+            .map(|_| agenda(&items)),
         entries: items.into_iter().map(|x| x.entry).collect(),
         tokens,
         overflow,

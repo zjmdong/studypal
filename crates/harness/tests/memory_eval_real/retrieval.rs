@@ -84,6 +84,7 @@ struct Metrics {
     returned: usize,
     latency: Vec<f64>,
     board_tokens: u64,
+    agenda_tokens: u64,
     episode_tokens: u64,
     in_scope: usize,
     complete: usize,
@@ -134,8 +135,9 @@ impl Metrics {
                 "recall_all_labels":self.recall/pos, "in_scope_positive_trials":self.in_scope,
                 "in_scope_complete":self.complete, "out_of_scope_labels":self.outside,
                 "mean_board_tokens":self.board_tokens as f64/n as f64,
+                "mean_agenda_tokens":self.agenda_tokens as f64/n as f64,
                 "mean_episode_tokens":self.episode_tokens as f64/n as f64,
-                "mean_injected_tokens":(self.board_tokens+self.episode_tokens) as f64/n as f64,
+                "mean_injected_tokens":(self.board_tokens+self.agenda_tokens+self.episode_tokens) as f64/n as f64,
             })
         } else {
             json!({
@@ -285,7 +287,7 @@ fn measure(
                 })?;
                 let ms = start.elapsed().as_secs_f64() * 1000.;
                 let mut ids = vec![];
-                let (mut board_tokens, mut episode_tokens) = (0, 0);
+                let (mut board_tokens, mut agenda_tokens, mut episode_tokens) = (0, 0, 0);
                 let mut outside: Vec<&String> = vec![];
                 if let Some(board) = board {
                     // Independent check against fixture ownership. The frozen
@@ -323,6 +325,8 @@ fn measure(
                         board_tokens = est.text(&block);
                     }
                     episode_tokens = hits.iter().map(|h| est.text(&h.context_line())).sum();
+                    agenda_tokens = board.agenda.as_deref().map_or(0, |s| est.text(s));
+                    metrics.agenda_tokens += agenda_tokens;
                     metrics.board_tokens += board_tokens;
                     metrics.episode_tokens += episode_tokens;
                 }
@@ -333,7 +337,7 @@ fn measure(
                 println!(
                     "{}",
                     json!({
-                        "split":split,"board_tokens":board_tokens,"episode_tokens":episode_tokens,
+                        "split":split,"board_tokens":board_tokens,"agenda_tokens":agenda_tokens,"episode_tokens":episode_tokens,
                         "board_count":board_count,"outside":outside,"mode":mode,"trial":trial,"query":c.text,"project":project,
                         "expected":c.relevant,"hits":ids,"ms":ms,
                         "lexical":lexical,"nearest":index.nearest(&vector,50),

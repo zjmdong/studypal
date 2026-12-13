@@ -266,3 +266,49 @@ fn episode_candidates_are_scoped_before_both_rankings_and_budgeting() {
         })
         .unwrap();
 }
+
+#[test]
+fn day_and_period_change_only_the_derived_message_not_the_board() {
+    let (_dir, store) = database();
+    store.write_blocking(|tx| {
+        tx.execute_batch(
+            "INSERT INTO memory_items(id,type,scope,text,valid_from,created_at,updated_at,sources,status)
+             VALUES ('a','note','project:p','周二傍晚排练。',1,1,1,'[1]','active'),
+                    ('b','note','global','每个工作日早上练字。',1,2,2,'[1]','pinned'),
+                    ('c','note','global','每天午后读书。',1,3,3,'[1]','active'),
+                    ('d','habit','project:p','晚上口算。',1,4,4,'[1]','active'),
+                    ('e','event','project:p','周末上午上课。',1,5,5,'[1]','active'),
+                    ('f','goal','project:p','英语八十分。',1,6,6,'[1]','active'),
+                    ('g','note','project:q','周二画画。',1,7,7,'[1]','active'),
+                    ('h','note','global','周二晚上写歌。',1,8,8,'[1]','deleted');
+             INSERT INTO memory_items(id,type,scope,text,valid_from,valid_to,created_at,updated_at,sources,status,superseded_by)
+             VALUES ('old','note','project:p','周日晚上排练。',0,1,0,1,'[1]','superseded','a');"
+        )?;
+        let index = Flat::default();
+        let read = |text| board(tx, &index, &Query{text,..query()});
+        let base = read("排练在哪几天？")?;
+        assert!(base.agenda.is_none());
+        assert_eq!(base.entries.len(),6);
+        assert!(base.entries.iter().any(|x| x.text.contains("周二傍晚排练。〔周二·傍晚〕\n（此前记为：周日晚上排练。，于 ")));
+        let weekday = read("我周二做什么？")?;
+        let evening = read("晚上做什么？")?;
+        let weekend = read("礼拜天上午呢？")?;
+        for other in [&weekday,&evening,&weekend] {
+            assert_eq!(ids(&base),ids(other));
+            assert_eq!(base.tokens, other.tokens);
+            assert!(base.entries.iter().zip(&other.entries).all(|(a,b)|a.text==b.text));
+        }
+        assert_eq!(weekday.agenda.unwrap(),
+            "按记忆推算的当天安排\n- 每个工作日早上练字。〔周一至周五·早上〕\n- 每天午后读书。〔每天·午后〕\n- 周二傍晚排练。〔周二·傍晚〕\n- 晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
+        assert_eq!(evening.agenda.unwrap(),
+            "按记忆推算的当天安排\n- 晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
+        assert_eq!(weekend.agenda.unwrap(),
+            "按记忆推算的当天安排\n- 周末上午上课。〔周六至周日·上午〕\n另有 1 条记录未写明时间，见记忆块");
+        // Keep the protected original and never bring dropped rows back via the agenda.
+        let tiny = board(tx,&index,&Query {text:"周二",budget:1,..query()})?;
+        assert_eq!(ids(&tiny),["b"]);
+        assert_eq!(tiny.dropped,5);
+        assert_eq!(tiny.agenda.unwrap(),"按记忆推算的当天安排\n- 每个工作日早上练字。〔周一至周五·早上〕");
+        Ok(())
+    }).unwrap();
+}

@@ -33,7 +33,8 @@ pub(crate) fn describe_memory(system: &mut String, dropped: usize) {
     system.push_str(concat!(
     "问自己的安排、目标或习惯时直接据此答，无需先查。",
     "多条默认同时成立，按问题列全，不让学生二选一。同一事项确实只能有一个值时取最新的。",
-    "“此前记为”是旧值，问现在时不用，除非实际是另一件事。学习片段只是过去对话的摘要，有效安排以记忆块为准。"
+    "“此前记为”是旧值，问现在时不用，除非实际是另一件事。学习片段只是过去对话的摘要，有效安排以记忆块为准。",
+    "有「按记忆推算的当天安排」时，按这份列表列全，不要删减，也不要说某项不适用。"
     ));
 }
 
@@ -182,6 +183,7 @@ impl Active {
         }
         plan.extras.board_dropped = board.overflow.then_some(board.dropped);
         plan.extras.board = board.entries;
+        plan.extras.agenda = board.agenda;
         plan.extras.episodes = episodes;
         Some(instructions)
     }
