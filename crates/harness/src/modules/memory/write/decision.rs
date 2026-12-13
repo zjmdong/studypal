@@ -112,6 +112,27 @@ fn shared_name(name: &str, old: &str, fact: &str) -> bool {
     meaningful
 }
 
+// A verifier can return only the generic tail of an object name. If the
+// first slot and the new fact independently give that tail the same literal
+// modifier, require the modifier in the old text too. The slot is never
+// sent to the independent verifier.
+fn qualifiers_match(name: &str, slot: &str, old: &str, fact: &str) -> bool {
+    let clean = |s: &str| key(s).replace('的', "");
+    let (name, slot, fact) = (clean(name), clean(slot), clean(fact));
+    let (Some((s, _)), Some((f, _))) = (slot.split_once(&name), fact.split_once(&name)) else {
+        return true;
+    };
+    let size = s
+        .chars()
+        .rev()
+        .zip(f.chars().rev())
+        .take_while(|(a, b)| a == b && a.is_alphabetic())
+        .map(|(ch, _)| ch.len_utf8())
+        .sum::<usize>();
+    let modifier = &s[s.len() - size..];
+    modifier.chars().count() < 2 || clean(old).contains(modifier)
+}
+
 fn keep_both(code: &'static str) -> Decision {
     eprintln!("memory decision: new ({code})");
     Decision::KeepBoth
@@ -179,10 +200,12 @@ impl Writer<'_> {
             .map(|(i, h)| json!({"id":i+1,"text":h.text}))
             .collect();
         let input = json!({"candidate":text,"statement":statement,"related":related});
-        let proposal = match self.relation_request(INSTRUCTIONS, input).await {
-            Ok(answer) => validate(answer, &hits, text, statement),
+        let answer = match self.relation_request(INSTRUCTIONS, input).await {
+            Ok(answer) => answer,
             Err(code) => return fallback(code),
         };
+        let slot = answer["slot"].as_str().unwrap_or_default().to_owned();
+        let proposal = validate(answer, &hits, text, statement);
         let Decision::Replace(old) = &proposal else {
             return proposal;
         };
@@ -198,7 +221,9 @@ impl Writer<'_> {
                 name: Some(name),
                 ..
             }) => {
-                if shared_name(&name, &old.text, text) {
+                if shared_name(&name, &old.text, text)
+                    && qualifiers_match(&name, &slot, &old.text, text)
+                {
                     proposal
                 } else {
                     keep_both("unverified_subject")
@@ -282,7 +307,37 @@ impl Decision {
 
 #[cfg(test)]
 mod tests {
-    use super::shared_name;
+    use super::{qualifiers_match, shared_name};
+
+    #[test]
+    fn a_generic_name_cannot_drop_matching_modifiers() {
+        let slot = "二次函数教学教具的卡片数量";
+        let fact = "计划制作一套含28张卡片的二次函数教学教具";
+        assert!(!qualifiers_match(
+            "教具",
+            slot,
+            "我给一次函数做的教具计划用22张卡片",
+            fact
+        ));
+        assert!(qualifiers_match(
+            "教具",
+            slot,
+            "二次函数教学的教具有22张卡片",
+            fact
+        ));
+        assert!(!qualifiers_match(
+            "小说",
+            "侦探小说章数",
+            "科幻小说24章",
+            "侦探小说18章"
+        ));
+        assert!(qualifiers_match(
+            "论文",
+            "论文标题",
+            "社会学论文",
+            "这篇论文改名"
+        ));
+    }
 
     #[test]
     fn the_name_must_be_grounded_in_both_facts() {
