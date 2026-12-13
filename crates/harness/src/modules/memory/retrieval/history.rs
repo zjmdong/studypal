@@ -194,6 +194,38 @@ mod tests {
     }
 
     #[test]
+    fn only_the_retired_day_matches_and_the_latest_schedule_is_still_visible() {
+        let (_dir, store) = database();
+        store
+            .write_blocking(|tx| {
+                seed(tx)?;
+                let old = "每周四去画室上课";
+                let new = "画室课挪到周二";
+                tx.execute("UPDATE memory_items SET text=? WHERE id='first'", [old])?;
+                tx.execute("UPDATE memory_items SET text=? WHERE id='current'", [new])?;
+                fts::index(tx, "item", "current", new)?;
+                let index = Flat::default();
+                let mut q = query("我周四安排了什么？");
+                let hits = search(tx, &index, &q)?;
+                assert_eq!(hits.len(), 1);
+                let line = hits[0].context_for(q.text);
+                assert!(line.starts_with("[旧记录，"));
+                assert!(line.find(old).unwrap() < line.find(new).unwrap());
+                assert!(line.contains("只匹配改期前"));
+                for other in ["原来哪天去画室？", "星期二", "哪天上课？\n周四"] {
+                    assert!(!hits[0].context_for(other).contains("只匹配改期前"));
+                }
+                let cost = TokenEstimator::default().text(&line);
+                q.budget = cost - 1;
+                assert!(search(tx, &index, &q)?.is_empty());
+                q.budget = cost;
+                assert_eq!(search(tx, &index, &q)?.len(), 1);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn a_shorter_restatement_can_omit_the_requested_detail() {
         let (_dir, store) = database();
         store

@@ -442,6 +442,19 @@ impl Change {
         decision: Decision,
         prefix_len: Option<usize>,
     ) -> rusqlite::Result<Option<Remembered>> {
+        Ok(self
+            .remember_with_citation(tx, decision, prefix_len)?
+            .map(|(item, _)| item))
+    }
+
+    /// Also report whether this turn cited the resulting row for the first
+    /// time. Use the write's own unique (turn_id, item_id) constraint.
+    pub fn remember_with_citation(
+        &mut self,
+        tx: &Transaction<'_>,
+        decision: Decision,
+        prefix_len: Option<usize>,
+    ) -> rusqlite::Result<Option<(Remembered, bool)>> {
         let [turn] = self.fact.sources.as_slice() else {
             return Ok(None);
         };
@@ -478,12 +491,12 @@ impl Change {
         });
         let start = span.as_ref().map(|r| r.start as i64);
         let end = span.map(|r| r.end as i64);
-        tx.execute(
+        let cited = tx.execute(
             "INSERT OR IGNORE INTO memory_remembered(turn_id,item_id,quote_start,quote_end)
              VALUES(?,?,?,?)",
             params![turn, id, start, end],
         )?;
-        Ok(Some(result))
+        Ok(Some((result, cited == 1)))
     }
 
     pub fn apply(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
@@ -634,6 +647,8 @@ impl Writer<'_> {
                     "学生更改安排、方法或选择时，把事项和改后的具体内容一起完整保留为一条。不要把引入话题的半句单独当作事实。",
                     "新增并存活动时只写新增的独立事项，带上所属范围和适用时间。不要把原有活动当成新增活动的定语、所属单位或另一个名字，也不要只写某计划照旧。",
                     "text 简洁表述核心事实，保留所有适用时段、次数和数量。数字沿用原文，不翻译、不补注释。quote 不改写。",
+                    "逐条对照 quote 检查 text。明确的数量即使是一个单位也要连同量词写进 text。今后固定执行的时长或频率变化要保留新值。",
+                    "一句话包含多个事项时，各自核对动作和对象。只作背景且没有具体内容的旧安排不单独提取，也不拼入另一项。",
                     "已取得的分数不写入正文或标签。成绩与目标同句时，只摘录明确的未来目标，分数保留学生写法。跳过临时任务和当前练习的延期。",
                     "只用本批 turns，sources 只能填支持该事实的本轮 id，quote 必须逐字引用，不能编造或拼接。",
                     "即使是重申、换说法也要提取，保留具体科目、对象、期限和变更后的值。不要提取本次练习或当前题目的指令。",
@@ -1769,6 +1784,89 @@ mod tests {
                     Ok(())
                 })
                 .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn background_coverage_is_directional_and_never_replaces_a_parallel_activity() {
+        const FULL: &str = "我每个月给摄影社撰写三篇影评";
+        const SHORT: &str = "我每月都给摄影社写影评";
+        const OTHER: &str = "我每月给摄影社撰写三篇器材测评";
+        for (old, text, intent, review) in [
+            (FULL, SHORT, "same", Some(true)),
+            (FULL, SHORT, "same", Some(false)),
+            // Even if the proposal omits all numbers, a newly stated count
+            // must fail the local check before any semantic confirmation.
+            (SHORT, FULL, "same", None),
+            (FULL, OTHER, "same", Some(false)),
+            (FULL, OTHER, "update", Some(false)),
+        ] {
+            let (_dir, store) = super::super::database();
+            let id = store
+                .write(move |tx| {
+                    seed(tx)?;
+                    tx.execute(
+                        "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                        [],
+                    )?;
+                    Ok(note("t", old).apply(tx)?.unwrap())
+                })
+                .await
+                .unwrap();
+            let facts = json!({"facts":[{"text":text,"type":"event","tags":[],"quote":text,"sources":["s"]}]});
+            let mut proposal =
+                json!({"decision":intent,"target":1,"slot":"摄影社","evidence":text});
+            if intent == "same" {
+                proposal["values"] = if text == OTHER {
+                    json!(["三篇"])
+                } else {
+                    json!([])
+                };
+            } else {
+                proposal["reason"] = json!("explicit_change");
+            }
+            let merged = review == Some(true);
+            let provider = FakeProvider::with([
+                Script::answer(&facts.to_string()),
+                Script::answer(&proposal.to_string()),
+                Script::answer(&json!({"yes":review.unwrap_or(true)}).to_string()),
+            ]);
+            let count = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .extract(&[Source {
+                id: "s".into(),
+                text: text.into(),
+            }])
+            .await
+            .unwrap();
+            assert_eq!(count, 1);
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 2 + usize::from(review.is_some()));
+            if review.is_some() {
+                let body = requests[2].body(&Default::default());
+                let sent: Value = serde_json::from_str(
+                    body["messages"][1]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                assert_eq!(sent, json!({"old":old,"fact":text,"statement":text}));
+            }
+            store
+                .read(|c| {
+                    let sources: String = c.query_row(
+                        "SELECT sources FROM memory_items
+                         WHERE id=? AND text=? AND status='active'",
+                        params![id, old],
+                        |r| r.get(0),
+                    )?;
+                    assert_eq!(sources, if merged { r#"["t","s"]"# } else { r#"["t"]"# });
+                    assert_eq!(matching_active(c, "project:p", text)?.is_some(), !merged);
+                    Ok(())
+                })
                 .unwrap();
         }
     }

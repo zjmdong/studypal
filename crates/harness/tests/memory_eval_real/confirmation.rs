@@ -151,6 +151,61 @@ async fn a_false_same_cannot_confirm_the_students_unwritten_goal() -> Result<()>
 }
 
 #[tokio::test]
+async fn a_new_memory_confirms_the_stored_number_and_skips_deferred_extraction() -> Result<()> {
+    let (_dir, mut active) = isolated().await?;
+    seed(&active, "study", &[]).await?;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let mut turn = request();
+    let save = |text| Script::call("save", "remember", &json!({"text":text}).to_string());
+    let old = "我给乡村风车图册安排了38张照片。";
+    turn.user = format!("请记住：{old}");
+    let setup = FakeProvider::with([save(old)]);
+    let prior = explicit_in(&setup, &selection, &turn, &active).await?;
+    assert_eq!(prior["completed"], true);
+    active.anchor = new_id();
+    let new = "我的乡村水井图册计划收录二十六张照片。";
+    turn.user = format!("请记住：{new}");
+    let chat = FakeProvider::with([
+        save("我的乡村水井图册计划收录26张照片。"),
+        Script::answer(
+            r#"{"decision":"update","target":1,"slot":"图册张数","evidence":"乡村水井图册","reason":"explicit_change"}"#,
+        ),
+        Script::answer(r#"{"yes":false}"#),
+        // The acknowledgement used to be generated and could invent a third number.
+        Script::answer(r#"{"sentences":[{"display":"二十四张。","speech":"二十四张。"}]}"#),
+    ]);
+    let row = explicit_in(&chat, &selection, &turn, &active).await?;
+    assert_eq!(row["completed"], true);
+    let events = row["events"].as_array().unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[1]["ok"], true);
+    let items = row["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|r| r["status"] == "active"));
+    let saved = items.iter().find(|r| r["id"] == events[1]["item"]).unwrap();
+    assert_eq!(saved["text"], new);
+    assert_eq!(events[2]["text"], format!("已保存「{new}」。"));
+    assert_eq!(chat.calls(), 3);
+    let writer = Writer {
+        accounting: None,
+        provider: &chat,
+        model: "local",
+        store: &active.store,
+        index: &active.vectors,
+        project: "study",
+        encoder: None,
+        cancel: &CancellationToken::new(),
+    };
+    let source = Source {
+        id: saved["sources"][0].as_str().unwrap().to_owned(),
+        text: turn.user,
+    };
+    assert_eq!(writer.extract(&[source]).await?, 0);
+    assert_eq!(chat.calls(), 3);
+    Ok(())
+}
+
+#[tokio::test]
 async fn reply_without_the_required_save_cannot_confirm_it() -> Result<()> {
     let chat = FakeProvider::with([Script::answer(
         r#"{"sentences":[{"display":"已记住。","speech":"已记住。"}]}"#,
@@ -184,7 +239,9 @@ async fn a_failed_follow_up_has_a_caption_and_never_replays_a_save() -> Result<(
         };
         let save = Script::call("first", "remember", &json!({"text":text}).to_string());
         let chat = FakeProvider::with([save, transient(), transient()]);
-        let row = explicit(&chat, &selection, &request()).await?;
+        let mut turn = request();
+        turn.user.push_str("另外，二加二等于多少？");
+        let row = explicit(&chat, &selection, &turn).await?;
         assert_eq!(row["completed"], false);
         assert_eq!(row["items"].as_array().unwrap().len(), usize::from(saved));
         let events = row["events"].as_array().unwrap();
@@ -196,8 +253,15 @@ async fn a_failed_follow_up_has_a_caption_and_never_replays_a_save() -> Result<(
         assert_eq!(captions[0].contains("已保存"), saved);
         assert_eq!(events.last().unwrap()["error"], "internal");
         let requests = chat.requests();
-        assert_eq!(requests.len(), 3);
-        assert_eq!(requests[1], requests[2]);
+        if saved {
+            // The local receipt has already been displayed. As with any other
+            // partial answer, never retry once visible output is committed.
+            assert_eq!(requests.len(), 2);
+            assert_eq!(captions[0], format!("已保存「{text}」。"));
+        } else {
+            assert_eq!(requests.len(), 3);
+            assert_eq!(requests[1], requests[2]);
+        }
     }
     Ok(())
 }
@@ -229,20 +293,28 @@ async fn retrying_an_empty_response_can_recover_or_correct_a_rejected_quote() ->
     assert_eq!(row["events"][3]["ok"], true);
     assert_eq!(row["completed"], true);
     assert_eq!(row["items"].as_array().unwrap().len(), 1);
-    assert_eq!(chat.calls(), 4);
+    assert_eq!(chat.calls(), 3);
+    assert_eq!(row["events"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        row["events"][4]["text"],
+        "已保存「我每周日下午整理错题本。」。"
+    );
 
     let chat = FakeProvider::with([
         call(),
         fail(),
         Script::call("dup", "remember", r#"{"text":"我每周日下午整理错题本。"}"#),
     ]);
-    let row = explicit(&chat, &selection, &request()).await?;
+    let mut mixed = request();
+    mixed.user.push_str("另外，二加二等于多少？");
+    let row = explicit(&chat, &selection, &mixed).await?;
     assert_eq!(row["completed"], false);
     assert_eq!(
         row["events"][2]["text"],
-        "记忆已保存，但回答出错了，请稍后再试。"
+        "已保存「我每周日下午整理错题本。」。"
     );
-    assert_eq!(chat.calls(), 3);
+    assert_eq!(row["events"][3]["error"], "internal");
+    assert_eq!(chat.calls(), 2);
     Ok(())
 }
 
@@ -314,7 +386,8 @@ async fn update_receipt_quotes_only_the_committed_predecessor() -> Result<()> {
             .unwrap();
         if deleted {
             assert_eq!(prior["status"], "deleted");
-            assert_eq!(events[2]["text"], "已新增。");
+            assert_eq!(events[2]["text"], format!("已保存「{NEW}」。"));
+            assert_eq!(chat.calls(), 1);
         } else {
             assert_eq!(prior["status"], "superseded");
             assert_eq!(prior["successor"], events[1]["item"]);

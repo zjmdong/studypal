@@ -89,7 +89,7 @@ pub(super) fn only_slot_differs(old: &str, new: &str) -> bool {
 
 // A statement can repeat the old slot, omit the activity or rephrase it.
 // Whether it actually cancels that slot is left to independent verification.
-pub(super) fn different_slots(old: &str, new: &str) -> bool {
+pub(crate) fn different_slots(old: &str, new: &str) -> bool {
     Schedule::parse(old, false).differs(&Schedule::parse(new, false))
 }
 
@@ -170,9 +170,44 @@ impl<'a> Recurrence<'a> {
     }
 }
 
+pub(crate) fn asks_weekday(question: &str) -> bool {
+    !Schedule::parse(question, false).days.is_empty()
+}
+
+// Do not infer which day was cancelled from an ambiguous or abbreviated
+// change. If the current quote mentions both days, leave it intact for the
+// reader to interpret. The history query still sees both original quotes.
+pub(crate) fn previous_day_only(question: &str, old: &str, new: &str) -> bool {
+    let day = Recurrence::parse(question);
+    if day.days.count_ones() != 1 {
+        return false;
+    }
+    let before = Recurrence::parse(old).days;
+    let after = Recurrence::parse(new).days;
+    before == day.days && after.count_ones() == 1 && after != before
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retired_day_requires_an_unambiguous_live_day() {
+        let old = "每星期一去排练";
+        let new = "排练挪到周五";
+        assert!(previous_day_only("礼拜一有什么？", old, new));
+        for (q, next) in [
+            ("周五", new),
+            ("周一和周五", new),
+            ("周一", "从周一移到周五"),
+            ("周一", "排练改在上午"),
+            ("周一", "改成每天排练"),
+            ("周一", "改成工作日排练"),
+            ("周一", "改为每周五次"),
+        ] {
+            assert!(!previous_day_only(q, old, next));
+        }
+    }
 
     #[test]
     fn slots_and_particles_do_not_supply_new_content() {

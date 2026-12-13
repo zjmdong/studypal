@@ -25,9 +25,13 @@ fn schedules(split: &str) -> Result<Vec<Schedule>> {
                 ("once", 5),
             ][..],
         ),
-        "holdout_v5" => (
-            include_str!("holdout_v5.json"),
-            'u',
+        "holdout_v5" | "holdout_v6" => (
+            if split == "holdout_v5" {
+                include_str!("holdout_v5.json")
+            } else {
+                include_str!("holdout_v6.json")
+            },
+            if split == "holdout_v5" { 'u' } else { 'n' },
             &[
                 ("plain", 20),
                 ("explicit", 8),
@@ -154,4 +158,10 @@ async fn memory_weekday_deepseek() -> Result<()> {
 #[ignore = "paid final holdout, requires a new external STUDYPAL_V5_RESULTS path"]
 async fn memory_holdout_v5_deepseek() -> Result<()> {
     run_suite("holdout_v5", "STUDYPAL_V5_RESULTS").await
+}
+
+#[tokio::test]
+#[ignore = "paid follow-up holdout, requires a new external STUDYPAL_V6_RESULTS path"]
+async fn memory_holdout_v6_deepseek() -> Result<()> {
+    run_suite("holdout_v6", "STUDYPAL_V6_RESULTS").await
 }

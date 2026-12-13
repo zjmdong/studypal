@@ -244,7 +244,7 @@ fn measure(
                     }
                     for h in &hits {
                         if !profile.iter().any(|e| e.id == h.id) {
-                            recall_tokens += est.text(&h.context_line());
+                            recall_tokens += est.text(&h.context_for(q.text));
                         }
                     }
                     metrics.profile += profile_tokens;
