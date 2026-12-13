@@ -144,7 +144,7 @@ if __name__ == "__main__":
     data = Path(sys.argv[1]).read_bytes()
     rows = [json.loads(line) for line in data.decode("utf-8-sig").splitlines()]
     split = rows[0]["split"]
-    count = {"development": 24, "holdout": 60}[split]
+    count = {"development": 24, "holdout": 60, "holdout_v2": 60}[split]
     labels = Path(__file__).with_name(split + ".json").read_bytes()
     fixtures = json.loads(labels)
     cases = {case["id"]: case for case in fixtures}

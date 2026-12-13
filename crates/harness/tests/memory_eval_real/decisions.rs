@@ -271,6 +271,37 @@ async fn decision_development_recall() -> Result<()> {
     Ok(())
 }
 
+// The old holdout is now a development split. Reserve one result per version
+// in the same evidence directory for v2. live_evaluation uses create_new.
+fn guard_holdout_v2(version: &str, cases: &[Case]) -> Result<()> {
+    let path = PathBuf::from(std::env::var("STUDYPAL_DECISION_RESULTS")?);
+    let expected = format!("holdout_v2-{version}.jsonl");
+    ensure!(path.file_name().and_then(|n| n.to_str()) == Some(expected.as_str()));
+    ensure!(!path.try_exists()?, "holdout_v2 result already exists");
+    ensure!((1..=60).all(|i| cases.iter().any(|c| c.id == format!("v{i:02}"))));
+    if version == "after" {
+        let mut pending: std::collections::HashSet<_> = (1..=3)
+            .flat_map(|round| cases.iter().map(move |c| (c.id.clone(), round)))
+            .collect();
+        let baseline = std::fs::read_to_string(path.with_file_name("holdout_v2-before.jsonl"))?;
+        for line in baseline.lines() {
+            let row: Value = serde_json::from_str(line)?;
+            let id = row["case"].as_str().context("missing baseline case")?;
+            let round = row["round"].as_u64().context("missing baseline round")?;
+            ensure!(
+                row["split"] == "holdout_v2"
+                    && row["version"] == "before"
+                    && row["suite"] == "decisions"
+                    && row["model"] == DEFAULT_MODEL
+                    && pending.remove(&(id.to_owned(), round)),
+                "unexpected holdout_v2 baseline row"
+            );
+        }
+        ensure!(pending.is_empty(), "incomplete holdout_v2 baseline");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "paid DeepSeek requests, set STUDYPAL_DECISION_SPLIT, STUDYPAL_DECISION_VERSION and a new external STUDYPAL_DECISION_RESULTS path"]
 async fn memory_decisions_deepseek() -> Result<()> {
@@ -279,24 +310,15 @@ async fn memory_decisions_deepseek() -> Result<()> {
     ensure!(matches!(version.as_str(), "before" | "after"));
     let (data, count) = match split.as_str() {
         "development" => (include_str!("development.json"), 24),
-        "holdout" => {
-            let path = PathBuf::from(std::env::var("STUDYPAL_DECISION_RESULTS")?);
-            let expected = format!("holdout-{version}.jsonl");
-            ensure!(path.file_name().and_then(|n| n.to_str()) == Some(expected.as_str()));
-            if version == "after" {
-                let baseline =
-                    std::fs::read_to_string(path.with_file_name("holdout-before.jsonl"))?;
-                ensure!(
-                    baseline.lines().count() == 180,
-                    "incomplete holdout baseline"
-                );
-            }
-            (include_str!("holdout.json"), 60)
-        }
+        "holdout" => (include_str!("holdout.json"), 60),
+        "holdout_v2" => (include_str!("holdout_v2.json"), 60),
         _ => anyhow::bail!("unknown decision split"),
     };
     let cases: Vec<Case> = serde_json::from_str(data)?;
     ensure!(cases.len() == count);
+    if split == "holdout_v2" {
+        guard_holdout_v2(&version, &cases)?;
+    }
     let ev = live_evaluation("STUDYPAL_DECISION_RESULTS")?;
     ensure!(
         ev.selection.provider == Some(ProviderId::DeepSeek)
@@ -320,4 +342,75 @@ async fn memory_decisions_deepseek() -> Result<()> {
     stream::iter((1..=3).map(Ok))
         .try_for_each_concurrent(3, run)
         .await
+}
+
+// Attribute local latency separately from the externally timed golden SSE
+// replay. Same E5 index, store and 14 seeded notes for the two conditions.
+#[tokio::test]
+#[ignore = "offline ordinary chat latency with and without a pending memory decision"]
+async fn ordinary_memory_latency() -> Result<()> {
+    use std::time::Duration;
+    use studypal_harness::llm::{FinishReason, Purpose};
+    let dir = PathBuf::from(std::env::var("STUDYPAL_E5_FIXTURE")?);
+    for (remote, size, hash) in super::super::FILES {
+        ensure!(super::super::verified(
+            &dir.join(remote.rsplit('/').next().unwrap()),
+            size,
+            hash
+        )?);
+    }
+    ensure!(super::super::MODEL
+        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .is_ok());
+    let cases: Vec<Case> = serde_json::from_str(include_str!("holdout.json"))?;
+    let (_dir, mut active) = isolated().await?;
+    arrange(&active, &cases[0], 0).await?;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    for (i, case) in cases.iter().take(31).enumerate() {
+        for busy in [i % 2 == 0, i % 2 != 0] {
+            fresh(&mut active).await?;
+            let question = Turn {
+                id: new_id(),
+                project: "study".into(),
+                week: 1,
+                user: case.ask.clone(),
+                explicit: false,
+            };
+            let chat = FakeProvider::with([Script::answer(
+                r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
+            )]);
+            let delayed = FakeProvider::with([Script::new()
+                .delay(Duration::from_millis(200))
+                .text(r#"{"decision":"new"}"#)
+                .done(FinishReason::Stop)]);
+            let token = CancellationToken::new();
+            let w = writer(&active, &delayed, &token);
+            let request = explicit_in(&chat, &selection, &question, &active);
+            let result = if busy {
+                let pending = w.decide(
+                    "摄影作业集准备拍摄三十幅作品",
+                    "摄影作业集准备拍摄三十幅作品",
+                    None,
+                );
+                let (_, result) = tokio::join!(biased; pending,request);
+                ensure!(delayed.calls() == 1);
+                result?
+            } else {
+                request.await?
+            };
+            ensure!(
+                result["completed"] == true
+                    && chat.calls() == 1
+                    && chat.requests()[0].purpose == Purpose::Chat
+            );
+            ensure!(result["events"][0]["ms"].is_number());
+            if i > 0 {
+                println!(
+                    "{}",
+                    json!({"case":case.id,"busy":busy,"first_ms":result["events"][0]["ms"],"total_ms":result["elapsed_ms"],"calls":chat.calls()})
+                );
+            }
+        }
+    }
+    Ok(())
 }
