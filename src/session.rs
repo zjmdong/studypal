@@ -602,6 +602,16 @@ async fn run(
     result
 }
 
+impl Sessions {
+    pub async fn is_live(&self, chat: &str) -> bool {
+        self.0
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|r| r.conversation == chat && !r.cancel.is_cancelled())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,15 +634,5 @@ mod tests {
         assert!(matches!(jobs.join_next().await, Some(Err(e)) if e.is_cancelled()));
         session.cancel();
         assert!(next.is_cancelled() && token.is_cancelled());
-    }
-}
-
-impl Sessions {
-    pub async fn is_live(&self, chat: &str) -> bool {
-        self.0
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|r| r.conversation == chat && !r.cancel.is_cancelled())
     }
 }
