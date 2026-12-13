@@ -424,6 +424,11 @@ impl Recurrence {
             .join("、")
     }
 
+    /// A single day and a single period must constrain the same clause.
+    pub(crate) fn single_period(&self) -> bool {
+        matches!(&self.0[..], [s] if s.days.is_power_of_two() && s.times.is_power_of_two())
+    }
+
     /// A literal mention can survive an ambiguous change or a one-off date.
     /// For a dated question a time alone might belong to a different day.
     pub(crate) fn literal_mention(&self, original: &str) -> Option<String> {
@@ -620,6 +625,29 @@ mod tests {
         }
         for text in ["下周四晚饭后", "晚饭后", "早就", "傍晚"] {
             assert!(evening.literal_mention(text).is_none());
+        }
+    }
+
+    #[test]
+    fn a_single_period_requires_both_axes_and_one_clause() {
+        for text in ["周三午后", "星期五晚", "礼拜二早上"] {
+            assert!(
+                Recurrence::question(text).unwrap().single_period(),
+                "{text}"
+            );
+        }
+        for text in [
+            "周三",
+            "中午",
+            "每晚",
+            "周一至周四早上",
+            "周二早上和晚上",
+            "周二下午和周四晚上",
+        ] {
+            assert!(
+                !Recurrence::question(text).unwrap().single_period(),
+                "{text}"
+            );
         }
     }
 

@@ -7,6 +7,8 @@ pub struct Board {
     pub entries: Vec<Entry>,
     /// Question-dependent text is never part of the stable board prefix.
     pub agenda: Option<String>,
+    /// The question can be narrowly scoped even when there is no agenda.
+    pub single_period: bool,
     /// Per-entry estimates include the leading newline but not the common header.
     pub tokens: u64,
     pub overflow: bool,
@@ -208,6 +210,7 @@ pub fn board_with_encoder(
     }
     Ok(Board {
         dropped: count - items.len(),
+        single_period: question.as_ref().is_some_and(|(q, _)| q.single_period()),
         agenda: question.and_then(|(_, heading)| agenda(&items, &heading)),
         entries: items.into_iter().map(|x| x.entry).collect(),
         tokens,

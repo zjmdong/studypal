@@ -208,6 +208,12 @@ impl Active {
             crate::diag!("memory", "记忆块超限，舍弃 {} 条", board.dropped);
         }
         plan.extras.board_dropped = board.overflow.then_some(board.dropped);
+        // Do not infer availability from the absence of an agenda. A narrow
+        // question still has a scope even when only the original notes match.
+        plan.extras.turn_hint = (board.single_period && !board.entries.is_empty()).then_some(concat!(
+            "本轮日程范围提示：若只问该时段的安排或是否有空，只用一句话答所问时段。",
+            "有安排就列出活动名，无安排就说该时段未记录安排。答完即止，不追加其他日期、全天概况或频率推断。\n"
+        ));
         plan.extras.board = board.entries;
         plan.extras.agenda = board.agenda;
         plan.extras.episodes = episodes;

@@ -464,6 +464,10 @@ async fn same_board_distinguishes_weekly_period_tonight_and_empty_slot() -> Resu
             Some(("今晚（星期日）适用的安排共 1 项", false)),
         ),
         ("周二下午有空吗？", None),
+        (
+            "周二晚上有哪些安排？",
+            Some(("周二晚上适用的安排共 2 项", true)),
+        ),
         ("我哪几天学素描，分别在什么时段？", None),
     ] {
         let (_dir, active) = isolated().await?;
@@ -500,6 +504,15 @@ async fn same_board_distinguishes_weekly_period_tonight_and_empty_slot() -> Resu
         let board = messages[1]["content"].as_str().context("board")?;
         ensure!(board.contains("学素描〔周二·早上〕") && board.contains("学素描〔周二·晚上〕"));
         ensure!(messages[2]["content"] == "今天是 2026-12-13，星期日（本机时间）");
+        let current = messages.last().context("current turn")?["content"][0]["text"]
+            .as_str()
+            .context("current text")?;
+        assert_eq!(
+            current.starts_with("本轮日程范围提示"),
+            ask.starts_with("周二") || ask.starts_with("今晚"),
+            "{ask}"
+        );
+        ensure!(current.ends_with(&format!("学生问：{ask}")));
         assert_eq!(
             &messages[..3],
             prefix

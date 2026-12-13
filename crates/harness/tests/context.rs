@@ -211,6 +211,7 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
         board: entries("a").into_iter().chain(entries("b")).collect(),
         board_dropped: Some(6),
         today: Some("今天是 2026-12-13，星期日（本机时间）".into()),
+        turn_hint: Some("仅答所问时段。\n"),
         agenda: Some("当天安排".into()),
         episodes: entries("episode"),
         checkpoint: entries("checkpoint"),

@@ -41,6 +41,8 @@ pub struct ExtraBlocks {
     pub board: Vec<Entry>,
     /// The local day belongs to the turn, not the cached board.
     pub today: Option<String>,
+    /// App-provided guidance for the current turn only, outside the cached prefix.
+    pub turn_hint: Option<&'static str>,
     /// A separate message after the stable board, before retrieved episodes.
     pub agenda: Option<String>,
     pub episodes: Vec<Entry>,
@@ -231,7 +233,12 @@ impl Context<'_> {
         let system = Message::System(self.system.into());
         ledger.blocks[0].tokens = est.message(&system);
         let mut current = scene::user_message(self.question, self.scene)?;
-        let current = parts(current["content"].take())?;
+        let mut current = parts(current["content"].take())?;
+        // Like the language hint, keep this separate from the student's
+        // question and its history. Block 6 pays for the additional text.
+        if let (Some(hint), Some(Part::Text(text))) = (self.extras.turn_hint, current.first_mut()) {
+            text.insert_str(0, hint);
+        }
         // H-71 joins the scene line, language hint and question in one text part.
         // Attribute its question (and the attachment parts) to block 7; block 6
         // gets the remainder and the page/ROI. This counts the shared text only once.
