@@ -24,25 +24,28 @@ struct Item {
 
 // Only current originals participate, and only after scope and budget selection.
 // A stable sort retains board order among entries for the same time of day.
-fn agenda(items: &[Item], question: &Recurrence) -> String {
+fn agenda(items: &[Item], question: &Recurrence) -> Option<String> {
     let mut lines: Vec<_> = items.iter().filter_map(|i| i.slot.as_ref()).collect();
+    if lines.is_empty() {
+        return None;
+    }
     lines.sort_by_key(|(order, _)| *order);
     let mut text = format!(
         "按记忆推算，{}适用的安排共 {} 项（请全部列出，不要合并或删减）：",
         question.heading_scope(),
         lines.len()
     );
-    if lines.is_empty() {
-        text.push_str("\n没有匹配的已标注安排。");
-    }
     for (i, (_, line)) in lines.iter().enumerate() {
         text.push_str(&format!("\n{}. {line}", i + 1));
     }
-    let unknown = items.iter().filter(|i| !i.timed).count();
+    let unknown = items
+        .iter()
+        .filter(|i| !i.timed && i.slot.is_none())
+        .count();
     if unknown != 0 {
         text.push_str(&format!("\n另有 {unknown} 条记录未写明时间，见记忆块"));
     }
-    text
+    Some(text)
 }
 
 // Read the current row and its immediate predecessor together. Never follow
@@ -89,16 +92,20 @@ pub fn board_with_encoder(
             let kind: String = row.get(1)?;
             let mut body: String = row.get(2)?;
             let schedule = Recurrence::parse(&body);
+            let original_len = body.len();
             if let Some(time) = &schedule {
                 body.push_str(&time.label());
             }
             // Copy only matching current text, before adding the timestamp
             // or the immediately preceding version.
-            let slot = schedule
-                .as_ref()
-                .zip(question.as_ref())
-                .and_then(|(time, filter)| time.slot_for(filter))
-                .map(|(order, period)| (order, format!("{period}：{body}")));
+            let slot = question.as_ref().and_then(|filter| {
+                if let Some((order, period)) = schedule.as_ref().and_then(|s| s.slot_for(filter)) {
+                    return Some((order, format!("{period}：{body}")));
+                }
+                filter
+                    .literal_mention(&body[..original_len])
+                    .map(|mention| (u8::MAX, format!("原文提到{mention}，时段未能识别：{body}")))
+            });
             let mut text = format!("[{kind} · {}] {body}", recorded_at(at));
             if let Some(old) = row.get::<_, Option<String>>(5)? {
                 let date = recorded_at(row.get(6)?);
@@ -164,9 +171,7 @@ pub fn board_with_encoder(
     }
     Ok(Board {
         dropped: count - items.len(),
-        agenda: question
-            .filter(|_| !items.is_empty())
-            .map(|q| agenda(&items, &q)),
+        agenda: question.and_then(|q| agenda(&items, &q)),
         entries: items.into_iter().map(|x| x.entry).collect(),
         tokens,
         overflow,

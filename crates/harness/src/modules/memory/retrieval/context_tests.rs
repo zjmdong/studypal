@@ -304,14 +304,42 @@ fn day_and_period_change_only_the_derived_message_not_the_board() {
             "按记忆推算，晚上适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 晚上：晚上口算。〔未写星期·晚上〕\n另有 1 条记录未写明时间，见记忆块");
         assert_eq!(weekend.agenda.unwrap(),
             "按记忆推算，周日上午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 上午：周末上午上课。〔周六至周日·上午〕\n另有 1 条记录未写明时间，见记忆块");
-        let empty = read("周二上午")?;
-        assert_eq!(empty.agenda.unwrap(),
-            "按记忆推算，周二上午适用的安排共 0 项（请全部列出，不要合并或删减）：\n没有匹配的已标注安排。\n另有 1 条记录未写明时间，见记忆块");
+        assert!(read("周三上午")?.agenda.is_none());
+        assert!(read("凌晨")?.agenda.is_none());
+        assert_eq!(read("周二上午")?.agenda.unwrap(),
+            "按记忆推算，周二上午适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 原文提到周二，时段未能识别：周二傍晚排练。〔周二·傍晚〕\n另有 1 条记录未写明时间，见记忆块");
         // Keep the protected original and never bring dropped rows back via the agenda.
         let tiny = board(tx,&index,&Query {text:"周二",budget:1,..query()})?;
         assert_eq!(ids(&tiny),["b"]);
         assert_eq!(tiny.dropped,5);
         assert_eq!(tiny.agenda.unwrap(),"按记忆推算，周二适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每个工作日早上练字。〔周一至周五·早上〕");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn agenda_supplements_only_visible_originals_once_and_omits_empty_message() {
+    let (_dir, store) = database();
+    store.write_blocking(|tx| {
+        tx.execute_batch(
+            "INSERT INTO memory_items(id,type,scope,text,valid_from,created_at,updated_at,sources,status)
+             VALUES ('a','note','project:p','下星期四晚上演讲。',1,1,1,'[1]','active'),
+                    ('b','note','global','周四早画速写。',1,2,2,'[1]','active'),
+                    ('c','note','global','每天做口算从早上改成晚上。',1,3,3,'[1]','active'),
+                    ('d','note','project:p','礼拜四练球，周二不练了。',1,4,4,'[1]','active'),
+                    ('e','note','project:q','本周四晚上唱歌。',1,5,5,'[1]','active');
+             INSERT INTO memory_items(id,type,scope,text,valid_from,valid_to,created_at,updated_at,sources,status,superseded_by)
+             VALUES ('old','note','project:p','本周日晚上演讲。',0,1,0,1,'[1]','superseded','a');"
+        )?;
+        let index = Flat::default();
+        let read = |text| board(tx, &index, &Query{text,..query()});
+        let sunday = read("周日有什么？")?;
+        assert!(sunday.agenda.is_none());
+        assert!(sunday.entries[0].text.contains("本周日晚上演讲。"));
+        assert_eq!(read("礼拜四")?.agenda.unwrap(),
+            "按记忆推算，周四适用的安排共 3 项（请全部列出，不要合并或删减）：\n1. 早上：周四早画速写。〔周四·早上〕\n2. 原文提到周四，时段未能识别：下星期四晚上演讲。\n3. 原文提到周四，时段未能识别：礼拜四练球，周二不练了。\n另有 1 条记录未写明时间，见记忆块");
+        assert_eq!(read("晚上")?.agenda.unwrap(),
+            "按记忆推算，晚上适用的安排共 2 项（请全部列出，不要合并或删减）：\n1. 原文提到晚上，时段未能识别：下星期四晚上演讲。\n2. 原文提到晚上，时段未能识别：每天做口算从早上改成晚上。\n另有 1 条记录未写明时间，见记忆块");
         Ok(())
     }).unwrap();
 }

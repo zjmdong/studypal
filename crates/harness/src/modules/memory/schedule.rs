@@ -182,17 +182,45 @@ fn period(word: &str) -> Option<(u8, &str)> {
     let (rank, label) = match word {
         "凌晨" => (0, word),
         "清晨" | "早晨" | "早上" => (1, word),
-        "每早" => (1, "早上"),
+        "每早" | "早" => (1, "早上"),
         "上午" => (2, word),
         "中午" => (3, word),
         "午后" | "下午" => (4, word),
         "傍晚" => (5, word),
         "晚上" => (6, word),
-        "每晚" => (6, "晚上"),
+        "每晚" | "晚" => (6, "晚上"),
         "深夜" => (7, word),
         _ => return None,
     };
     Some((1 << rank, label))
+}
+
+// Reading and literal lookup share the same vocabulary. Keep short forms
+// out of the writer's DAY/TIME captures and outside an explicit weekday.
+fn calendar_tokens(text: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"{DAY}|(?P<scope>每天|每日|天天|工作日|平日|周末)|(?P<time>{TIME}|凌晨|清晨|早晨|午后|深夜|每早|每晚|早|晚)|(?P<link>[、和及至到~～—-])\s*(?P<short>[一二三四五六日天1-7１-７])"
+        )).unwrap()
+    });
+    let mut day_end = None;
+    TOKENS.captures_iter(text).filter(move |cap| {
+        let token = cap.get(0).unwrap();
+        let adjacent = day_end == Some(token.start());
+        day_end = cap.get(2).map(|day| day.end());
+        !matches!(token.as_str(), "早" | "晚")
+            || (adjacent && !text[token.end()..].starts_with(['饭', '餐', '就', '晚']))
+    })
+}
+
+fn calendar_day(day: &str, tail: &str) -> Option<u8> {
+    if tail
+        .trim_start()
+        .starts_with(['节', '遍', '组', '题', '场', '首'])
+    {
+        return None;
+    }
+    Some(1 << (weekday(day, tail)? - 1))
 }
 
 impl Recurrence {
@@ -234,15 +262,10 @@ impl Recurrence {
     }
 
     fn scan(text: &str) -> Option<Self> {
-        static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(&format!(
-                r"{DAY}|(?P<scope>每天|每日|天天|工作日|平日|周末)|(?P<time>{TIME}|凌晨|清晨|早晨|午后|深夜|每早|每晚)|(?P<link>[、和及至到~～—-])\s*(?P<short>[一二三四五六日天1-7１-７])"
-            )).unwrap()
-        });
         let mut slots = Vec::new();
         let mut slot = Slot::default();
         let mut end = 0;
-        for cap in TOKENS.captures_iter(text) {
+        for cap in calendar_tokens(text) {
             let token = cap.get(0)?;
             let mut gap = text[end..token.start()].trim();
             if let Some(link) = cap.name("link") {
@@ -283,10 +306,7 @@ impl Recurrence {
                 }
             } else {
                 let day = cap.get(2).or_else(|| cap.name("short"))?.as_str();
-                if tail.starts_with(['节', '遍', '组', '题', '场', '首']) {
-                    return None;
-                }
-                1 << (weekday(day, &text[end..])? - 1)
+                calendar_day(day, &text[end..])?
             };
             if slot.days == 0 && slot.times != 0 {
                 // Reversed constraints such as 晚上，周四 still form one slot.
@@ -357,6 +377,25 @@ impl Recurrence {
             })
             .collect::<Vec<_>>()
             .join("、")
+    }
+
+    /// A literal mention can survive an ambiguous change or a one-off date.
+    /// For a dated question a time alone might belong to a different day.
+    pub(crate) fn literal_mention(&self, original: &str) -> Option<String> {
+        let days = self.0.iter().fold(0, |mask, s| mask | s.days);
+        calendar_tokens(original).find_map(|cap| {
+            if days != 0 && days != ALL {
+                let token = cap.get(2)?;
+                let day = calendar_day(token.as_str(), &original[token.end()..])?;
+                (days & day != 0).then(|| day_label(day))
+            } else {
+                let (bit, name) = period(cap.name("time")?.as_str())?;
+                self.0
+                    .iter()
+                    .any(|s| s.times & bit != 0)
+                    .then(|| name.to_owned())
+            }
+        })
     }
 
     /// An omitted weekday includes every day, but an omitted time cannot
@@ -493,6 +532,49 @@ mod tests {
                 label,
                 "{record}"
             );
+        }
+    }
+
+    #[test]
+    fn short_times_only_follow_explicit_weekdays_on_read() {
+        for (text, label) in [
+            ("每周二晚整理植物标本", "〔周二·晚上〕"),
+            ("礼拜天早练琴", "〔周日·早上〕"),
+            ("星期２晚读书", "〔周二·晚上〕"),
+            ("周一早和周四晚练球", "〔周一·早上；周四·晚上〕"),
+            ("周三早晨做操", "〔周三·早晨〕"),
+            ("周四晚上读书", "〔周四·晚上〕"),
+            ("周二晚饭后跑步", "〔周二〕"),
+            ("周三早就写完了", "〔周三〕"),
+            ("周四 晚练球", "〔周四〕"),
+        ] {
+            assert_eq!(Recurrence::parse(text).unwrap().label(), label, "{text}");
+        }
+        for text in ["晚饭后", "早就写完了", "太晚了", "起得早"] {
+            assert!(Recurrence::parse(text).is_none());
+            assert!(Recurrence::question(text).is_none());
+        }
+        assert_eq!(matches("每周二晚整理植物标本", "晚上"), Some(6));
+        assert_eq!(matches("每周二晚上整理植物标本", "周二晚"), Some(6));
+        assert_eq!(matches("每周二早整理植物标本", "周二晚"), None);
+        assert!(!different_slots("周二早练琴", "周二晚练琴"));
+    }
+
+    #[test]
+    fn literal_lookup_preserves_weekday_and_period_boundaries() {
+        let day = Recurrence::question("周四晚上").unwrap();
+        for text in ["下周四晚", "本星期四", "礼拜４", "周二改到周四"] {
+            assert_eq!(day.literal_mention(text).as_deref(), Some("周四"));
+        }
+        for text in ["周三晚上", "每周四次", "每周4道题", "每星期四节课"] {
+            assert!(day.literal_mention(text).is_none());
+        }
+        let evening = Recurrence::question("晚上").unwrap();
+        for text in ["本周四晚", "从早上挪到了晚上"] {
+            assert_eq!(evening.literal_mention(text).as_deref(), Some("晚上"));
+        }
+        for text in ["下周四晚饭后", "晚饭后", "早就", "傍晚"] {
+            assert!(evening.literal_mention(text).is_none());
         }
     }
 
