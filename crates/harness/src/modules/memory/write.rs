@@ -1,6 +1,7 @@
 //! Verified memory writes. The model proposes a change, the writer decides whether it is legal.
 mod candidates;
 mod decision;
+mod evidence;
 mod numbers;
 mod pending;
 use super::{
@@ -14,6 +15,7 @@ use crate::{
     store::{new_id, now_ms, Store},
 };
 pub use decision::Decision;
+pub use numbers::quoted_text;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -157,9 +159,6 @@ fn unsupported_outcome(fact: &Fact, statement: &str) -> bool {
         ))
         .unwrap()
     });
-    static SCORE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:[0-9]+(?:\.[0-9]+)?|[零〇一二三四五六七八九十百]+)分").unwrap()
-    });
     static INTENT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"目标|希望|争取|想要?[考拿]|打算|力争|改成|改为|至少要|计划|冲刺").unwrap()
     });
@@ -177,23 +176,32 @@ fn unsupported_outcome(fact: &Fact, statement: &str) -> bool {
         return false;
     }
     let source = key(statement);
-    let is_unit =
-        |tail: &str| tail.starts_with(['钟', '之', '米', '贝', '音', '组', '析', '类', '开']);
+    // A score can end the goal without 分. Keep other units distinct and
+    // test the intent surrounding this exact number, even in a mixed quote.
+    let is_score = |tail: &str| match tail.strip_prefix('分') {
+        Some(rest) => !numbers::non_score_unit(rest),
+        None => tail.is_empty() || tail.starts_with("是我的目标") || tail.starts_with("是目标"),
+    };
     let mut target = false;
-    for field in std::iter::once(text.clone()).chain(fact.tags.iter().map(|tag| key(tag))) {
-        for m in SCORE.find_iter(&field) {
-            if is_unit(&field[m.end()..]) {
+    for field in std::iter::once(&fact.text).chain(&fact.tags) {
+        for (span, value) in numbers::numerals(field) {
+            let tail = key(&field[span.end..]);
+            if !is_score(&tail) || (!tail.starts_with('分') && !text.contains("目标")) {
                 continue;
             }
             // Verify each value independently. "考了 76 分，目标是 90 分"
             // supports only the latter, even if both are in the same quote.
-            let backed = SCORE.find_iter(&source).any(|score| {
-                if score.as_str() != m.as_str() || is_unit(&source[score.end()..]) {
+            let backed = numbers::numerals(statement).any(|(score, n)| {
+                if value.is_none() || n != value {
                     return false;
                 }
-                let before = &source[..score.start()];
-                let after = &source[score.end()..];
-                let last = |re: &Regex| re.find_iter(before).last().map(|m| m.start());
+                let after = key(&statement[score.end..]);
+                if !is_score(&after) {
+                    return false;
+                }
+                let before = key(&statement[..score.start]);
+                let after = after.strip_prefix('分').unwrap_or(&after);
+                let last = |re: &Regex| re.find_iter(&before).last().map(|m| m.start());
                 last(&INTENT) > last(&RESULT)
                     || after.starts_with("是我的目标")
                     || after.starts_with("是目标")
@@ -238,9 +246,9 @@ impl Fact {
                 .sources
                 .iter()
                 .all(|id| source.iter().any(|s| s.id == *id))
-            && source
-                .iter()
-                .any(|s| self.sources.contains(&s.id) && key(&s.text).contains(&quote))
+            && source.iter().any(|s| {
+                self.sources.contains(&s.id) && quoted_text(&s.text, &self.quote).is_some()
+            })
     }
     pub fn indexed(&self) -> String {
         format!("{} {}", self.text, self.tags.join(" "))
@@ -271,12 +279,12 @@ pub fn history(tx: &Transaction<'_>, id: &str, reason: &str) -> rusqlite::Result
 // Only a matching normalized text is a tombstone. E5 can put unrelated
 // study requests above 0.9, including changes from 95 to 100 points.
 fn suppressed(c: &Connection, fact: &Fact) -> rusqlite::Result<bool> {
-    let wanted = key(&fact.text);
-    let quote = key(without_request(&fact.quote));
+    let wanted = numbers::key(&fact.text);
+    let quote = without_request(&fact.quote);
     let mut stmt = c.prepare("SELECT text FROM memory_items WHERE status='deleted'")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
-        if key(&r.get::<_, String>(0)?) == wanted {
+        if numbers::key(&r.get::<_, String>(0)?) == wanted {
             return Ok(true);
         }
     }
@@ -290,15 +298,15 @@ fn suppressed(c: &Connection, fact: &Fact) -> rusqlite::Result<bool> {
     let mut rows = stmt.query([json!(fact.sources).to_string()])?;
     while let Some(r) = rows.next()? {
         let text = r.get::<_, String>(0)?;
-        let saved = key(&text);
+        let saved = numbers::key(&text);
         if saved == wanted && (text == fact.text || numbers::agree(&text, &fact.text)) {
             return Ok(true);
         }
         if r.get::<_, bool>(1)?
             && !saved.is_empty()
-            && (saved.contains(&wanted)
-                || wanted.contains(&saved)
-                || (!quote.is_empty() && saved.contains(&quote)))
+            && (quoted_text(&text, &fact.text).is_some()
+                || quoted_text(&fact.text, &text).is_some()
+                || quoted_text(&text, quote).is_some())
         {
             return Ok(true);
         }
@@ -339,7 +347,7 @@ pub fn matching_active(
     scope: &str,
     text: &str,
 ) -> rusqlite::Result<Option<String>> {
-    let wanted = key(text);
+    let wanted = numbers::key(text);
     let mut stmt = c.prepare(
         "SELECT id,text,type FROM memory_items
          WHERE scope IN (?1,'global') AND status IN ('active','pinned')
@@ -354,10 +362,10 @@ pub fn matching_active(
         } else {
             &old
         };
-        let saved = key(content);
+        let saved = numbers::key(content);
         if (saved == wanted && (content == text || numbers::agree(content, text)))
             || (content != old
-                && key(&old) == wanted
+                && numbers::key(&old) == wanted
                 && (old == text || numbers::agree(&old, text)))
         {
             return Ok(Some(r.get(0)?));
@@ -459,9 +467,16 @@ impl Change {
         let (Remembered::Created(id) | Remembered::Existing(id)) = &result;
         let quote = key(&self.fact.quote);
         let prefix = prefix_len.filter(|&p| quote.get(p..).is_some_and(|s| s.starts_with(&wanted)));
-        let pos = prefix.or_else(|| quote.find(&wanted));
-        let start = pos.map(|i| if prefix.is_some() { 0 } else { i as i64 });
-        let end = pos.map(|i| (i + wanted.len()) as i64);
+        // A literal substring search could mask 96 inside an earlier 196.
+        // The stored offsets always refer to key(original), even when a
+        // caller supplies an equivalent spelling with a different byte length.
+        let span = prefix.map(|p| 0..p + wanted.len()).or_else(|| {
+            numbers::quote_span(&self.fact.quote, &self.fact.text).map(|r| {
+                key(&self.fact.quote[..r.start]).len()..key(&self.fact.quote[..r.end]).len()
+            })
+        });
+        let start = span.as_ref().map(|r| r.start as i64);
+        let end = span.map(|r| r.end as i64);
         tx.execute(
             "INSERT OR IGNORE INTO memory_remembered(turn_id,item_id,quote_start,quote_end)
              VALUES(?,?,?,?)",
@@ -641,6 +656,9 @@ impl Writer<'_> {
             if !fact.valid(source) || !fact.valid(&remaining) {
                 continue;
             }
+            if !evidence::supported(&fact, &remaining) {
+                continue;
+            }
             if !self.store.read(|c| Ok(enabled(c)?))? {
                 break;
             }
@@ -650,7 +668,9 @@ impl Writer<'_> {
             }
             let statement = source
                 .iter()
-                .find(|s| fact.sources.contains(&s.id) && key(&s.text).contains(&key(&fact.quote)))
+                .find(|s| {
+                    fact.sources.contains(&s.id) && quoted_text(&s.text, &fact.quote).is_some()
+                })
                 .map_or(fact.quote.as_str(), |s| s.text.as_str());
             if unsupported_outcome(&fact, statement) {
                 continue;
@@ -855,6 +875,88 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn scores_match_across_numeral_spellings_without_accepting_other_grades() {
+        for source in ["九十六", "96", "九十六分", "９６ 分"] {
+            let statement = format!("这次考了76分，下一次目标是{source}。");
+            for value in ["九十六", "96", "九十六分", "96分"] {
+                let goal = fact(&format!("考试目标{value}"));
+                assert!(
+                    !unsupported_outcome(&goal, &statement),
+                    "{source} / {value}"
+                );
+            }
+            for value in [
+                "七十六分",
+                "76",
+                "六分",
+                "九十七",
+                "196分",
+                "-96分",
+                "9.6分",
+            ] {
+                let goal = fact(&format!("考试目标{value}"));
+                assert!(unsupported_outcome(&goal, &statement), "{source} / {value}");
+            }
+        }
+        let mut goal = fact("考试目标96分");
+        for source in [
+            "我考了九十六分",
+            "目标九十六分钟",
+            "目标9、6分",
+            "目标负九十六分",
+        ] {
+            assert!(unsupported_outcome(&goal, source), "{source}");
+        }
+        goal.tags.push("七十六分".into());
+        assert!(unsupported_outcome(&goal, "这次考了76分，目标九十六分"));
+    }
+
+    #[tokio::test]
+    async fn a_reformatted_score_in_the_fact_and_quote_reaches_storage() {
+        let (_dir, store) = super::super::database();
+        store.write(|tx| Ok(seed(tx)?)).await.unwrap();
+        let statement = "数据结构课程期末考试的目标分数，我决定上调到九十六分。";
+        let src = [Source {
+            id: "t".into(),
+            text: format!("请记住：{statement}"),
+        }];
+        let mut goal = fact("数据结构课程期末考试的目标分数上调到96分。");
+        goal.quote = statement.replace("九十六", "96");
+        let mut invented = goal.clone();
+        invented.quote = statement.replace("九十六", "86");
+        assert!(!invented.valid(&src));
+        let data = json!({"facts":[goal]});
+        let provider = FakeProvider::with([Script::answer(&data.to_string())]);
+        let saved = writer(
+            &store,
+            &Index::default(),
+            &provider,
+            &CancellationToken::new(),
+        )
+        .extract(&src)
+        .await
+        .unwrap();
+        assert_eq!(saved, 1);
+        store
+            .read(|c| {
+                assert!(matching_active(
+                    c,
+                    "project:p",
+                    "数据结构课程期末考试的目标分数上调到九十六分"
+                )?
+                .is_some());
+                assert!(matching_active(
+                    c,
+                    "project:p",
+                    "数据结构课程期末考试的目标分数上调到九十七分"
+                )?
+                .is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+
     fn seed(tx: &Transaction<'_>) -> rusqlite::Result<()> {
         tx.execute_batch(
             "INSERT INTO projects(id,name,created_at,updated_at)
@@ -1013,6 +1115,26 @@ mod tests {
     }
 
     #[test]
+    fn confirmation_masks_the_original_number_instead_of_an_earlier_suffix() {
+        let (_dir, store) = super::super::database();
+        store
+            .write_blocking(|tx| {
+                seed(tx)?;
+                let mut change = note("t", "96分");
+                change.fact.quote = "总分196分，请记住九十六分。".into();
+                change.remember(tx, Decision::Add)?.unwrap();
+                let source = Source {
+                    id: "t".into(),
+                    text: change.fact.quote,
+                };
+                let rest = pending::unconfirmed(tx, &[source])?;
+                assert_eq!(key(&rest[0].text), "总分196分请记住");
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn merge_then_delete_shields_only_the_confirmed_span() {
         let (_dir, store) = super::super::database();
         store
@@ -1115,6 +1237,16 @@ mod tests {
         use crate::llm::ErrorCode;
         for (reply, text, expected) in [
             (Script::answer(UPDATE), NEW, "update"),
+            (
+                Script::answer(&UPDATE.replace("１２０", "一百二十")),
+                NEW,
+                "update",
+            ),
+            (
+                Script::answer(&UPDATE.replace("目标１２０", "二十")),
+                NEW,
+                "new",
+            ),
             (Script::answer(SAME), "我的期末数学目标是110分", "same"),
             (Script::answer(r#"{"decision":"new"}"#), NEW, "new"),
             (Script::answer(r#"{"decision":"unsure"}"#), NEW, "new"),
@@ -1463,6 +1595,49 @@ mod tests {
                 assert_eq!(matching_active(c, "project:p", OLD)?, Some(old));
                 assert!(matching_active(c, "project:q", NEW)?.is_some());
                 assert!(matching_active(c, "project:p", NEW)?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_comment_about_the_unconfirmed_fragment_never_reaches_decision_or_storage() {
+        let (_dir, store) = super::super::database();
+        let saved = "校史展口述史项目的校友访谈人数缩减到24位";
+        let source = Source {
+            id: "t".into(),
+            text: format!("请记住：这个{saved}。"),
+        };
+        let mut change = note("t", saved);
+        change.fact.quote = source.text.clone();
+        store
+            .write(move |tx| {
+                seed(tx)?;
+                change.remember(tx, Decision::Add)?.unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let extract = json!({"facts":[{
+            "quote":"这个", "sources":["t"], "tags":[], "type":"note",
+            "text":"该材料只有“这个”一词，未包含明确表达出的持久学习事实。"
+        }]});
+        let provider = FakeProvider::with([Script::answer(&extract.to_string())]);
+        let index = Index::default();
+        let token = CancellationToken::new();
+        let w = writer(&store, &index, &provider, &token);
+        assert_eq!(w.extract(&[source]).await.unwrap(), 0);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let body = requests[0].body(&Default::default()).to_string();
+        assert!(body.contains("这个") && !body.contains(saved));
+        store
+            .read(|c| {
+                let (rows, text): (u32, String) =
+                    c.query_row("SELECT count(*), min(text) FROM memory_items", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                assert_eq!((rows, text.as_str()), (1, saved));
                 Ok(())
             })
             .unwrap();

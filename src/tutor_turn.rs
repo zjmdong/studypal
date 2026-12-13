@@ -111,6 +111,7 @@ struct Bridge {
     cancel: CancellationToken,
     captions: Mutex<Captions>,
     first: OnceLock<u64>,
+    saved: OnceLock<()>,
     thinking: Mutex<u64>,
     bill: Mutex<crate::conversations::stats::Bill>,
     flash: bool,
@@ -125,6 +126,17 @@ struct Bridge {
 }
 
 impl Bridge {
+    fn caption(&self, display: &str) {
+        let caption = self
+            .captions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .caption(display);
+        let ms = self.ms();
+        self.first.get_or_init(|| ms);
+        (self.notify)("answer", json!({"text": caption, "ms": ms}));
+    }
+
     fn ms(&self) -> u64 {
         self.offset + self.clock.elapsed().as_millis() as u64
     }
@@ -210,6 +222,15 @@ impl EventSink for Bridge {
                     error.as_ref().map(|error| json!(error)),
                 );
                 data["turn_id"] = json!(e.turn_id);
+                if *ok
+                    && card.as_ref().is_some_and(|c| {
+                        c.kind == "memory"
+                            && c.data["action"] == "remember"
+                            && c.data["id"].is_string()
+                    })
+                {
+                    self.saved.get_or_init(|| ());
+                }
                 data["card"] = json!(card.as_ref().filter(|c| c.kind == "memory"));
                 if !self.cancel.is_cancelled() {
                     (self.notify)("tool_finished", data);
@@ -258,24 +279,30 @@ impl EventSink for Bridge {
                 }
             }
             TurnEvent::Sentence { display, .. } if !self.cancel.is_cancelled() => {
-                let caption = self
-                    .captions
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .caption(display);
-                let ms = self.ms();
-                self.first.get_or_init(|| ms);
-                (self.notify)("answer", json!({"text": caption, "ms": ms}));
+                self.caption(display);
             }
             TurnEvent::Error { code, message } => {
+                let saved = self.saved.get().is_some();
+                let safe = match (saved, self.en) {
+                    (true, false) => "记忆已保存，但回答出错了，请稍后再试。",
+                    (true, true) => "Memory saved, but the reply failed. Please try again later.",
+                    (false, false) => code.user_message(studypal_harness::llm::Language::Chinese),
+                    (false, true) => code.user_message(studypal_harness::llm::Language::English),
+                };
+                // The error notification alone only changes the status bar.
+                // Persist a safe caption, but keep the turn failed. Never
+                // overwrite partial output or speak on an interrupted turn.
+                if !self.cancel.is_cancelled() && self.first.get().is_none() {
+                    self.caption(safe);
+                }
                 if self.bound && !self.cancel.is_cancelled() {
-                    let safe = code.user_message(studypal_harness::llm::Language::Chinese);
                     (self.notify)(
                         "error",
                         json!({"turn_id":e.turn_id,"code":code,"message":safe}),
                     );
                 }
-                *self.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(message.clone());
+                *self.error.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(if saved { safe.into() } else { message.clone() });
             }
             _ => {}
         }
@@ -594,6 +621,7 @@ async fn run_inner(
         cancel: cancel.clone(),
         captions: Mutex::new(Captions::new()),
         first: OnceLock::new(),
+        saved: OnceLock::new(),
         thinking: Mutex::default(),
         bill: Mutex::default(),
         flash,

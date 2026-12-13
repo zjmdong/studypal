@@ -269,7 +269,7 @@ impl TurnRunner<'_> {
             ledgers: Vec::new(),
             progress: TurnProgress {
                 usage: Usage::default(),
-                can_retry_format: matches!(cap.output, OutputMode::Sentences),
+                can_retry_answer: matches!(cap.output, OutputMode::Sentences),
             },
         };
         let generate = async {

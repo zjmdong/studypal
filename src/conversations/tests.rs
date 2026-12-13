@@ -519,6 +519,9 @@ async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding()
     }
     for (question, quote) in [
         ("请记住：目标是100分", "目标是110分"),
+        ("请记住：目标是九十六分", "目标是97分"),
+        ("请记住：目标是196分", "96分"),
+        ("请记住：目标是九十六分", "成绩是96分"),
         ("请记住语文", "！"),
         ("请记住：", "请记住："),
         ("请记住：我喜欢复习", "麻烦记下我喜欢复习"),
@@ -527,6 +530,40 @@ async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding()
         let tool = &recall::tools(&active, question)[1];
         assert!(!tool.call(&ctx, json!({"text":quote})).await.is_ok());
     }
+    let original = "数据结构课程期末考试的目标分数，我决定上调到九十六分。";
+    let command = format!("请记住：{original}");
+    let save = &recall::tools(&active, &command)[1];
+    let result = save
+        .call(&ctx, json!({"text":original.replace("九十六","96")}))
+        .await;
+    assert!(result.is_ok());
+    let id = result.card.unwrap().data["id"].as_str().unwrap().to_owned();
+    let row = db
+        .store
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT text, quote_start, quote_end FROM memory_items m
+             JOIN memory_remembered r ON m.id=r.item_id WHERE m.id=?",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )?)
+        })
+        .unwrap();
+    use studypal_harness::modules::memory::write::key;
+    assert_eq!(
+        row,
+        (
+            original.into(),
+            key("请记住").len() as i64,
+            key(&command).len() as i64
+        )
+    );
 }
 
 #[tokio::test]

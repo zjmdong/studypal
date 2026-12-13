@@ -1,8 +1,98 @@
-//! Only prevent losing a new quantity on a proposed merge. The model
-//! decides whether the facts mean the same thing. It may omit incidental
-//! 一 (e.g. 一直) and the new wording need not restate every old value.
+//! Numeric evidence for quotations, grade provenance and proposed merges.
+//! Only the latter may convert units or omit old details.
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{ops::Range, sync::LazyLock};
+
+// Read entire numbers before punctuation folding. In particular 6 is
+// neither the suffix of 96 nor a valid quotation of 9.6. Keep units
+// outside the span so that a quotation must reproduce them verbatim.
+pub(super) fn numerals(text: &str) -> impl Iterator<Item = (Range<usize>, Option<i128>)> + '_ {
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:[负−－-]\s*)?(?:[0-9０-９]+(?:[.．][0-9０-９]+)?|[.．][0-9０-９]+",
+            r"|[零〇一二两三四五六七八九十百千万]+|半)"
+        ))
+        .unwrap()
+    });
+    NUMBER.find_iter(text).map(|m| {
+        let literal = fold(m.as_str());
+        let n = match literal.strip_prefix('-') {
+            Some(rest) => amount(&digits(rest.trim_start())).map(|n| -n),
+            None => amount(&digits(&literal)),
+        };
+        (m.range(), n)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Part<'a> {
+    Char(char),
+    Number(i128),
+    Literal(&'a str),
+}
+
+pub(super) fn key(text: &str) -> Vec<Part<'_>> {
+    parts(text).into_iter().map(|(part, _)| part).collect()
+}
+
+// Each part carries its original byte range. This lets the tool save
+// the student's actual text and mask exactly that span during extraction.
+fn parts(text: &str) -> Vec<(Part<'_>, Range<usize>)> {
+    let mut parts = vec![];
+    let mut numbers = numerals(text).peekable();
+    let mut until = 0;
+    // Normalize the entire statement so separators such as the colon
+    // between clock digits retain their left and right context.
+    for ((pos, ch), (_, folded)) in text.char_indices().zip(super::normalized(text)) {
+        if pos < until {
+            continue;
+        }
+        if let Some((span, n)) = numbers.next_if(|(range, _)| range.start == pos) {
+            let part = n.map_or_else(|| Part::Literal(&text[span.clone()]), Part::Number);
+            until = span.end;
+            parts.push((part, span));
+        } else {
+            for c in folded.into_iter().flat_map(char::to_lowercase) {
+                parts.push((Part::Char(c), pos..pos + ch.len_utf8()));
+            }
+        }
+    }
+    parts
+}
+
+pub(super) fn non_score_unit(tail: &str) -> bool {
+    tail.starts_with(['钟', '之', '米', '贝', '音', '组', '析', '类', '开'])
+}
+
+/// Find a contiguous source quote, allowing only the usual key folding
+/// and equivalent numeric spelling. Preserve punctuation supplied verbatim.
+pub fn quoted_text<'a>(statement: &'a str, quote: &str) -> Option<&'a str> {
+    Some(&statement[quote_span(statement, quote)?])
+}
+
+pub(super) fn quote_span(statement: &str, quote: &str) -> Option<Range<usize>> {
+    let needle = parts(quote);
+    let prefix = &quote[..needle.first()?.1.start];
+    let suffix = &quote[needle.last()?.1.end..];
+    let source = parts(statement);
+    let score = matches!(
+        needle.as_slice(),
+        [.., (Part::Number(_), _), (Part::Char('分'), _)]
+    );
+    let matched = source.windows(needle.len()).find(|window| {
+        window.iter().zip(&needle).all(|(a, b)| a.0 == b.0)
+            && !(score && non_score_unit(statement[window[needle.len() - 1].1.end..].trim_start()))
+    })?;
+    let mut start = matched.first()?.1.start;
+    let mut end = matched.last()?.1.end;
+    if statement[..start].ends_with(prefix) {
+        start -= prefix.len();
+    }
+    if statement[end..].starts_with(suffix) {
+        end += suffix.len();
+    }
+    Some(start..end)
+}
 
 pub(super) fn preserves(old: &str, new: &str, values: &[String]) -> bool {
     let new = fold(new);
@@ -246,6 +336,40 @@ fn scan(text: &str) -> Option<Vec<Number<'_>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_span_keeps_original_digits_units_and_boundaries() {
+        let original = "目标是九十六 分，练习２次。";
+        let command = format!("请记住：{original}");
+        assert_eq!(
+            quoted_text(&command, "目标是96分练习两次。"),
+            Some(original)
+        );
+        assert_eq!(quoted_text("196分，九十六分", "96分"), Some("九十六分"));
+        assert_eq!(quoted_text("目标是９６分", "九十六分"), Some("９６分"));
+        assert_eq!(key("九十六分"), key("96 分"));
+        for (statement, quote) in [
+            ("九十六分", "六分"),
+            ("九十六分", "九十七分"),
+            ("九十六分", "96次"),
+            ("目标九十六分钟", "目标96分"),
+            ("1:20", "1、20"),
+            ("目标九十六分", "成绩96分"),
+            ("九十六分", "目标96分"),
+            ("一小时", "60分钟"),
+            ("196分", "96分"),
+            ("9.6分", "6分"),
+            ("9、6分", "96分"),
+            ("−96分", "96分"),
+            ("x+5", "x-5"),
+            ("九十六分", "。"),
+        ] {
+            assert!(
+                quoted_text(statement, quote).is_none(),
+                "{statement} / {quote}"
+            );
+        }
+    }
 
     fn same(old: &str, new: &str, listed: &[&str]) -> bool {
         preserves(

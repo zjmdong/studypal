@@ -107,8 +107,7 @@ fn validate(answer: Value, hits: &[Candidate], text: &str, statement: &str) -> D
     let Some(hit) = target.checked_sub(1).and_then(|n| hits.get(n)) else {
         return fallback("invalid_target");
     };
-    let quote = key(&evidence);
-    if key(&slot).is_empty() || quote.is_empty() || !key(statement).contains(&quote) {
+    if key(&slot).is_empty() || quoted_text(statement, &evidence).is_none() {
         return fallback("invalid_evidence");
     }
     match values {

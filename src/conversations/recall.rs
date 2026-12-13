@@ -12,7 +12,8 @@ use studypal_harness::{
     modules::memory::{
         retrieval::{self, Hit, Query},
         write::{
-            enabled, key, without_request, Accounting, Change, Decision, Fact, Remembered, Writer,
+            enabled, key, quoted_text, without_request, Accounting, Change, Decision, Fact,
+            Remembered, Writer,
         },
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
@@ -442,15 +443,19 @@ impl MemoryTool<'_> {
         .iter()
         .any(|w| question.contains(&key(w)));
         anyhow::ensure!(requested && !negated, "no explicit request");
-        let text = args["text"].as_str().unwrap_or_default().trim();
-        if save {
-            let quoted = key(text);
-            if text.chars().count() > 120 || quoted.is_empty() || !question.contains(&quoted) {
+        let excerpt = args["text"].as_str().unwrap_or_default().trim();
+        let text = if save {
+            let Some(original) = quoted_text(&self.question, excerpt)
+                .filter(|s| excerpt.chars().count() <= 120 && s.chars().count() <= 120)
+            else {
                 return Ok(ToolResult::error(ToolError::InvalidArgs(
                     "摘录与原话不符。请重新调用 remember，逐字复制学生要求保存的连续原文，保留原来的用词和语序，不要概括，不含其他请求，最多120字。".into(),
                 )));
-            }
-        }
+            };
+            original
+        } else {
+            excerpt
+        };
         // Verify the complete quote above, including any ASR spelling.
         let text = without_request(quote::without_address(text, self.wake_words));
         if save && quote::mixed(text) {

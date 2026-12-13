@@ -100,7 +100,104 @@ async fn reply_without_the_required_save_cannot_confirm_it() -> Result<()> {
         .as_array()
         .unwrap()
         .iter()
-        .all(|e| e.get("text").is_none()));
+        .filter_map(|e| e["text"].as_str())
+        .all(|s| !s.contains("已记住") && !s.contains("已保存")));
+    assert!(result["events"][0]["text"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_follow_up_has_a_caption_and_never_replays_a_save() -> Result<()> {
+    use studypal_harness::llm::ErrorCode;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let transient = || Script::refuse(ErrorCode::Internal, "HTTP 500: private diagnostic");
+    for saved in [false, true] {
+        let text = if saved {
+            "我每周日下午整理错题本。"
+        } else {
+            "无依据的改写"
+        };
+        let save = Script::call("first", "remember", &json!({"text":text}).to_string());
+        let chat = FakeProvider::with([save, transient(), transient()]);
+        let row = explicit(&chat, &selection, &request()).await?;
+        assert_eq!(row["completed"], false);
+        assert_eq!(row["items"].as_array().unwrap().len(), usize::from(saved));
+        let events = row["events"].as_array().unwrap();
+        assert_eq!(events[1]["ok"], saved);
+        assert_eq!(events.iter().filter(|e| e.get("call").is_some()).count(), 1);
+        let captions: Vec<_> = events.iter().filter_map(|e| e["text"].as_str()).collect();
+        assert_eq!(captions.len(), 1);
+        assert!(!captions[0].is_empty() && !captions[0].contains("diagnostic"));
+        assert_eq!(captions[0].contains("已保存"), saved);
+        assert_eq!(events.last().unwrap()["error"], "internal");
+        let requests = chat.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1], requests[2]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retrying_an_empty_response_can_recover_or_correct_a_rejected_quote() -> Result<()> {
+    use studypal_harness::llm::ErrorCode;
+    const ANSWER: &str = r#"{"sentences":[{"display":"周日下午。","speech":"周日下午。"}]}"#;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let mut turn = request();
+    turn.user = "我何时整理错题本？".into();
+    turn.explicit = false;
+    let fail = || Script::new().error(ErrorCode::Internal, "stream error: unavailable");
+    let chat = FakeProvider::with([fail(), Script::answer(ANSWER)]);
+    let row = explicit(&chat, &selection, &turn).await?;
+    assert_eq!(row["completed"], true);
+    assert_eq!(row["events"][0]["text"], "周日下午。");
+    assert_eq!(chat.calls(), 2);
+
+    let call = || Script::call("save", "remember", r#"{"text":"我每周日下午整理错题本。"}"#);
+    let chat = FakeProvider::with([
+        Script::call("bad", "remember", r#"{"text":"另一件事"}"#),
+        fail(),
+        call(),
+        Script::answer(ANSWER),
+    ]);
+    let row = explicit(&chat, &selection, &request()).await?;
+    assert_eq!(row["events"][1]["ok"], false);
+    assert_eq!(row["events"][3]["ok"], true);
+    assert_eq!(row["completed"], true);
+    assert_eq!(row["items"].as_array().unwrap().len(), 1);
+    assert_eq!(chat.calls(), 4);
+
+    let chat = FakeProvider::with([
+        call(),
+        fail(),
+        Script::call("dup", "remember", r#"{"text":"我每周日下午整理错题本。"}"#),
+    ]);
+    let row = explicit(&chat, &selection, &request()).await?;
+    assert_eq!(row["completed"], false);
+    assert_eq!(
+        row["events"][2]["text"],
+        "记忆已保存，但回答出错了，请稍后再试。"
+    );
+    assert_eq!(chat.calls(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_permanent_rejection_has_a_safe_caption_without_retry() -> Result<()> {
+    use studypal_harness::llm::ErrorCode;
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    for (code, detail) in [
+        (ErrorCode::Forbidden, "private diagnostic"),
+        (ErrorCode::Internal, "HTTP 400: private diagnostic"),
+    ] {
+        let chat = FakeProvider::with([Script::refuse(code, detail)]);
+        let row = explicit(&chat, &selection, &request()).await?;
+        assert_eq!(row["completed"], false);
+        assert_eq!(chat.calls(), 1);
+        let answer = row["events"][0]["text"].as_str().unwrap();
+        assert!(!answer.is_empty() && !answer.contains("diagnostic") && !answer.contains("已保存"));
+    }
     Ok(())
 }
 

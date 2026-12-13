@@ -35,8 +35,10 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
-// Per-case metering on real provider traffic. Record only usage and error
-// codes here. The existing pairs trace captures synthetic memory JSON.
+#[path = "diagnostics.rs"]
+mod diagnostics;
+
+// Only for isolated, synthetic evaluation. Never record provider error bodies.
 struct Meter<'a> {
     provider: &'a dyn Provider,
     calls: Arc<Mutex<Vec<Value>>>,
@@ -82,24 +84,27 @@ impl Provider for Meter<'_> {
                 "model":req.model, "purpose":req.purpose, "started_at":started,
                 "entry_tokens":entries,"history_tokens":history,"history_lines":history_lines,
                 "reasoning":format!("{:?}", req.reasoning),
-                "usage":null, "cost_cny_nano":null, "error":null
+                "usage":null, "cost_cny_nano":null, "error":null,
+                "error_stage":null,"error_kind":null,"http_status":null,
+                "elapsed_ms":null,"delta_seen":false,"remember_calls":[]
             }));
             rows.len() - 1
         };
+        let clock = Instant::now();
+        let mut diagnostics = diagnostics::Probe::new(&req.messages);
         let stream = self.provider.chat(req, cancel).await.inspect_err(|e| {
-            calls.lock().unwrap()[i]["error"] = json!(e.code);
+            diagnostics::failure(&mut calls.lock().unwrap()[i], "open", clock, e);
         })?;
         Ok(stream
-            .inspect(move |event| match event {
-                Ok(StreamEvent::Usage(usage)) => {
+            .inspect(move |event| {
+                if let Ok(StreamEvent::Usage(usage)) = event {
                     let mut bill = Bill::default();
                     bill.add(*usage, started, flash, false, "synthetic");
                     let mut rows = calls.lock().unwrap();
                     rows[i]["usage"] = json!(usage);
                     rows[i]["cost_cny_nano"] = json!(bill.totals.map(|pair| pair[0]));
                 }
-                Err(e) => calls.lock().unwrap()[i]["error"] = json!(e.code),
-                _ => {}
+                diagnostics.observe(event, clock, &calls, i);
             })
             .boxed())
     }
@@ -307,6 +312,81 @@ async fn decision_development_recall() -> Result<()> {
     }
     println!("candidate recall {found}/{total}");
     ensure!(total == 16 && found * 100 >= 98 * total);
+    Ok(())
+}
+
+// Only the original explicit-save turns are timed. No background extraction,
+// follow-up, correctness score or interpretation of answers in this sample.
+#[tokio::test]
+#[ignore = "paid, set STUDYPAL_DECISION_SPLIT and a fresh STUDYPAL_TIMING_RESULTS path"]
+async fn memory_save_timing_deepseek() -> Result<()> {
+    let split = std::env::var("STUDYPAL_DECISION_SPLIT")?;
+    let cases: Vec<Case> = serde_json::from_str(match split.as_str() {
+        "holdout" => include_str!("holdout.json"),
+        "holdout_v3" => include_str!("holdout_v3.json"),
+        _ => anyhow::bail!("expected a timing suite"),
+    })?;
+    ensure!(cases.iter().filter(|c| c.command).count() == 30);
+    let ev = live_evaluation("STUDYPAL_TIMING_RESULTS")?;
+    let (cases, ev, split) = (&cases, &ev, &split);
+    let run = |round| async move {
+        for (i, case) in cases.iter().enumerate().filter(|(_, c)| c.command) {
+            let (_dir, mut active) = isolated().await?;
+            arrange(&active, case, i).await?;
+            fresh(&mut active).await?;
+            let turn = Turn {
+                id: new_id(),
+                project: "study".into(),
+                week: 1,
+                user: case.new.clone(),
+                explicit: true,
+            };
+            let meter = Meter {
+                provider: &ev.provider,
+                calls: Default::default(),
+            };
+            let result = explicit_in(&meter, &ev.selection, &turn, &active).await?;
+            let mut calls = vec![];
+            meter.collect("command", &mut calls);
+            ev.record(
+                round,
+                "timing",
+                json!({
+                    "case":case.id,"split":split,"category":case.category,
+                    "source":current_source(&active).await?,
+                    "events":result["events"],"items":result["items"],"calls":calls
+                }),
+            )?;
+        }
+        Ok(())
+    };
+    stream::iter((1..=3).map(Ok))
+        .try_for_each_concurrent(3, run)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "paid, set a new external STUDYPAL_REGRESSION_RESULTS path"]
+async fn memory_regression_deepseek() -> Result<()> {
+    let ev = live_evaluation("STUDYPAL_REGRESSION_RESULTS")?;
+    for (input, ids) in [
+        (include_str!("holdout_v2.json"), &["v10", "v21"][..]),
+        (include_str!("holdout_v3.json"), &["t09"][..]),
+    ] {
+        let cases: Vec<Case> = serde_json::from_str(input)?;
+        for id in ids {
+            let (i, case) = cases
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.id == *id)
+                .context("missing regression case")?;
+            for round in 1..=3 {
+                let mut row = trial(&ev, case, i).await?;
+                row["case"] = json!(case.id);
+                ev.record(round, "regression", row)?;
+            }
+        }
+    }
     Ok(())
 }
 
