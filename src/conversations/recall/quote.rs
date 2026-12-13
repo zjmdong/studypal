@@ -3,6 +3,39 @@
 use super::{key, without_request};
 use pinyin::ToPinyin;
 
+// A tool may quote the whole fact without a leading pronoun. No part of
+// a trailing request may be skipped. This only affects whether to finish
+// after the committed receipt, never the quote we accept or store.
+pub(super) fn covers_request(command: &str, text: &str) -> bool {
+    let body = without_request(command);
+    let saved = key(text);
+    if key(body) == saved {
+        return true;
+    }
+    body != command
+        && !mixed(body)
+        && body
+            .strip_prefix('我')
+            .or_else(|| body.strip_prefix("这个"))
+            .is_some_and(|rest| key(rest) == saved)
+}
+
+#[test]
+fn a_dropped_pronoun_is_not_a_second_task() {
+    assert!(covers_request("请记住：我每天画画。", "每天画画"));
+    assert!(covers_request("请记住：这个计划改成两篇。", "计划改成两篇"));
+    assert!(!covers_request(
+        "请记住：我每天画画。还要练琴。",
+        "每天画画"
+    ));
+    assert!(!covers_request("请记住：不要每天画画。", "每天画画"));
+    assert!(!covers_request(
+        "请记住：我每天画画。三加二等于几？",
+        "每天画画"
+    ));
+    assert!(!covers_request("请记住：我本周每天画画。", "每天画画"));
+}
+
 fn separator(c: char) -> bool {
     c.is_whitespace() || "，,。.!！?？、：:；;…".contains(c)
 }

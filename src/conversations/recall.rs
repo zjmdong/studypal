@@ -36,7 +36,8 @@ pub(crate) const MEMORY_CONTEXT: &str = concat!(
     "回答日程先按活动整理现行安排，再按问题筛选。改期后只算新时间，问原来的星期现在有什么，须排除已移走的活动，不能按旧日复述。",
     "多条有效安排要合并列全。同一活动同一天可以做几次，不同时段各算一次，不能说成冲突或要求二选一。同一时段也可有多项活动。",
     "问哪几天，列全该活动的现行日期和所问时段。问某天，列全当天活动，包括每天及相应的工作日、周末安排。每天适用于每个星期几，不需要单独记录。",
-    "逐项对照原文，别拼接不同记录、重复计数或带入范围外的项目。记录时间只表示何时记下，不是活动日期。"
+    "每条记录单独按学期、地点、对象等条件筛选。同名事项可以分属不同范围，数量相同的不同对象也要分别列出。",
+    "只答符合条件的各项和对应数值，先列清单再计数。别把别条的限定或数值拼进来。记录时间只表示何时记下，不是活动日期。"
 );
 
 pub(crate) fn profile(c: &Connection, project: &str, now: i64) -> DbResult<Vec<Entry>> {
@@ -513,7 +514,7 @@ impl MemoryTool<'_> {
             Decision::Add
         };
         let cancel = ctx.cancel.clone();
-        let complete = save && key(without_request(command)) == key(&text);
+        let complete = save && quote::covers_request(command, &text);
         let (id, edit) =
             self.active
                 .store

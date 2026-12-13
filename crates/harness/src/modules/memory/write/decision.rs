@@ -57,7 +57,8 @@ const INSTRUCTIONS: &str = concat!(
     "格式为 {\"evidence\":\"学生本轮原话片段\",\"slot\":\"事项和属性\",\"target\":候选整数编号,\"decision\":\"same或update\"}。",
     "same 还必须给 values 字符串数组，只从 candidate 摘录实际数量（中文或阿拉伯数字和紧邻单位），如 [\"两次\",\"12页\"]，没有就给 []。",
     "不列事项名、星期、惯用说法中的一、频率的单位基准或只在旧记忆里的数值。要列全具体数量、时长和目标值。",
-    "update 还必须给 reason。不得用 related 中的旧话作证据。无法确定或不能唯一定位旧条目时输出 {\"decision\":\"unsure\"}。"
+    "只表示做完一项动作的惯用说法不算计数，明确的份数和单位仍要列全。evidence 从 statement 连续复制，不得从 candidate 抄改写后的句子。",
+    "update 还必须给 reason，取值只能是字符串 \"explicit_change\" 或 \"single_value\"，不要写解释。不得用 related 中的旧话作证据。无法确定或不能唯一定位旧条目时输出 {\"decision\":\"unsure\"}。"
 );
 
 // This decision sees only one pair and the original statement. It does
@@ -71,7 +72,8 @@ const VERIFY: &str = concat!(
     "仅当学生明确把旧事项改掉，或同一事项本身只有一个值（如同场考试的目标分数、某一次活动的日期、名字或标题）且给了不同的新值，答 {\"yes\":true}。",
     "判断单值前必须先对齐具体对象，包括名称中的限定词、为谁做、做什么。不能只看共用的场合、动作或计量单位。",
     "例如给甲队缝十件队服和给乙队缝十二件队服，或给同一队缝队服和缝队旗，均可并存，答 {\"yes\":false}。",
-    "跨对象替换须有学生本人明确表达的取代关系。同一对象、同一单值属性的新值则无需明说改口。"
+    "跨对象替换须有学生本人明确表达的取代关系。同一对象、同一单值属性的新值则无需明说改口。",
+    "先分别写出两边各自的具体事项，再下结论。不要把两边概括成同一个大类。严格按顺序输出 {\"subjects\":[\"old 的具体事项\",\"fact 的具体事项\"],\"yes\":布尔值}。"
 );
 
 const VERIFY_SLOT: &str = concat!(
@@ -90,6 +92,7 @@ const VERIFY_SAME: &str = concat!(
     "两条记录说的是不是完全同一件事，并且只保留 old 的原文就已经包含了 fact 所表达的全部信息？",
     "先确认具体对象、科目、项目、阶段和适用范围相同。对象不同即使数量相同也答 {\"yes\":false}。",
     "确认同一事项后，只从 old 推出 fact 即可。旧记录可以更详细。新话没再提数量、次数、时长等，旧细节依然成立，不要把省略当作改变。",
+    "原来已经是每周、每天等规律安排，再次强调是固定安排并没有增加信息。省去同一时段内做几次也没有否定原次数。",
     "例如已有每晚在家练琴二十分钟，新话说每天晚上在家练琴，答 {\"yes\":true}。换说法或等量换算也答 {\"yes\":true}。",
     "反过来，若只有每晚在家练琴的记录，新话才说明二十分钟，答 {\"yes\":false}。新增细节、另有安排、改值或不能确定也答 {\"yes\":false}。"
 );
@@ -98,6 +101,46 @@ const VERIFY_SAME: &str = concat!(
 #[serde(deny_unknown_fields)]
 struct Verification {
     yes: bool,
+}
+
+// A normal update can contrast two easily confused projects. Make the
+// model identify each one before returning the verdict. The two phrases
+// need not be spelled alike, and are never used to choose a row.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Comparison {
+    subjects: [String; 2],
+    yes: bool,
+}
+
+fn verified(answer: Value, compare: bool) -> Option<bool> {
+    if compare && answer.get("subjects").is_some() {
+        let pair: Comparison = serde_json::from_value(answer).ok()?;
+        return pair
+            .subjects
+            .iter()
+            .all(|s| !key(s).is_empty())
+            .then_some(pair.yes);
+    }
+    // The original strict verdict is also used for identity and slot checks.
+    serde_json::from_value::<Verification>(answer)
+        .ok()
+        .map(|v| v.yes)
+}
+
+#[test]
+fn comparison_does_not_relax_the_identity_or_calendar_contract() {
+    let ok = json!({"subjects":["读书会会费","阅读小组会费"],"yes":true});
+    assert_eq!(verified(ok.clone(), true), Some(true));
+    assert_eq!(verified(ok, false), None);
+    for bad in [
+        json!({"subjects":["一边"],"yes":true}),
+        json!({"subjects":["甲",""],"yes":true}),
+        json!({"subjects":["甲","乙"],"yes":"true"}),
+        json!({"subjects":null,"yes":true}),
+    ] {
+        assert_eq!(verified(bad, true), None);
+    }
 }
 
 fn keep_both(code: &'static str) -> Decision {
@@ -198,10 +241,10 @@ impl Writer<'_> {
             Ok(answer) => answer,
             Err(code) => return keep_both(code),
         };
-        match serde_json::from_value(answer) {
-            Ok(Verification { yes: true }) => approved,
-            Ok(Verification { yes: false }) => keep_both("not_confirmed"),
-            _ => keep_both("invalid_verification"),
+        match verified(answer, question == VERIFY) {
+            Some(true) => approved,
+            Some(false) => keep_both("not_confirmed"),
+            None => keep_both("invalid_verification"),
         }
     }
 

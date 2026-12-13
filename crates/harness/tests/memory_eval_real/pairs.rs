@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use studypal_harness::{
     embedding::Input,
     llm::{Catalog, ChatRequest, EventStream, FinishReason, LlmError, Purpose, StreamEvent},
-    modules::memory::write::{Change, Fact},
+    modules::memory::write::{key, Change, Fact},
     store::now_ms,
 };
 
@@ -32,7 +32,21 @@ fn trace_check(input: &Value, proposal: &Value, next: Option<&TraceCall>) -> Val
     let answer = check.and_then(|call| {
         serde_json::from_str::<Value>(&call.output)
             .ok()
-            .filter(|v| call.complete && v.as_object().is_some_and(|o| o.len() == 1))
+            .filter(|v| {
+                call.complete
+                    && v.as_object().is_some_and(|o| {
+                        o.len() == 1
+                            || (o.len() == 2
+                                && proposal["decision"] == "update"
+                                && call.input.get("check").is_none()
+                                && v["subjects"].as_array().is_some_and(|a| {
+                                    a.len() == 2
+                                        && a.iter().all(|s| {
+                                            s.as_str().is_some_and(|text| !key(text).is_empty())
+                                        })
+                                }))
+                    })
+            })
             .and_then(|v| v["yes"].as_bool())
     });
     if proposal["decision"] == "same" {
