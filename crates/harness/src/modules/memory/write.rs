@@ -15,7 +15,7 @@ use crate::{
     llm::{Part, Provider, Purpose},
     store::{new_id, now_ms, Store},
 };
-pub use decision::Decision;
+pub use decision::{extracted_update, Decision};
 pub use numbers::quoted_text;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -694,7 +694,9 @@ impl Writer<'_> {
             let vector = self
                 .encoder
                 .and_then(|m| m.encode(Input::Query, &fact.text).ok());
-            let decision = self.decide(&fact.text, statement, vector.as_ref()).await;
+            let decision = self
+                .decide_extracted(&fact.text, statement, vector.as_ref())
+                .await;
             // A reference to the current material may revise a lasting fact.
             // Check exact matches before filtering unrelated one-offs below.
             let temporary = matches!(decision, Decision::Add) && one_off(statement);
@@ -1830,7 +1832,11 @@ mod tests {
             let provider = FakeProvider::with([
                 Script::answer(&facts.to_string()),
                 Script::answer(&proposal.to_string()),
-                Script::answer(&json!({"yes":review.unwrap_or(true)}).to_string()),
+                Script::answer(&if intent == "update" {
+                    json!({"objects":["摄影社影评","摄影社器材测评"],"action":"","relation":"并行"})
+                } else {
+                    json!({"yes":review.unwrap_or(true)})
+                }.to_string()),
             ]);
             let count = writer(
                 &store,
@@ -1854,6 +1860,15 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(sent, json!({"old":old,"fact":text,"statement":text}));
+                if intent == "update" {
+                    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/memory_eval_real/extracted-update.request.json");
+                    let encoded = serde_json::to_string(&body).unwrap();
+                    if std::env::var_os("STUDYPAL_BLESS_GOLDEN").is_some() {
+                        std::fs::write(&fixture, &encoded).unwrap();
+                    }
+                    assert_eq!(encoded, std::fs::read_to_string(fixture).unwrap());
+                }
             }
             store
                 .read(|c| {
@@ -1908,7 +1923,11 @@ mod tests {
             let provider = FakeProvider::with([
                 Script::answer(&facts.to_string()),
                 Script::answer(&answer.to_string()),
-                Script::answer(r#"{"yes":true}"#),
+                Script::answer(if statement == text {
+                    r#"{"objects":["论文标题","论文标题"],"action":"","relation":"单值变更"}"#
+                } else {
+                    r#"{"yes":true}"#
+                }),
             ]);
             let changed = writer(
                 &store,

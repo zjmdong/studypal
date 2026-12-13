@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use studypal_harness::{
     embedding::Input,
     llm::{Catalog, ChatRequest, EventStream, FinishReason, LlmError, Purpose, StreamEvent},
-    modules::memory::write::{key, Change, Fact},
+    modules::memory::write::{extracted_update, key, Change, Fact},
     store::now_ms,
 };
 
@@ -30,6 +30,12 @@ fn trace_check(input: &Value, proposal: &Value, next: Option<&TraceCall>) -> Val
             && input["statement"] == call.input["statement"]
     });
     let answer = check.and_then(|call| {
+        if call.complete && proposal["decision"] == "update" && call.input.get("check").is_none() {
+            let v: Value = serde_json::from_str(&call.output).ok()?;
+            if v.get("relation").is_some() {
+                return extracted_update(v, call.input["statement"].as_str()?);
+            }
+        }
         serde_json::from_str::<Value>(&call.output)
             .ok()
             .filter(|v| {
