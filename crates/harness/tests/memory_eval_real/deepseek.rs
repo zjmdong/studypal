@@ -7,6 +7,8 @@
 mod coexist;
 #[path = "confirmation.rs"]
 mod confirmation;
+#[path = "decisions.rs"]
+mod decisions;
 #[path = "pairs.rs"]
 mod pairs;
 use crate::{

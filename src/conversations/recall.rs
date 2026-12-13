@@ -7,13 +7,12 @@ use serde_json::json;
 use studypal_harness::{
     agent::{compact::Receipt, context::Entry, devlog::Recorder, events::Card},
     channels::scene::Scene,
-    embedding::Input,
+    embedding::{Embedder, Input, Vector},
     llm::tokens::TokenEstimator,
     modules::memory::{
         retrieval::{self, Hit, Query},
         write::{
-            enabled, key, matching_active, without_request, Accounting, Change, Decision, Fact,
-            Remembered, Writer,
+            enabled, key, without_request, Accounting, Change, Decision, Fact, Remembered, Writer,
         },
     },
     registry::tool::{Permission, Tool, ToolContext, ToolError, ToolResult, ToolSpec},
@@ -334,23 +333,31 @@ pub fn for_turn<'a>(
     list
 }
 
+// E5 uses different prefixes for the query and for a stored passage.
+// A failed embedding may still leave us a usable vector for the other role.
+#[derive(Default)]
+struct FactVectors {
+    query: Option<Vector>,
+    passage: Option<(String, Vector)>,
+}
+
+fn fact_vectors(model: &dyn Embedder, text: &str) -> FactVectors {
+    FactVectors {
+        query: model.encode(Input::Query, text).ok(),
+        passage: model
+            .encode(Input::Passage, text)
+            .ok()
+            .map(|v| (model.version().to_owned(), v)),
+    }
+}
+
 impl MemoryTool<'_> {
-    async fn decide(
-        &self,
-        ctx: &ToolContext,
-        text: &str,
-        vector: Option<&studypal_harness::embedding::Vector>,
-    ) -> Decision {
+    async fn decide(&self, ctx: &ToolContext, text: &str, query: Option<&Vector>) -> Decision {
         let Some(m) = &self.comparison else {
             return Decision::Add;
         };
-        let Ok(Some(project)) = self.active.store.read(|c| {
-            let p = project(c, &self.active.chat)?;
-            if !enabled(c)? || matching_active(c, &format!("project:{p}"), text)?.is_some() {
-                return Ok(None);
-            }
-            Ok(Some(p))
-        }) else {
+        let Ok(project) = self.active.store.read(|c| project(c, &self.active.chat)) else {
+            crate::diag!("memory", "comparison skipped after project lookup failed");
             return Decision::Add;
         };
         let charge = Charge {
@@ -358,9 +365,6 @@ impl MemoryTool<'_> {
             turn: &ctx.turn_id,
             comparison: m,
         };
-        // Leave room in the tool budget for the transaction even if the
-        // service times out. Cancelling the entire turn is different.
-        let cancel = ctx.cancel.child_token();
         let writer = Writer {
             provider: m.provider,
             accounting: Some(&charge),
@@ -369,15 +373,9 @@ impl MemoryTool<'_> {
             project: &project,
             index: &self.active.vectors,
             encoder: None,
-            cancel: &cancel,
+            cancel: &ctx.cancel,
         };
-        let decision = tokio::time::timeout(
-            std::time::Duration::from_secs(4),
-            writer.decide(text, &self.question, vector, None),
-        )
-        .await;
-        cancel.cancel();
-        decision.ok().and_then(Result::ok).unwrap_or_default()
+        writer.decide(text, &self.question, query).await
     }
 
     async fn run(&self, ctx: &ToolContext, args: Value) -> anyhow::Result<ToolResult> {
@@ -458,28 +456,26 @@ impl MemoryTool<'_> {
         let utterance = self.question.clone();
         anyhow::ensure!(!save || !key(&text).is_empty(), "empty fact");
         let now = now_ms();
-        let vector = if save {
+        let FactVectors { query, passage } = if save {
             tokio::task::spawn_blocking({
                 let text = text.clone();
                 let store = self.active.store.clone();
                 move || {
-                    if !store.read(|c| Ok(enabled(c)?)).ok()? {
-                        return None;
+                    if !store.read(|c| Ok(enabled(c)?)).unwrap_or(false) {
+                        return FactVectors::default();
                     }
-                    let m = crate::embedding::current()?;
-                    Some((
-                        m.version().to_owned(),
-                        m.encode(Input::Passage, &text).ok()?,
-                    ))
+                    crate::embedding::current()
+                        .map(|m| fact_vectors(m, &text))
+                        .unwrap_or_default()
                 }
             })
             .await?
         } else {
-            None
+            FactVectors::default()
         };
-        let unit = vector.as_ref().map(|(_, e)| *e);
+        let unit = passage.as_ref().map(|(_, e)| *e);
         let decision = if save {
-            self.decide(ctx, &text, unit.as_ref()).await
+            self.decide(ctx, &text, query.as_ref()).await
         } else {
             Decision::Add
         };
@@ -532,7 +528,7 @@ impl MemoryTool<'_> {
                             op: "ADD".into(),
                             target: None,
                             scope: format!("project:{project}"),
-                            embedding: vector,
+                            embedding: passage,
                         };
                         let id = match change
                             .remember_with_prefix(tx, decision, prefix_len)?
@@ -624,4 +620,28 @@ impl Tool for MemoryTool<'_> {
     async fn undo(&self, _: &ToolContext, token: &str) -> anyhow::Result<()> {
         undo::restore(&self.active, token).await
     }
+}
+
+#[test]
+fn remember_uses_separate_query_and_passage_embeddings() {
+    struct Encoder;
+    impl Embedder for Encoder {
+        fn version(&self) -> &str {
+            "fake"
+        }
+
+        fn encode(&self, kind: Input, _: &str) -> anyhow::Result<Vector> {
+            let mut v = [0.; studypal_harness::embedding::DIM];
+            v[match kind {
+                Input::Query => 0,
+                Input::Passage => 1,
+            }] = 1.;
+            Ok(v)
+        }
+    }
+    let vectors = fact_vectors(&Encoder, "fact");
+    assert_eq!(vectors.query.unwrap()[0], 1.);
+    let (version, passage) = vectors.passage.unwrap();
+    assert_eq!(version, "fake");
+    assert_eq!(passage[1], 1.);
 }

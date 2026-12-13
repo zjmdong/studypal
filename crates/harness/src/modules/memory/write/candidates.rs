@@ -17,33 +17,30 @@ pub struct Candidate {
 }
 
 // Rank mutable facts within scope. Fuse BM25 and vector ranks like recall, but
-// keep distinct IDs and fill unused slots from recent facts. Only the final
+// keep distinct IDs. Fuse the top ten of each channel. Only the final
 // lookup needs text. CROSS JOIN keeps index probes keyed by a hit's ID.
 const FIND: &str = "
 WITH eligible AS NOT MATERIALIZED (
     SELECT id,updated_at FROM memory_items
     WHERE status='active' AND scope IN ('global',?1)
-      AND valid_from<=?2 AND valid_to IS NULL AND id IS NOT ?3
+      AND valid_from<=?2 AND valid_to IS NULL
 ), lexical AS (
     SELECT id,rank FROM memory_fts CROSS JOIN eligible ON id=ref_id
-    WHERE memory_fts MATCH ?4 AND kind='item'
-    ORDER BY rank,id LIMIT 24
+    WHERE memory_fts MATCH ?3 AND kind='item'
+    ORDER BY rank,id LIMIT 10
 ), semantic AS (
-    SELECT eligible.id,j.key AS pos FROM json_each(?5) j CROSS JOIN eligible ON eligible.id=j.value
-    ORDER BY j.key LIMIT 24
-), recent AS (
-    SELECT id FROM eligible ORDER BY updated_at DESC,id LIMIT 12
+    SELECT eligible.id,j.key AS pos FROM json_each(?4) j CROSS JOIN eligible ON eligible.id=j.value
+    ORDER BY j.key LIMIT 10
 ), signals AS (
     SELECT id,1.0/(60+row_number() OVER (ORDER BY rank,id)) AS score FROM lexical
     UNION ALL
     SELECT id,1.0/(60+row_number() OVER (ORDER BY pos)) FROM semantic
-    UNION ALL SELECT id,0.0 FROM recent
 ), fused AS (
     SELECT id,sum(score) AS score FROM signals GROUP BY id
 )
 SELECT id,text,scope,updated_at,(SELECT count(*) FROM semantic),type
 FROM fused JOIN memory_items USING(id)
-ORDER BY score DESC,updated_at DESC,id LIMIT 12";
+ORDER BY score DESC,updated_at DESC,id LIMIT 10";
 
 pub(super) fn find(
     c: &Connection,
@@ -51,7 +48,6 @@ pub(super) fn find(
     text: &str,
     vector: Option<&Vector>,
     project: &str,
-    exclude: Option<&str>,
 ) -> rusqlite::Result<Vec<Candidate>> {
     let mut terms = fts::tokens(text);
     terms.truncate(128);
@@ -69,7 +65,6 @@ pub(super) fn find(
         let mut rows = stmt.query(params![
             scope,
             now,
-            exclude,
             query,
             serde_json::json!(ids).to_string()
         ])?;
@@ -87,7 +82,7 @@ pub(super) fn find(
         }
         // Flat includes episodes and other projects. Widen only when they
         // could have crowded out a local match in a full candidate list.
-        if hits.len() < window || candidates.len() < 12 || eligible >= 12 {
+        if hits.len() < window || eligible >= 10 {
             return Ok(candidates);
         }
         window *= 8;
@@ -115,14 +110,13 @@ mod tests {
                  UPDATE memory_items SET valid_from=9223372036854775807 WHERE id='g16';
                  UPDATE memory_items SET status='deleted' WHERE id='g15';",
             )?;
-            for id in ["other", "old"] {
+            for id in ["other", "old","g15","g16","g17","g18"] {
                 fts::index(tx, "item", id, "数学目标")?;
             }
-            let found = find(tx, &Flat::default(), "上周的数学目标", None, "p", Some("g14"))?;
-            assert_eq!(found.len(), 12);
+            let found = find(tx, &Flat::default(), "上周的数学目标", None, "p")?;
+            assert_eq!(found.len(), 1);
             assert_eq!(found[0].id, "old");
-            assert_eq!(found[1].id, "g13");
-            assert_eq!(found[11].id, "g3");
+            assert!(find(tx,&Flat::default(),"完全无关",None,"p")?.is_empty());
             Ok(())
         })
         .unwrap();
@@ -152,10 +146,15 @@ mod tests {
                         index.upsert(id, Some(similar));
                     }
                 }
-                let found = find(tx, &index, "新计划", Some(&query), "p", None)?;
+                let found = find(tx, &index, "新计划", Some(&query), "p")?;
                 assert_eq!(found[0].id, "m1");
                 assert_eq!(found[1].id, "m2");
                 assert_eq!(found[1].revision, 2);
+                for i in 3..=14 {
+                    index.upsert(format!("m{i}"), Some(query));
+                }
+                let capped = find(tx, &index, "新计划", Some(&query), "p")?;
+                assert_eq!(capped.len(), 10);
                 Ok(())
             })
             .unwrap();

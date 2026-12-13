@@ -119,7 +119,7 @@ mod tests {
 
     const OLD: &str = "我的期末数学目标是110分";
     const NEW: &str = "我的期末数学目标改成120分";
-    const REPLACE: &str = r#"{"op":"SUPERSEDE","id":1}"#;
+    const REPLACE: &str = r#"{"decision":"update","target":1,"slot":"期末数学目标","evidence":"数学目标改成120分","reason":"explicit_change"}"#;
 
     async fn save_pair(
         next: &str,
@@ -199,7 +199,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_comparison_or_wrong_subject_keeps_both_facts() {
+    async fn failed_comparison_or_evidence_mismatch_keeps_both_facts() {
         for (text, reply) in [
             (NEW, Script::refuse(ErrorCode::Timeout, "timeout")),
             ("我的期末英语目标改成120分", Script::answer(REPLACE)),
