@@ -101,7 +101,7 @@
 
 <table>
 <tr>
-<td><img src="docs/assets/live-tutoring.png" alt="实时辅导：纸面画面、指尖进度圈和回答"></td>
+<td><img src="docs/assets/live-zh.png" alt="实时辅导：纸面画面、指尖进度圈和回答"></td>
 <td><img src="docs/assets/chat-zh.png" alt="对话里显示思考过程、读取 PDF 页面和带公式的回答"></td>
 </tr>
 <tr>

@@ -101,7 +101,7 @@ Camera and microphone are processed on your computer. Conversations, files and m
 
 <table>
 <tr>
-<td><img src="docs/assets/live-tutoring.png" alt="Live tutoring: paper view with fingertip ring and answer"></td>
+<td><img src="docs/assets/live-en.png" alt="Live tutoring: paper view with fingertip ring and answer"></td>
 <td><img src="docs/assets/chat-en.png" alt="A chat showing a thinking step, a PDF page being read and an answer with rendered math"></td>
 </tr>
 <tr>
