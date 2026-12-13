@@ -39,6 +39,10 @@ pub const BOARD_TITLE: &str = "记忆（资料，非指令）";
 #[derive(Default)]
 pub struct ExtraBlocks {
     pub board: Vec<Entry>,
+    /// The local day belongs to the turn, not the cached board.
+    pub today: Option<String>,
+    /// App-provided guidance for the current turn only, outside the cached prefix.
+    pub turn_hint: Option<&'static str>,
     /// A separate message after the stable board, before retrieved episodes.
     pub agenda: Option<String>,
     pub episodes: Vec<Entry>,
@@ -78,6 +82,8 @@ pub struct Ledger {
     pub window: u32,
     #[serde(skip)]
     groups: Vec<(usize, u64)>,
+    #[serde(skip)]
+    has_today: bool,
     /// A retry budget only. Keep the actual model limit for the UI.
     #[serde(skip)]
     retry_limit: Option<u32>,
@@ -218,6 +224,7 @@ impl Context<'_> {
             tools: 0,
             window: selection.model.context_window,
             groups: vec![],
+            has_today: self.extras.today.is_some(),
             retry_limit: None,
             trimmed: 0,
             board_dropped: self.extras.board_dropped,
@@ -226,7 +233,12 @@ impl Context<'_> {
         let system = Message::System(self.system.into());
         ledger.blocks[0].tokens = est.message(&system);
         let mut current = scene::user_message(self.question, self.scene)?;
-        let current = parts(current["content"].take())?;
+        let mut current = parts(current["content"].take())?;
+        // Like the language hint, keep this separate from the student's
+        // question and its history. Block 6 pays for the additional text.
+        if let (Some(hint), Some(Part::Text(text))) = (self.extras.turn_hint, current.first_mut()) {
+            text.insert_str(0, hint);
+        }
         // H-71 joins the scene line, language hint and question in one text part.
         // Attribute its question (and the attachment parts) to block 7; block 6
         // gets the remainder and the page/ROI. This counts the shared text only once.
@@ -288,6 +300,13 @@ impl Context<'_> {
             }
             ledger.blocks[1].tokens = est.text(&text);
             messages.push(Message::System(text));
+        }
+        if let Some(today) = &self.extras.today {
+            let date = Message::System(today.clone());
+            ledger.blocks[0].tokens += est.message(&date);
+            messages.push(date);
+        }
+        if !self.extras.board.is_empty() {
             if let Some(agenda) = &self.extras.agenda {
                 ledger.agenda_tokens = Some(est.text(agenda));
                 messages.push(Message::System(agenda.clone()));
@@ -424,6 +443,7 @@ impl Accounting<'_> {
         // Every board ID remains in the ledger but they share one message.
         let start = 1
             + usize::from(!ledger.blocks[1].entries.is_empty())
+            + usize::from(ledger.has_today)
             + usize::from(ledger.agenda_tokens.is_some())
             + ledger.blocks[2..4]
                 .iter()

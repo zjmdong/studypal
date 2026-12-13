@@ -35,6 +35,8 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
+#[path = "agenda_grid.rs"]
+mod agenda_grid;
 #[path = "board_sample.rs"]
 mod board_sample;
 #[path = "crowded.rs"]
@@ -86,6 +88,23 @@ impl Provider for Meter<'_> {
                 }
             }
         }
+        // The current app-provided hint is outside system_lines. Record only
+        // that fixed line, never attachments or earlier user messages.
+        use studypal_harness::llm::{Content, Part};
+        let last_user = req
+            .messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::User(_)));
+        let scope_hint = match last_user {
+            Some(Message::User(Content::Parts(parts))) => match parts.first() {
+                Some(Part::Text(s)) if s.starts_with("本轮日程范围提示：") => {
+                    s.lines().next()
+                }
+                _ => None,
+            },
+            _ => None,
+        };
         let flash = req.model == DEFAULT_MODEL;
         let calls = self.calls.clone();
         let i = {
@@ -94,6 +113,7 @@ impl Provider for Meter<'_> {
                 "model":req.model, "purpose":req.purpose, "started_at":started,
                 "entry_tokens":entries,"history_tokens":history,"history_lines":history_lines,
                 "system_lines":system_lines,
+                "scope_hint":scope_hint,
                 "reasoning":format!("{:?}", req.reasoning),
                 "usage":null, "cost_cny_nano":null, "error":null,
                 "error_stage":null,"error_kind":null,"http_status":null,

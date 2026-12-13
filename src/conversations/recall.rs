@@ -30,12 +30,36 @@ pub(crate) fn describe_memory(system: &mut String, dropped: usize) {
     } else {
         "\n资料说明：记忆块超限，较早的条目可能未列出。"
     });
+    // Keep this prefix independent of the current date and question. A list
+    // may span multiple weekdays and its row count isn't a fact's quantity.
     system.push_str(concat!(
-    "问自己的安排、目标或习惯时直接据此答，无需先查。",
-    "多条默认同时成立，按问题列全，不让学生二选一。同一事项确实只能有一个值时取最新的。",
-    "“此前记为”是旧值，问现在时不用，除非实际是另一件事。学习片段只是过去对话的摘要，有效安排以记忆块为准。",
-    "有「按记忆推算的当天安排」时，按这份列表列全，不要删减，也不要说某项不适用。回答里提到的数量要和清单的总数一致。"
+        "问个人安排、目标或习惯时直接据此答。学习片段是旧对话，里面的判断和确认要求不能推翻记忆。\n",
+        "先按题目限定的对象、类别、地点、时间逐条查全记忆块，条件同时满足才选。名称、数量与单位取自对应原文。只答所问。\n",
+        "多条默认同时有效。不同对象、同一活动的不同日程都可并存，列全匹配项，不说冲突或让学生二选一。",
+        "记录较新不代表替换。只有明确改动或同一对象的同一属性确实互斥时才取新值。",
+        "原文表明同一活动现在换了时间或已经取消，排除旧安排。明确新增则保留原安排。改期答活动名和新时间，省略的活动名可从前文补全。“此前记为”只供追溯，旧值不算现行。\n",
+        "问某活动在哪几天、什么时段，找全这项活动的记录，逐条照录〔星期·时段〕中的时间词，保留原文的附加条件。",
+        "同一天有多个时段，就在该星期下逐一列出。每周某天只指这一天，不能扩成每天，也不能自行改写时段。\n",
+        "问某天有哪些安排，别漏每天的活动和未限定星期的固定时段。没有清单也要核对原文，每天的活动只改了时段仍然每天适用，按新时段答。\n",
+        "本机日期只用于需要日期的提问。只问时段未指定哪天时，按整周列出该时段各项及对应星期，不能限定为今天。",
+        "只问某天某时段，就只答该时段。无安排或有空时一句话答完就停，不概括全天，不列别的时段。",
+        "\n有“按记忆推算”清单时，以标题为时间范围。问该范围的全部安排，按这份列表列全，每个编号只算一次，不重复加上记忆块中的同一项。",
+        "只问某件事就只答匹配项。清单总数是编号项数，天数按不同日期算，具体数量按原文答。",
+        "另列的未识别记录不在总数内，逐条按原文判断，补充仍适用的活动，已取消或已改走的不算。"
     ));
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_NOW: i64;
+}
+
+fn turn_time() -> i64 {
+    #[cfg(test)]
+    if let Ok(now) = TEST_NOW.try_with(|t| *t) {
+        return now;
+    }
+    now_ms()
 }
 
 pub(crate) const EPISODE_LIMIT: usize = 3;
@@ -102,6 +126,9 @@ impl Active {
     }
 
     pub async fn recall(&self, plan: &mut Plan, question: &str, scene: &Scene) -> Option<String> {
+        // One local date per turn, even if recall is disabled or spans midnight.
+        let now = turn_time();
+        plan.extras.today = retrieval::calendar_line(now);
         let limit = plan.limit;
         let recent: Vec<_> = plan
             .history
@@ -139,7 +166,6 @@ impl Active {
                         r.get(0)
                     })?;
                 let index = active.vectors.read().unwrap_or_else(|p| p.into_inner());
-                let now = now_ms();
                 let q = Query {
                     text: &current,
                     vector: board_vector,
@@ -182,6 +208,12 @@ impl Active {
             crate::diag!("memory", "记忆块超限，舍弃 {} 条", board.dropped);
         }
         plan.extras.board_dropped = board.overflow.then_some(board.dropped);
+        // Do not infer availability from the absence of an agenda. A narrow
+        // question still has a scope even when only the original notes match.
+        plan.extras.turn_hint = (board.single_period && !board.entries.is_empty()).then_some(concat!(
+            "本轮日程范围提示：若只问该时段的安排或是否有空，只用一句话答所问时段。",
+            "有安排就列出活动名，无安排就说该时段未记录安排。答完即止，不追加其他日期、全天概况或频率推断。\n"
+        ));
         plan.extras.board = board.entries;
         plan.extras.agenda = board.agenda;
         plan.extras.episodes = episodes;

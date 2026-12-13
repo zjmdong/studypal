@@ -210,6 +210,8 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     let extras = ExtraBlocks {
         board: entries("a").into_iter().chain(entries("b")).collect(),
         board_dropped: Some(6),
+        today: Some("今天是 2026-12-13，星期日（本机时间）".into()),
+        turn_hint: Some("仅答所问时段。\n"),
         agenda: Some("当天安排".into()),
         episodes: entries("episode"),
         checkpoint: entries("checkpoint"),
@@ -254,7 +256,9 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     assert_eq!(all.request.messages[1], board);
     assert_eq!(all.ledger.blocks[1].tokens, est.message(&board));
     let agenda = Message::System("当天安排".into());
-    assert_eq!(all.request.messages[2], agenda);
+    let today = Message::System(extras.today.clone().unwrap());
+    assert_eq!(all.request.messages[2], today);
+    assert_eq!(all.request.messages[3], agenda);
     assert_eq!(all.ledger.agenda_tokens, Some(est.message(&agenda)));
     assert_eq!(
         total,
@@ -285,7 +289,8 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
         assert!(out.ledger.blocks[2].entries.is_empty());
         assert_eq!(out.ledger.blocks[1].entries, ["a", "b"]);
         assert_eq!(out.request.messages[1], board);
-        assert_eq!(out.request.messages[2], agenda);
+        assert_eq!(out.request.messages[2], today);
+        assert_eq!(out.request.messages[3], agenda);
         assert_eq!(out.ledger.blocks[3].entries, ["checkpoint"]);
     }
     // A tool round must count the two board IDs as a single message.
@@ -301,10 +306,10 @@ fn budget_keeps_one_board_and_evicts_episodes_then_whole_turns() {
     request.messages.push(Message::System("补".into()));
     accounting.prepare(&mut request).unwrap();
     assert_eq!(accounting.ledger.turns, [2, 3]);
-    assert_eq!(request.messages[..5], all.request.messages[..5]);
+    assert_eq!(request.messages[..6], all.request.messages[..6]);
     assert_eq!(
-        request.messages[5..request.messages.len() - 1],
-        all.request.messages[7..]
+        request.messages[6..request.messages.len() - 1],
+        all.request.messages[8..]
     );
     ctx.max_context = 1;
     let out = ctx.assemble(&selection, &est).unwrap();

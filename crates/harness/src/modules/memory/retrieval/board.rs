@@ -7,6 +7,8 @@ pub struct Board {
     pub entries: Vec<Entry>,
     /// Question-dependent text is never part of the stable board prefix.
     pub agenda: Option<String>,
+    /// The question can be narrowly scoped even when there is no agenda.
+    pub single_period: bool,
     /// Per-entry estimates include the leading newline but not the common header.
     pub tokens: u64,
     pub overflow: bool,
@@ -18,30 +20,61 @@ struct Item {
     cost: u64,
     keep: bool,
     at: i64,
-    timed: bool,
-    slot: Option<(u8, String)>,
+    placement: Placement,
+}
+
+enum Placement {
+    Confirmed(u8, String),
+    Mention(String, String),
+    Untimed,
+    Outside,
 }
 
 // Only current originals participate, and only after scope and budget selection.
 // A stable sort retains board order among entries for the same time of day.
-fn agenda(items: &[Item], question: &Recurrence) -> Option<String> {
-    let mut lines: Vec<_> = items.iter().filter_map(|i| i.slot.as_ref()).collect();
-    if lines.is_empty() {
+fn agenda(items: &[Item], heading: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut mentions: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut unknown = 0;
+    for item in items {
+        match &item.placement {
+            Placement::Confirmed(order, line) => lines.push((*order, line)),
+            Placement::Mention(scope, body) => {
+                if let Some((_, group)) = mentions.iter_mut().find(|(s, _)| *s == scope) {
+                    group.push(body);
+                } else {
+                    mentions.push((scope, vec![body]));
+                }
+            }
+            Placement::Untimed => unknown += 1,
+            Placement::Outside => {}
+        }
+    }
+    if lines.is_empty() && mentions.is_empty() {
         return None;
     }
     lines.sort_by_key(|(order, _)| *order);
-    let mut text = format!(
-        "按记忆推算，{}适用的安排共 {} 项（请全部列出，不要合并或删减）：",
-        question.heading_scope(),
-        lines.len()
-    );
+    let mut text = if lines.is_empty() {
+        "没有能确定适用的安排".to_owned()
+    } else {
+        format!(
+            "按记忆推算，{heading}适用的安排共 {} 项（请全部列出，不要合并或删减）：",
+            lines.len()
+        )
+    };
     for (i, (_, line)) in lines.iter().enumerate() {
         text.push_str(&format!("\n{}. {line}", i + 1));
     }
-    let unknown = items
-        .iter()
-        .filter(|i| !i.timed && i.slot.is_none())
-        .count();
+    for (scope, group) in mentions {
+        text.push_str(&format!(
+            "\n另有 {} 条记录原文提到{scope}，但时间未能识别，请对照原文判断是否适用：",
+            group.len()
+        ));
+        for body in group {
+            text.push_str("\n- ");
+            text.push_str(body);
+        }
+    }
     if unknown != 0 {
         text.push_str(&format!("\n另有 {unknown} 条记录未写明时间，见记忆块"));
     }
@@ -84,7 +117,7 @@ pub fn board_with_encoder(
 ) -> rusqlite::Result<Board> {
     let threshold = q.now.saturating_sub(90 * 86_400_000);
     let est = TokenEstimator::default();
-    let question = Recurrence::question(q.text);
+    let question = Recurrence::question_on(q.text, super::local_date(q.now));
     let mut stmt = c.prepare_cached(BOARD)?;
     let mut items = stmt
         .query_map(params![format!("project:{}", q.project), q.now], |row| {
@@ -92,20 +125,27 @@ pub fn board_with_encoder(
             let kind: String = row.get(1)?;
             let mut body: String = row.get(2)?;
             let schedule = Recurrence::parse(&body);
-            let original_len = body.len();
-            if let Some(time) = &schedule {
+            // A recognized but different slot is conclusive. Only unparsed
+            // current originals can go into the uncounted section.
+            let placement = if let Some(time) = schedule {
                 body.push_str(&time.label());
-            }
-            // Copy only matching current text, before adding the timestamp
-            // or the immediately preceding version.
-            let slot = question.as_ref().and_then(|filter| {
-                if let Some((order, period)) = schedule.as_ref().and_then(|s| s.slot_for(filter)) {
-                    return Some((order, format!("{period}：{body}")));
+                match question
+                    .as_ref()
+                    .and_then(|(filter, _)| time.slot_for(filter))
+                {
+                    Some((order, period)) => {
+                        Placement::Confirmed(order, format!("{period}：{body}"))
+                    }
+                    None => Placement::Outside,
                 }
-                filter
-                    .literal_mention(&body[..original_len])
-                    .map(|mention| (u8::MAX, format!("原文提到{mention}，时段未能识别：{body}")))
-            });
+            } else if let Some(scope) = question
+                .as_ref()
+                .and_then(|(filter, _)| filter.literal_mention(&body))
+            {
+                Placement::Mention(scope, body.clone())
+            } else {
+                Placement::Untimed
+            };
             let mut text = format!("[{kind} · {}] {body}", recorded_at(at));
             if let Some(old) = row.get::<_, Option<String>>(5)? {
                 let date = recorded_at(row.get(6)?);
@@ -113,8 +153,7 @@ pub fn board_with_encoder(
             }
             Ok(Item {
                 at,
-                timed: schedule.is_some(),
-                slot,
+                placement,
                 keep: row.get::<_, bool>(4)? || at >= threshold,
                 cost: est.text(&format!("\n{text}")),
                 entry: Entry {
@@ -171,7 +210,8 @@ pub fn board_with_encoder(
     }
     Ok(Board {
         dropped: count - items.len(),
-        agenda: question.and_then(|q| agenda(&items, &q)),
+        single_period: question.as_ref().is_some_and(|(q, _)| q.single_period()),
+        agenda: question.and_then(|(_, heading)| agenda(&items, &heading)),
         entries: items.into_iter().map(|x| x.entry).collect(),
         tokens,
         overflow,

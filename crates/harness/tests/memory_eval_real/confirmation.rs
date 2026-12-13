@@ -427,7 +427,12 @@ async fn recall_request_labels_the_original_after_the_current_record() -> Result
     question.explicit = false;
     question.user = "我现在每周做几次听写练习？".into();
     let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
-    explicit_in(&chat, &selection, &question, &active).await?;
+    crate::conversations::recall::TEST_NOW
+        .scope(
+            fixed_day(),
+            explicit_in(&chat, &selection, &question, &active),
+        )
+        .await?;
     let request = chat.requests()[0].body(&selection.wire);
     let body = serde_json::to_string(&request)?
         .replace(&recorded_at(1000), "earlier-time")
@@ -445,6 +450,83 @@ async fn recall_request_labels_the_original_after_the_current_record() -> Result
         std::fs::write(&fixture, &body)?;
     }
     assert_eq!(body, std::fs::read_to_string(fixture)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_board_distinguishes_weekly_period_tonight_and_empty_slot() -> Result<()> {
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let mut prefix = None;
+    for (ask, heading) in [
+        ("晚上有哪些安排？", Some(("晚上适用的安排共 2 项", true))),
+        (
+            "今晚有哪些安排？",
+            Some(("今晚（星期日）适用的安排共 1 项", false)),
+        ),
+        ("周二下午有空吗？", None),
+        (
+            "周二晚上有哪些安排？",
+            Some(("周二晚上适用的安排共 2 项", true)),
+        ),
+        ("我哪几天学素描，分别在什么时段？", None),
+    ] {
+        let (_dir, active) = isolated().await?;
+        seed(&active, "study", &[]).await?;
+        active.store.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
+                 VALUES ('a','每周二晚上学素描','note','project:study',json_array('s1'),1,1,1),
+                        ('b','每天晚上散步','note','project:study',json_array('s2'),1,2,2),
+                        ('c','每周二早上学素描','note','project:study',json_array('s3'),1,3,3)"
+            )?;
+            Ok(())
+        }).await?;
+        let provider = FakeProvider::with([Script::answer(
+            r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
+        )]);
+        let question = Turn {
+            user: ask.into(),
+            explicit: false,
+            ..request()
+        };
+        crate::conversations::recall::TEST_NOW
+            .scope(
+                fixed_day(),
+                explicit_in(&provider, &selection, &question, &active),
+            )
+            .await?;
+        let body = provider.requests()[0].body(&selection.wire);
+        let messages = body["messages"].as_array().context("messages")?;
+        let rules = messages[0]["content"].as_str().context("rules")?;
+        ensure!(rules.contains("按整周") && rules.contains("不概括全天"));
+        ensure!(rules.contains("记录较新不代表替换") && rules.contains("清单总数是编号项数"));
+        ensure!(rules.contains("逐条照录〔星期·时段〕") && rules.contains("没有清单也要核对原文"));
+        let board = messages[1]["content"].as_str().context("board")?;
+        ensure!(board.contains("学素描〔周二·早上〕") && board.contains("学素描〔周二·晚上〕"));
+        ensure!(messages[2]["content"] == "今天是 2026-12-13，星期日（本机时间）");
+        let current = messages.last().context("current turn")?["content"][0]["text"]
+            .as_str()
+            .context("current text")?;
+        assert_eq!(
+            current.starts_with("本轮日程范围提示"),
+            ask.starts_with("周二") || ask.starts_with("今晚"),
+            "{ask}"
+        );
+        ensure!(current.ends_with(&format!("学生问：{ask}")));
+        assert_eq!(
+            &messages[..3],
+            prefix
+                .get_or_insert_with(|| messages[..3].to_vec())
+                .as_slice()
+        );
+        if let Some((scope, includes_tuesday)) = heading {
+            let plan = messages[3]["content"].as_str().context("agenda")?;
+            ensure!(plan.starts_with(&format!("按记忆推算，{scope}")));
+            ensure!(plan.contains("散步") && plan.contains("学素描") == includes_tuesday);
+        } else {
+            ensure!(messages[3]["role"] == "user");
+        }
+    }
     Ok(())
 }
 
@@ -503,8 +585,11 @@ async fn note_and_event_share_one_board_after_the_project_rules_and_before_episo
         .as_str()
         .unwrap()
         .contains("按这份列表列全"));
-    ensure!(messages[2]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
-    ensure!(messages[3]["content"]
+    ensure!(messages[2]["content"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("今天是 ") && s.ends_with("（本机时间）")));
+    ensure!(messages[3]["content"]=="按记忆推算，周四适用的安排共 1 项（请全部列出，不要合并或删减）：\n1. 早上：每天早上晨读古文〔每天·早上〕\n另有 1 条记录未写明时间，见记忆块");
+    ensure!(messages[4]["content"]
         .as_str()
         .unwrap()
         .starts_with("[学习片段"));
