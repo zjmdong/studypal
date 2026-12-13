@@ -501,14 +501,20 @@ async fn run_inner(
                 )))
                 .map_err(|e| e.to_string())?;
         }
-        if active.recall(&mut prepared, input.question, &scene).await && selection.tools_with_json {
+        let memory = active.recall(&mut prepared, input.question, &scene).await;
+        if memory && (!prepared.extras.profile.is_empty() || !prepared.extras.recall.is_empty()) {
+            system.push_str(crate::conversations::recall::MEMORY_CONTEXT);
+        }
+        if memory && selection.tools_with_json {
             system.push_str(concat!(
                 "\n记忆规则：学生明确要求记住、记下某件事时，必须先调用 remember，",
-                "原样摘录要记住的内容，不要先回复或承诺。成功后按结果说明，之前记过就说之前已记着，没有重复保存。只有工具确实替换了旧内容才说已更新。",
+                "只原样摘录事实，去掉开头称呼和请求语。另有问题时不要存入，保存后再回答问题。不要先回复或承诺。",
+                "成功后按结果说明，之前记过就说之前已记着，没有重复保存。只有工具确实替换了旧内容才说已更新。",
+                "有效记忆默认同时成立，按所问列全。不同日期或同一时段有多项安排都不算冲突。只有同一事项明确互斥时才按记录时间取最新，无法判断新旧才请学生确认。",
                 "未调用或未成功时必须如实说明没有保存。没有明确要求时不要调用 remember。"
             ));
             if scene.attachments.is_empty()
-                && crate::conversations::recall::direct_request(input.question)
+                && crate::conversations::recall::direct_request(input.question, &options.wake_words)
             {
                 executor.require_first("remember");
             }
@@ -519,9 +525,12 @@ async fn run_inner(
                 notify: notify.clone(),
                 recorder: recorder.as_deref(),
             };
-            for tool in
-                crate::conversations::recall::for_turn(active, input.question, Some(comparison))
-            {
+            for tool in crate::conversations::recall::for_turn(
+                active,
+                input.question,
+                &options.wake_words,
+                Some(comparison),
+            ) {
                 executor.register(tool).map_err(|e| e.to_string())?;
             }
         }

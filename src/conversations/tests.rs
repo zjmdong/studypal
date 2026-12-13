@@ -530,6 +530,89 @@ async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding()
 }
 
 #[tokio::test]
+async fn remember_cleans_only_verified_wake_prefix_and_rejects_a_second_request() {
+    use studypal_harness::registry::tool::{MemoryResults, ToolContext, ToolError};
+    let (_dir, db) = database().await;
+    db.import(vec![chat("test", json!([]))], vec![])
+        .await
+        .unwrap();
+    let mut active = turn::Active {
+        store: db.store.clone(),
+        files: db.files.clone(),
+        staging: db.staging.clone(),
+        vectors: db.vectors.clone(),
+        has_pdf: false,
+        revision: 0,
+        chat: "test".into(),
+        anchor: "voice".into(),
+        settings: Default::default(),
+    };
+    let ctx = ToolContext::new(
+        "test",
+        "1",
+        Arc::new(|_| {}),
+        Default::default(),
+        Arc::new(MemoryResults::default()),
+    );
+    let names = ["小派".to_string()];
+    let voice = "小派，小潘，老师，请记住，我做几何题总忘记画辅助线";
+    let speech = recall::for_turn(&active, voice, &names, None);
+    // Changing the original address is not a verbatim quote, even if
+    // that address would have been removed after verification.
+    let invalid = speech[1]
+        .call(&ctx, json!({"text":voice.replace("小潘","小派")}))
+        .await;
+    assert!(matches!(invalid.error, Some(ToolError::InvalidArgs(_))));
+    assert!(invalid.content.contains("重新调用"));
+    assert!(speech[1].call(&ctx, json!({"text":voice})).await.is_ok());
+    active.anchor = "mixed".into();
+    let mixed = "请记住：我周末不学习，另外第 3 题怎么做？……";
+    let tool = &recall::tools(&active, mixed)[1];
+    for bad in [mixed, "我周末不学习，另外第3题怎么做", "第3题怎么做"] {
+        let rejected = tool.call(&ctx, json!({"text":bad})).await;
+        assert!(matches!(rejected.error, Some(ToolError::InvalidArgs(_))));
+        assert!(rejected.content.contains("重新调用"));
+    }
+    assert!(tool
+        .call(&ctx, json!({"text":"我周末不学习"}))
+        .await
+        .is_ok());
+    let rows = db
+        .store
+        .read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT text, quote_start, quote_end FROM memory_items m
+                 JOIN memory_remembered r ON m.id=r.item_id ORDER BY m.rowid",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .unwrap();
+    use studypal_harness::modules::memory::write::key;
+    assert_eq!(
+        rows,
+        [
+            (
+                "我做几何题总忘记画辅助线".into(),
+                0,
+                key(voice).len() as i64
+            ),
+            (
+                "我周末不学习".into(),
+                key("请记住").len() as i64,
+                key("请记住我周末不学习").len() as i64
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact() {
     use studypal_harness::registry::tool::{MemoryResults, ToolContext};
     let (_dir, db) = database().await;

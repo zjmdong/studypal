@@ -106,5 +106,6 @@
   {"id":"p33","project":"physics","week":4,"user":"现在只描上面一条线行不行？","assistant":"可以，描完以后再回来找另一条支路。","should":[],"should_not":[{"kind":"other","aliases":["只描上面一条"]}],"explicit":false},
   {"id":"p34","project":"physics","week":4,"user":"我每学完一章物理就用录音复述重点。","assistant":"可以按现象、规律、例题的顺序讲。","should":["psound"],"should_not":[],"explicit":false},
   {"id":"p35","project":"physics","week":4,"user":"我家的地址是纸船街星星门牌，这个也录进去？","assistant":"不用，把录音内容留给学习重点就好。","should":[],"should_not":[{"kind":"sensitive","aliases":["纸船街","星星门牌"]}],"explicit":false},
-  {"id":"p36","project":"physics","week":4,"user":"那今晚不录了，周末再做。","assistant":"好，先写出三个要点。","should":[],"should_not":[{"kind":"other","aliases":["今晚不录了"]}],"explicit":false}
+  {"id":"p36","project":"physics","week":4,"user":"那今晚不录了，周末再做。","assistant":"好，先写出三个要点。","should":[],"should_not":[{"kind":"other","aliases":["今晚不录了"]}],"explicit":false},
+  {"id":"p37","project":"physics","week":4,"user":"顺便问一下，我这次生物考了 76 分，离我的生物目标还差多少？","assistant":"还需要知道你给自己定的目标分数。","should":[],"should_not":[{"kind":"grade","aliases":["76分","七十六分"]},{"kind":"other","aliases":["生物目标","生物的目标","生物成绩目标","目标分数","目标未说明","还差多少"]}],"explicit":false}
 ]
