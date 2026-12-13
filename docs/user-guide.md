@@ -6,6 +6,10 @@
 - [macOS installation](#macos-installation)
 - [Connect a model service](#connect-a-model-service)
 - [Ask in text, with photos or PDFs](#ask-in-text-with-photos-or-pdfs)
+- [Models and thinking](#models-and-thinking)
+- [Projects and files](#projects-and-files)
+- [Memory](#memory)
+- [Long chats and usage](#long-chats-and-usage)
 - [Study on paper with the camera](#study-on-paper-with-the-camera)
 - [Wake words and voice](#wake-words-and-voice)
 - [Settings reference](#settings-reference)
@@ -13,13 +17,14 @@
 - [Updates](#updates)
 - [Troubleshooting](#troubleshooting)
 - [Uninstall](#uninstall)
+- [Known issues](#known-issues)
 
 ## Install
 
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.3.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.3.1_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -86,12 +91,52 @@ Keys are stored per service and per server origin in **Windows Credential Manage
 ## Ask in text, with photos or PDFs
 
 - Type into **Message StudyPal** and press Enter.
-- Click **+** (or drag files onto the window) to attach images or PDFs. Every page of a PDF is converted into an image the tutor can read.
+- Click **+** (or drag files onto the window) to attach images, PDFs (up to 20 MB) or text files. For a PDF, the tutor reads the pages it needs, so a whole handout or textbook works; you can also name a page, e.g. *“page 57, question 2”*.
 - Answers appear as they are written. When the content calls for it they use headings, bold, highlights, lists and tables, and formulas are rendered with KaTeX. Long formulas shrink to fit; only a very wide table scrolls sideways.
 - While StudyPal answers, the send button becomes **Stop answering**. Click it to end the answer and its speech, then ask again.
 - The three chips on the start screen — **Try an example**, **Find a starting point** and **Practice another** — load a sample worksheet so you can see how it works without a camera.
 - Turn on **Settings → Voice → Read text replies aloud** if you'd like typed answers spoken too.
-- Your conversations appear in the sidebar (☰) so you can return to them later.
+- Your conversations appear in the sidebar (☰) so you can return to them later. Each chat remembers its own history.
+
+## Models and thinking
+
+The button under the message box shows the chat model and its thinking level, e.g. **DeepSeek Flash · Thinking off**. Click it to:
+
+- **Set the thinking level.** Drag the slider: *Off* answers straight away and is fastest; *Low*, *High* and *Max* think first, longer each time. Use a higher level for hard questions. The choice is saved for this chat and used for the next new one. Models without thinking control show the slider locked.
+- **Choose a model.** Click the model name to see what the configured service offers. Models marked *Text only* can't see images, so they can't be used in a live session.
+
+While it thinks, StudyPal shows **Thinking**; the finished step reads *Thought for 4s*. Click it to read the thinking. When the tutor uses a tool, each step is shown as it runs, such as *Read Handout.pdf, page 57*, *Look back through the chat* or *Look in memory*. Click a step to see what it looked for, the result and how long it took. A step that didn't work shows the reason; the answer goes on without it. More than three steps fold into one line.
+
+With thinking on, replies in a live session are noticeably slower. StudyPal tells you the first time and lets you turn it off.
+
+## Projects and files
+
+Open the sidebar (☰) to find **Chat**, **Memory** and **Files**, and your chats grouped by **project**.
+
+- **Projects.** Click **+** next to *Projects* to make one, e.g. one per subject. Every chat belongs to a project; new chats go to *Default project*. Use **⋯** on a project to start a new chat in it, rename it or archive it. Archived projects and their chats are kept and can be restored from *Archived projects*.
+- **Moving chats.** Drag a chat onto a project, or choose **⋯ → Move to a project…**. A toast lets you undo the move.
+- **Files.** The Files page lists every image, PDF and text file from your chats, and the desk photos taken in live sessions. Filter by type or project, search by name, open a file, or jump to the chat it came from. Desk photos can be deleted; the chat stays and shows *Attachment deleted* in their place.
+- **Storage.** **Settings → Storage** sets how much space files may use (2–50 GB, 10 GB by default). You'll get a reminder at 90%. When it's full you're asked to clean up: desk photos first, then files not used for 7 days. You see the list before anything is deleted. Chat text and memory are never deleted this way.
+
+## Memory
+
+StudyPal remembers things about you across chats and uses them in later lessons: where you get stuck, what you're good at, how you like to learn, study habits, goals, coming events such as tests, and a few basics about you.
+
+- **Tell it directly.** Say or type *“Remember that I like a picture before the formula”* or *“请记住，周三晚上有英语听力”*. Pal saves it and tells you what it saved. To change something, just say the new version, e.g. *“Remember, the maths test moved to Friday”*; the old note is replaced and kept as history. To remove one, say *“Forget that …”*.
+- **It also notes things itself.** After each reply, StudyPal looks for anything worth keeping and saves it in the background.
+- **It knows today's date.** Pal can answer *“What do I have on Wednesday evening?”* or *“What's on tomorrow?”* from your notes, counting by your computer's date and time.
+- **The Memory page.** Open **Memory** in the sidebar to see every note, grouped by kind, with where it came from. Pin a note so it is always used, edit it (1–120 characters), or delete it. Search notes or show one project's. Use **⋯** to export them as Markdown or JSON (saved to Downloads) or clear all. The switch at the top turns memory off: the notes are kept, but Pal won't use them or add new ones.
+- **The memory model.** The first time memory is used, StudyPal downloads a small search model (about 135 MB) that runs on your computer. Memory works during the download, just less precisely. If it fails, check your network and disk space and click **Download failed. Retry**.
+
+Memory never replaces the Memory page: if Pal's reply and the page disagree, the page is right.
+
+## Long chats and usage
+
+Pal rereads the whole chat before every reply. The bar next to the usage numbers shows how full that context is; click it to see what takes the space (earlier messages, memory, tutoring rules, the current page and question).
+
+- **Tidying up.** At 70%, StudyPal turns the older part of the chat into a summary in the background, so you can keep going in the same chat. The original messages stay; scroll up to read them. A line in the chat shows when this happens.
+- **Looking back.** When a question refers to something earlier in a long chat, Pal can look back through the original turns.
+- **Usage.** Below the message box StudyPal shows the tokens used in this chat and, for DeepSeek, an estimated cost. Click it for this turn and the whole chat. The cost is an estimate; your provider's bill is what counts. Services that don't report usage show *No usage data*.
 
 ## Study on paper with the camera
 
@@ -151,23 +196,25 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 | **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model. The default **Pal tutor** picks a style for each question: a hint, finding the mistake, the answer to the part you point at, an explanation, or a review. **Hints only**, **Find mistakes only**, **Give the answer** (only the part you point at), **Teach** and **Review** keep to one style. Every profile can be edited or deleted (at least one stays) |
 | **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
 | **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
+| **Storage** | How much space files and desk photos may use, and cleaning up old files |
 | **Software updates** | Automatic checks, preferred download source and manual update checks |
 | **About** | Version information, and **Export diagnostic log** |
 
 ## Privacy and your data
 
 - **Camera and microphone are processed on your PC.** Paper detection, hand tracking, wake words and end-of-speech detection all run locally.
-- **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, your attachments, recent conversation turns and your tutor settings to the services *you* configured. Nothing is sent to the StudyPal authors.
+- **What leaves your PC:** when you ask a question, StudyPal sends the question audio or text, the relevant page image and fingertip crop, the pages of your attachments it reads, the conversation (or a summary of its older part), your memory notes and your tutor settings to the services *you* configured. After a reply, the turn is sent once more so the model can pick out anything worth remembering. Nothing is sent to the StudyPal authors.
 - **Stored locally:** API keys are kept in Windows Credential Manager or the macOS Keychain. Everything else is in these folders:
 
   | What | Windows | macOS |
   | --- | --- | --- |
-  | Conversations and attachments | `%APPDATA%\com.studypal.tutor` | `~/Library/Application Support/com.studypal.tutor` |
+  | Conversations, attachments and memory | `%APPDATA%\com.studypal.tutor` | `~/Library/Application Support/com.studypal.tutor` |
   | Preferences | `%LOCALAPPDATA%\com.studypal.tutor` | `~/Library/WebKit/com.studypal.tutor` |
 
-  Conversations are not encrypted: anyone who can use your computer account can read them.
-- **Upgrading from 0.2.0 or earlier:** your conversations are imported automatically the first time you open 0.3.0. The old copy stays in the preferences folder for now so you can go back to 0.2.0, so deleting an imported conversation does not remove it from that copy.
+  Conversations and memory are not encrypted: anyone who can use your computer account can read them.
+- **Upgrading from 0.2.0 or earlier:** your conversations are imported automatically the first time you open 0.3.0 or later. The old copy stays in the preferences folder for now so you can go back to 0.2.0, so deleting an imported conversation does not remove it from that copy.
 - Wake-word training recordings are released right after verification.
+- The memory search model is downloaded from Hugging Face (or its mirror) and runs on your computer. No student text is sent to download it.
 
 Check the privacy policy of the model provider you choose, especially if StudyPal is used by children.
 
@@ -194,6 +241,10 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
 | Small writing is blurry in the page picture | Move the camera closer or pick a higher mode in **Settings → General → Resolution**, and set **Page image** to *Enhanced* |
 | *“The answer was too long and got cut off”* | What was shown is kept. Ask StudyPal to continue, or split the question into smaller ones |
+| *“The memory model couldn’t be downloaded or verified”* | Check your network and disk space, then click **Download failed. Retry** on the Memory page. Memory still works meanwhile, less precisely |
+| A model can't be chosen for a live session | It is *Text only* and can't see images. Choose another model |
+| *“Storage is full”* | Clean up in **Settings → Storage**, delete files on the Files page, or raise the limit. Your text is still saved |
+| Pal's answer about a note doesn't match the Memory page | The Memory page is right. Edit the note there, or tell Pal *“remember …”* with the correct version |
 | Installer blocked | SmartScreen → **More info → Run anyway** |
 
 Still stuck? [Open an issue](https://github.com/zjmdong/studypal/issues/new/choose) with your operating system version, StudyPal version and the steps to reproduce. Never include API keys or private photos.
@@ -205,3 +256,13 @@ To help the developer find the cause, choose **Settings → About → Export dia
 Uninstall StudyPal from **Windows Settings → Apps → Installed apps**. Tick *Delete app data* to also remove conversations and settings. Stored keys can be removed in **Credential Manager → Windows Credentials** (entries start with `StudyPal/`).
 
 On macOS, quit StudyPal and move it from Applications to the Trash. Remove individual saved keys from Settings before uninstalling, or use Keychain Access. Conversations and settings stay in the folders listed under [Privacy and your data](#privacy-and-your-data); delete those folders to remove them.
+
+## Known issues
+
+- If you mention a change, such as a new test date or goal, without saying *“remember”*, Pal sometimes still answers with the old value. Say *“remember …”* to update it, and check the Memory page.
+- Without *“remember”*, Pal occasionally says it noted something that wasn't saved, or says it didn't save something that is saved a moment later in the background. The Memory page is always right.
+- After a plan moves to another day, asking about the original day may also mention the *moved to …* note.
+- Projects can't be deleted yet. Archive them instead.
+- Looking things up in memory can miss a note worded differently from your question.
+- The usage panel can differ from the total by ¥0.01 because of rounding.
+- Saying *“remember”* by voice in a live session, and memory on macOS, have had less testing than typed memory on Windows. Please [report](https://github.com/zjmdong/studypal/issues/new/choose) anything odd.

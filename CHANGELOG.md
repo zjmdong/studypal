@@ -4,6 +4,32 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+### Added
+
+- Long-term memory. StudyPal notes where you get stuck, what you're good at, how you like to learn, habits, goals and coming events, and uses them in later lessons. Say “remember …” to save something and see what was saved, say the new version to change it, or ask it to forget. It also notes things in the background after each reply, and answers questions about a day or time of day from your notes, counting from your computer's date.
+- A Memory page with notes grouped by kind and their sources. Pin, edit, delete, search, filter by project, export as Markdown or JSON, clear all, or turn memory off.
+- Local memory search that mixes keywords with an on-device multilingual E5 model. The model (about 135 MB) is downloaded and verified the first time memory is used; memory works meanwhile, less precisely.
+- Thinking mode. Choose the model and thinking level (off, low, high, max) from the message box; the choice is saved per chat. The thinking and each tool step are shown as they run, and can be opened afterwards.
+- Reading whole PDFs on demand, up to 20 MB. The tutor reads the pages it needs instead of every page being sent as an image.
+- Projects in the sidebar. Create, rename, archive and restore projects, and drag chats between them.
+- A Files page listing images, PDFs, text and desk photos from your chats, with filters, search and links back to each chat.
+- **Settings → Storage** limits the space files may use (2–50 GB), reminds you at 90% and asks before cleaning up old files.
+- A context meter and usage numbers for each chat, with an estimated cost for DeepSeek.
+- Long chats tidy themselves up: at 70% of the context, older turns become a summary in the background, and the tutor can still look back at the original turns.
+
+### Changed
+
+- Each chat keeps its own context, shared between typed questions and live sessions.
+- Error messages from model services are clearer and say what to do next.
+
+### Fixed
+
+- An answer that stops arriving for 45 seconds ends with a message instead of waiting forever.
+- A malformed reply is retried once before anything is shown or spoken.
+- Desk photos from earlier versions are kept and shown on the Files page.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added
@@ -144,7 +170,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/zjmdong/studypal/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zjmdong/studypal/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/zjmdong/studypal/compare/v0.1.13...v0.2.0
 [0.1.13]: https://github.com/zjmdong/studypal/compare/v0.1.12...v0.1.13

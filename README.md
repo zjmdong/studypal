@@ -36,7 +36,7 @@ A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 
 ## ✨ Why StudyPal?
 
-Most AI homework helpers want you to type the whole problem or photograph the page and wait for a full solution. StudyPal works the way a tutor sitting next to you does: **you keep writing on paper, point at the line you're stuck on, and ask.** It sees what your finger is on, hears the question, and replies with a short spoken hint about *that* step — not the whole answer.
+Most AI homework helpers want you to type the whole problem or photograph the page and wait for a full solution. StudyPal works the way a tutor sitting next to you does: **you keep writing on paper, point at the line you're stuck on, and ask.** It sees what your finger is on, hears the question, and replies with a short spoken hint about *that* step — not the whole answer. Over time it remembers where you get stuck and how you like to learn.
 
 <table>
 <tr>
@@ -49,7 +49,21 @@ A webcam finds the sheet, flattens its perspective and tracks your fingertip. Ho
 <td width="50%" valign="top">
 
 ### 🎙️ Hands-free voice
-Say **“小派”** or **“Hey Pal”** — or train your own wake word with five recordings. Wake-word detection and end-of-speech detection run offline on your PC.
+Say **“小派”** or **“Hey Pal”** — or train your own wake word with five recordings. Wake-word detection and end-of-speech detection run offline on your computer.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧠 Remembers you
+Pal notes where you get stuck, what you're good at, how you like to learn, your goals and coming tests, and uses them in later lessons. Say *“remember…”* and it tells you what it saved. Everything is on the **Memory** board, where you can pin, edit, delete or export it.
+
+</td>
+<td valign="top">
+
+### 🧩 Built on a modular harness
+A Rust harness of its own runs every question: context, tools, memory and the model client are separate modules. Long chats tidy themselves up so they can go on, and each thinking and tool step is shown as it runs.
 
 </td>
 </tr>
@@ -63,21 +77,21 @@ Answers render with KaTeX, and the speech engine reads fractions, derivatives an
 <td valign="top">
 
 ### 🧑‍🏫 Hints, not answer dumps
-The default tutor prompt nudges the next step and asks one clarifying question when your finger lands between two lines.
+The default tutor nudges the next step and asks one clarifying question when your finger lands between two lines. For a hard question, turn up the thinking level.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 📎 Photos and PDFs too
-No camera? Drop in a photo or a PDF worksheet and ask in text. Each PDF page becomes an image the tutor can read.
+### 📎 Whole PDFs, photos and projects
+Drop in a photo or a whole PDF handout; Pal reads just the pages it needs. Group chats into projects, and find every image, PDF and desk photo on the **Files** board.
 
 </td>
 <td valign="top">
 
-### 🔐 Local first, your own keys
-Camera and microphone are processed locally. Only the question and the relevant crops are sent to the model service *you* configure. Keys are stored in Windows Credential Manager or the macOS Keychain.
+### 🔐 Private by design
+Camera and microphone are processed on your computer. Conversations, files and memory live in a local database, and memory search runs locally too. Only what a question needs, such as the question, the relevant crops and the context, is sent to the model service.
 
 </td>
 </tr>
@@ -88,19 +102,19 @@ Camera and microphone are processed locally. Only the question and the relevant 
 <table>
 <tr>
 <td><img src="docs/assets/live-tutoring.png" alt="Live tutoring: paper view with fingertip ring and answer"></td>
-<td><img src="docs/assets/chat.png" alt="Text chat with an attached worksheet and rendered math"></td>
+<td><img src="docs/assets/chat-en.png" alt="A chat showing a thinking step, a PDF page being read and an answer with rendered math"></td>
 </tr>
 <tr>
 <td align="center"><sub>Live tutoring — the paper, your fingertip and the answer side by side</sub></td>
-<td align="center"><sub>Ask about a photo or PDF, get math rendered with KaTeX</sub></td>
+<td align="center"><sub>Thinking and tool steps, then an answer with rendered math</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/bilingual.png" alt="Start screen, half in Chinese and half in English"></td>
-<td><img src="docs/assets/settings.png" alt="Settings dialog"></td>
+<td><img src="docs/assets/memory-en.png" alt="The Memory board with pinned notes, groups and statistics"></td>
+<td><img src="docs/assets/projects-en.png" alt="The sidebar with projects and their chats"></td>
 </tr>
 <tr>
-<td align="center"><sub>Switch the whole interface between Chinese and English</sub></td>
-<td align="center"><sub>Settings for language, devices, appearance, voice and API services</sub></td>
+<td align="center"><sub>The Memory board — what Pal knows about you, all editable</sub></td>
+<td align="center"><sub>Projects keep chats for each subject together</sub></td>
 </tr>
 </table>
 
@@ -108,24 +122,38 @@ Camera and microphone are processed locally. Only the question and the relevant 
 
 ```mermaid
 flowchart LR
-    subgraph PC["Your computer (offline)"]
-        CAM["📷 Webcam<br/>Media Foundation / AVFoundation"] --> DOC["Paper detection<br/>ONNX + OpenCV"]
+    subgraph Sense["Your computer (offline)"]
+        CAM["📷 Webcam"] --> DOC["Paper detection<br/>ONNX + OpenCV"]
         DOC --> HAND["Fingertip tracking<br/>MediaPipe hands"]
-        HAND --> ROI["Page + fingertip crops"]
-        MIC["🎙️ Microphone<br/>WASAPI"] --> KWS["Wake word<br/>sherpa-onnx"]
+        MIC["🎙️ Microphone"] --> KWS["Wake word<br/>sherpa-onnx"]
         KWS --> VAD["End of speech<br/>WebRTC VAD"]
     end
-    subgraph Cloud["Model service you configure"]
-        ASR["Speech → text"] --> LLM["Vision chat model"]
-        LLM --> TTS["Text → speech"]
+    subgraph Harness["StudyPal harness (Rust, on your computer)"]
+        CTX["Context<br/>rules, memory, chat, page"] --> LOOP["Agent loop"]
+        LOOP --> TOOLS["Tools<br/>read PDF, look back, memory, read aloud"]
+        TOOLS --> LOOP
+        MEM["Local database<br/>chats, files, memory"] --> CTX
+        TOOLS --> MEM
+        LOOP -->|learns after each turn| MEM
+    end
+    subgraph Cloud["Model service"]
+        ASR["Speech → text"]
+        LLM["Vision chat model<br/>with thinking"]
+        TTS["Text → speech"]
     end
     VAD --> ASR
-    ROI --> LLM
+    ASR --> CTX
+    HAND --> CTX
+    LOOP --> LLM
+    LLM --> LOOP
+    LOOP --> TTS
     TTS --> SPK["🔊 Spoken hint"]
-    LLM --> UI["💬 Answer with KaTeX"]
+    LOOP --> UI["💬 Answer with KaTeX"]
 ```
 
-Capture and inference run in a separate native process of the same Rust binary, so a camera or driver hiccup never freezes the window. The cloud side is pluggable: DeepSeek works out of the box, and any OpenAI-compatible chat / transcription / speech endpoint (including one on `localhost`) can be used instead.
+Every question goes through the harness. It builds the context within the model's budget: the tutoring rules, your memory, earlier turns (or a summary of the oldest), the page and the question. Then it runs the model with its tools and streams the answer to the screen and the speaker. After each turn it updates memory in the background. Memory search mixes keywords with on-device vectors (multilingual E5), so no student text leaves your computer for it.
+
+Capture and inference run in a separate native process of the same Rust binary, so a camera or driver hiccup never freezes the window.
 
 ## 📦 Installation
 
@@ -168,7 +196,7 @@ You'll need the Rust MSVC toolchain, Visual Studio 2022 C++ Build Tools with the
 ```text
 src/                 Rust backend (Tauri commands, conversations, credentials)
 src/sensors/         Native capture process: camera, audio, vision, hands, wake words
-crates/harness/      Modular harness: context, model client, tools, speech, storage
+crates/harness/      Modular harness: context, model client, tools, memory, speech, storage
 frontend/            WebView UI (vanilla JS + Material Web), no build step
 richtext/            Source for the bundled Markdown/KaTeX/Material vendor files
 tests/               End-to-end regression suite driving the real app
@@ -178,24 +206,29 @@ setup.ps1            One-stop build, test and packaging script
 
 ## 🗺️ Roadmap
 
-- [x] Text and image/PDF tutoring with rendered math
-- [x] Live paper tracking with fingertip pointing and dwell-to-ask
-- [x] Offline bilingual wake words and custom wake-word calibration
-- [x] Configurable chat / ASR / TTS endpoints, with presets for DeepSeek, Zhipu, SiliconFlow, Bailian and Doubao speech
-- [x] In-app updates with signature verification and two download sources
-- [x] macOS support (Apple Silicon)
-- [x] Self-trained page edge detection model, with automatic orientation however the paper lies or the camera is mounted
-- [x] Camera resolution choice, enhanced page images and page-metered exposure
-- [x] Editable tutor profiles: hints, finding mistakes, answers, teaching and review
-- [x] Rich-text replies with headings, highlights and tables, and a stop button
-- [x] Natural spoken formulas for maths, physics and chemistry, and long answers spoken to the end
+- [x] Text, photo and PDF tutoring
+- [x] Live paper tracking with point-to-ask
+- [x] Offline bilingual and custom wake words
+- [x] Configurable chat and speech services
+- [x] Signed in-app updates with two sources
+- [x] macOS support on Apple Silicon
+- [x] Self-trained page detection and auto-orientation
+- [x] Camera resolution, enhancement and exposure options
+- [x] Editable tutor profiles
+- [x] Rich-text answers with a stop button
+- [x] Natural spoken maths, physics and chemistry
 - [x] Privacy-safe diagnostic log export
-- [x] Modular harness, with existing features running on it as tools and capabilities
-- [x] Local database for conversations and their context
-- [ ] Continuous handwritten derivations across several lines
-- [ ] Mistake review and memory across study sessions
+- [x] Modular Rust harness
+- [x] Local database for chats and files
+- [x] Projects, Files board and context meter
+- [x] Long chats with automatic tidying up
+- [x] Thinking mode with visible tool steps
+- [x] Reading whole PDFs on demand
+- [x] Long-term memory with a Memory board
+- [ ] Continuous handwritten derivations across lines
+- [ ] Mistake review across study sessions
 - [ ] Real-time emotion and focus recognition
-- [ ] Study statistics: time spent, focus over the session and mood curves, so students can see their own effort
+- [ ] Study time and focus statistics
 - [ ] More languages and subjects
 
 Have an idea? [Open a feature request](https://github.com/zjmdong/studypal/issues/new/choose).
