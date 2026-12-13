@@ -37,6 +37,8 @@ struct FollowUp {
 
 #[path = "diagnostics.rs"]
 mod diagnostics;
+#[path = "weekday.rs"]
+mod weekday;
 
 // Only for isolated, synthetic evaluation. Never record provider error bodies.
 struct Meter<'a> {

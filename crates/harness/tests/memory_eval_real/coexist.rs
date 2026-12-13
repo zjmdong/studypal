@@ -58,7 +58,10 @@ async fn ask(ev: &Evaluation, active: &Active, text: &str) -> Result<Value> {
         user: text.into(),
         explicit: false,
     };
-    explicit_in(&ev.provider, &ev.selection, &t, active).await
+    let trace = pairs::Trace::new(&ev.provider);
+    let mut reply = explicit_in(&trace, &ev.selection, &t, active).await?;
+    reply["trace"] = json!(trace.take());
+    Ok(reply)
 }
 
 async fn run(ev: &Evaluation, round: usize) -> Result<()> {

@@ -537,6 +537,10 @@ async fn remember_validates_quotes_after_width_spacing_and_punctuation_folding()
         .call(&ctx, json!({"text":original.replace("九十六","96")}))
         .await;
     assert!(result.is_ok());
+    assert!(!result.content.contains(original));
+    let receipt = result.receipt.unwrap();
+    assert!(receipt.complete);
+    assert_eq!(receipt.text, format!("已保存「{original}」。"));
     let id = result.card.unwrap().data["id"].as_str().unwrap().to_owned();
     let row = db
         .store
@@ -610,10 +614,11 @@ async fn remember_cleans_only_verified_wake_prefix_and_rejects_a_second_request(
         assert!(matches!(rejected.error, Some(ToolError::InvalidArgs(_))));
         assert!(rejected.content.contains("重新调用"));
     }
-    assert!(tool
-        .call(&ctx, json!({"text":"我周末不学习"}))
-        .await
-        .is_ok());
+    let saved = tool.call(&ctx, json!({"text":"我周末不学习"})).await;
+    assert!(saved.is_ok());
+    let receipt = saved.receipt.unwrap();
+    assert!(!receipt.complete);
+    assert_eq!(receipt.text, "已保存「我周末不学习」。");
     let rows = db
         .store
         .read(|c| {
@@ -693,6 +698,9 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
             .call(&ctx, json!({"text":q}))
             .await;
         assert!(r.is_ok());
+        if q.starts_with("Remember") {
+            assert_eq!(r.receipt.unwrap().text, "Saved “blue notebook”.");
+        }
         assert_ne!(r.card.unwrap().data["id"], old);
     }
     assert!(forget[2]
@@ -718,6 +726,12 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
         existing.content,
         "这条之前已经记着了，没有重复保存。编号：legacy"
     );
+    let receipt = existing.receipt.unwrap();
+    assert!(receipt.complete);
+    assert_eq!(
+        receipt.text,
+        "保留的原记录是「请记住：我周末看书。」。没有另存新内容。"
+    );
     assert!(existing.undo_token.is_none());
     let mut id = Value::Null;
     for (i, q) in [
@@ -739,6 +753,11 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
             assert!(result.undo_token.is_some());
         } else {
             assert_eq!(id, card["id"]);
+            assert_eq!(card["existing"], true);
+            assert_eq!(
+                result.receipt.unwrap().text,
+                "保留的原记录是「我每周六上午复习 2 小时导数。」。没有另存新内容。"
+            );
             assert_eq!(
                 result.content,
                 format!(
@@ -860,10 +879,9 @@ async fn memory_tools_require_intent_undo_and_respect_the_switch() {
         .await
         .content
         .is_empty());
-    assert!(!next[1]
-        .call(&ctx, json!({"text":"下周有考试"}))
-        .await
-        .is_ok());
+    let disabled = next[1].call(&ctx, json!({"text":"下周有考试"})).await;
+    assert!(!disabled.is_ok());
+    assert!(disabled.receipt.is_none());
 }
 
 #[tokio::test]

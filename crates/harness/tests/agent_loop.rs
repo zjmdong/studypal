@@ -77,6 +77,9 @@ impl Tool for TestTool {
             .unwrap()
             .push(format!("end {}", ctx.call_id));
         let mut result = ToolResult::ok(format!("result {}", ctx.call_id));
+        if args["op"] == "invalid" {
+            return ToolResult::error(ToolError::InvalidArgs("invalid".into()));
+        }
         if let Some(op @ ("receipt" | "partial" | "denied")) = args["op"].as_str() {
             if op == "denied" {
                 result = ToolResult::error(ToolError::Denied("denied".into()));
@@ -259,6 +262,47 @@ async fn only_a_complete_first_receipt_can_finish_a_turn() {
             .all(|r| r.messages.iter().all(
                 |m| !matches!(m, Message::Tool { content, .. } if content.contains("local "))
             )));
+    }
+}
+
+#[tokio::test]
+async fn a_corrected_first_receipt_can_finish_only_after_argument_rejections() {
+    let call = |id, name, op| Script::call(id, name, &json!({"op":op}).to_string());
+    let pair = Script::new()
+        .tool_call(0, "a", "write", &[r#"{"op":"invalid"}"#])
+        .tool_call(1, "b", "write", &[r#"{"op":"invalid"}"#])
+        .done(FinishReason::ToolCalls);
+    for (prefix, complete) in [
+        (vec![call("a", "write", "invalid")], true),
+        (vec![call("a", "write", "denied")], false),
+        (vec![call("a", "write", "partial")], false),
+        (vec![call("a", "write", "ok")], false),
+        (vec![pair], false),
+        (
+            vec![call("a", "write", "invalid"), call("b", "read", "invalid")],
+            false,
+        ),
+        (
+            vec![call("a", "write", "ok"), call("b", "write", "invalid")],
+            false,
+        ),
+    ] {
+        let count = prefix.len();
+        let mut c = Case::new(prefix.into_iter().chain([
+            call("corrected", "write", "receipt"),
+            Script::answer(r#"{"sentences":[{"display":"answer","speech":"answer"}]}"#),
+        ]));
+        c.sentences = true;
+        c.budget.tool_rounds = 4;
+        c.choices = &[ToolChoice::Auto, ToolChoice::Required];
+        c.executor.require_first("write");
+        c.run(TurnStatus::Completed).await;
+        assert_eq!(c.fake.calls(), count + 1 + usize::from(!complete));
+        let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events.iter().filter(|e| matches!(e, TurnEvent::Sentence { display, .. } if display == "local corrected")).count(),
+            1
+        );
     }
 }
 

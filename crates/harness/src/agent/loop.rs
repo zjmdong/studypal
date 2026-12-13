@@ -135,6 +135,15 @@ enum TurnFailure {
     Reply(LlmError),
 }
 
+// Only an argument correction for the sole required tool can preserve
+// eligibility to finish with its local receipt. Denials, other tools and
+// any actual write all consume that opportunity.
+enum ToolAnswer {
+    CorrectArguments,
+    Complete,
+    Continue,
+}
+
 impl From<LlmError> for TurnFailure {
     fn from(error: LlmError) -> Self {
         match error.code {
@@ -215,6 +224,7 @@ impl AgentLoop<'_> {
         let mut forced = false;
         let mut retried_context = false;
         let mut ran_tools = false;
+        let mut first_pending = true;
         let mut protect_effects = false;
         let mut retry_after_tools = None;
         // Constrain the first request only. Use the actual reduced tool list
@@ -353,15 +363,19 @@ impl AgentLoop<'_> {
             if !calls.is_empty() {
                 messages.push(assistant);
                 let ctx = state.tool_context(self.results.clone());
-                let (results, complete, effects) = self.tools(&ctx, &calls, &next, state).await;
+                let (results, answer, effects) = self.tools(&ctx, &calls, &next, state).await;
                 protect_effects |= effects;
                 for message in results {
                     self.history.record(&message);
                     messages.push(message);
                 }
-                if complete && !ran_tools && !state.cancel.is_cancelled() {
+                if first_pending
+                    && matches!(answer, ToolAnswer::Complete)
+                    && !state.cancel.is_cancelled()
+                {
                     return Ok(());
                 }
+                first_pending &= matches!(answer, ToolAnswer::CorrectArguments);
                 ran_tools = true;
             } else if let Message::Assistant {
                 content: Some(_), ..
@@ -519,8 +533,8 @@ impl AgentLoop<'_> {
         calls: &[ToolCall],
         request: &ChatRequest,
         state: &mut RunningTurn<'_>,
-    ) -> (Vec<Message>, bool, bool) {
-        let mut complete = false;
+    ) -> (Vec<Message>, ToolAnswer, bool) {
+        let mut answer = ToolAnswer::Continue;
         let mut effects = false;
         let deadline = state.deadline;
         let executor = self.executor;
@@ -546,7 +560,12 @@ impl AgentLoop<'_> {
             for (call, result) in join_all(group).await {
                 // A rejected excerpt can still be corrected. Never replay
                 // a committed or possibly committed write on a reconnect.
-                effects |= !read(call) && !matches!(result.error, Some(ToolError::InvalidArgs(_)));
+                let required = calls.len() == 1 && executor.first == Some(call.name.as_str());
+                let invalid = matches!(result.error, Some(ToolError::InvalidArgs(_)));
+                effects |= !read(call) && !invalid;
+                if required && invalid {
+                    answer = ToolAnswer::CorrectArguments;
+                }
                 if result.is_ok() && call.name == crate::registry::read_aloud::NAME {
                     state.progress.can_retry_answer = false;
                 }
@@ -554,9 +573,9 @@ impl AgentLoop<'_> {
                 // via the same caption and speech path as the rest of the answer.
                 if result.is_ok() && !state.cancel.is_cancelled() {
                     if let Some(receipt) = result.receipt {
-                        complete = receipt.complete
-                            && calls.len() == 1
-                            && executor.first == Some(call.name.as_str());
+                        if required && receipt.complete {
+                            answer = ToolAnswer::Complete;
+                        }
                         emit_lines(
                             state,
                             &mut vec![Line {
@@ -580,7 +599,7 @@ impl AgentLoop<'_> {
         if !pictures.is_empty() {
             messages.push(Message::User(Content::Parts(pictures)));
         }
-        (messages, complete, effects)
+        (messages, answer, effects)
     }
 }
 

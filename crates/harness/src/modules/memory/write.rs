@@ -4,6 +4,7 @@ mod decision;
 mod evidence;
 mod numbers;
 mod pending;
+pub(crate) mod schedule;
 use super::{
     fts,
     vectors::{blob, Index},
@@ -14,7 +15,7 @@ use crate::{
     llm::{Part, Provider, Purpose},
     store::{new_id, now_ms, Store},
 };
-pub use decision::Decision;
+pub use decision::{extracted_update, Decision};
 pub use numbers::quoted_text;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -441,6 +442,19 @@ impl Change {
         decision: Decision,
         prefix_len: Option<usize>,
     ) -> rusqlite::Result<Option<Remembered>> {
+        Ok(self
+            .remember_with_citation(tx, decision, prefix_len)?
+            .map(|(item, _)| item))
+    }
+
+    /// Also report whether this turn cited the resulting row for the first
+    /// time. Use the write's own unique (turn_id, item_id) constraint.
+    pub fn remember_with_citation(
+        &mut self,
+        tx: &Transaction<'_>,
+        decision: Decision,
+        prefix_len: Option<usize>,
+    ) -> rusqlite::Result<Option<(Remembered, bool)>> {
         let [turn] = self.fact.sources.as_slice() else {
             return Ok(None);
         };
@@ -477,12 +491,12 @@ impl Change {
         });
         let start = span.as_ref().map(|r| r.start as i64);
         let end = span.map(|r| r.end as i64);
-        tx.execute(
+        let cited = tx.execute(
             "INSERT OR IGNORE INTO memory_remembered(turn_id,item_id,quote_start,quote_end)
              VALUES(?,?,?,?)",
             params![turn, id, start, end],
         )?;
-        Ok(Some(result))
+        Ok(Some((result, cited == 1)))
     }
 
     pub fn apply(&self, tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
@@ -633,6 +647,8 @@ impl Writer<'_> {
                     "学生更改安排、方法或选择时，把事项和改后的具体内容一起完整保留为一条。不要把引入话题的半句单独当作事实。",
                     "新增并存活动时只写新增的独立事项，带上所属范围和适用时间。不要把原有活动当成新增活动的定语、所属单位或另一个名字，也不要只写某计划照旧。",
                     "text 简洁表述核心事实，保留所有适用时段、次数和数量。数字沿用原文，不翻译、不补注释。quote 不改写。",
+                    "逐条对照 quote 检查 text。明确的数量即使是一个单位也要连同量词写进 text。今后固定执行的时长或频率变化要保留新值。",
+                    "一句话包含多个事项时，各自核对动作和对象。只作背景且没有具体内容的旧安排不单独提取，也不拼入另一项。",
                     "已取得的分数不写入正文或标签。成绩与目标同句时，只摘录明确的未来目标，分数保留学生写法。跳过临时任务和当前练习的延期。",
                     "只用本批 turns，sources 只能填支持该事实的本轮 id，quote 必须逐字引用，不能编造或拼接。",
                     "即使是重申、换说法也要提取，保留具体科目、对象、期限和变更后的值。不要提取本次练习或当前题目的指令。",
@@ -678,7 +694,9 @@ impl Writer<'_> {
             let vector = self
                 .encoder
                 .and_then(|m| m.encode(Input::Query, &fact.text).ok());
-            let decision = self.decide(&fact.text, statement, vector.as_ref()).await;
+            let decision = self
+                .decide_extracted(&fact.text, statement, vector.as_ref())
+                .await;
             // A reference to the current material may revise a lasting fact.
             // Check exact matches before filtering unrelated one-offs below.
             let temporary = matches!(decision, Decision::Add) && one_off(statement);
@@ -1290,7 +1308,7 @@ mod tests {
             .decide(text, &quote, None)
             .await;
             let requests = provider.requests();
-            assert_eq!(requests.len(), if expected == "update" { 2 } else { 1 });
+            assert_eq!(requests.len(), if expected == "new" { 1 } else { 2 });
             if expected == "update" {
                 for (request, name) in requests.iter().zip(["compare", "verify"]) {
                     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1343,6 +1361,344 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn another_slot_survives_both_wrong_relations_and_uncertain_verification() {
+        const PRIOR: &str = "我每周一下午打羽毛球";
+        const OTHER: &str = "我每周四下午打羽毛球";
+        for (text, reason, answer, replace) in [
+            (OTHER, "single_value", None, false),
+            (OTHER, "same", None, false),
+            (OTHER, "explicit_change", None, false),
+            (
+                "我每周四下午也要去打羽毛球了",
+                "explicit_change",
+                None,
+                false,
+            ),
+            (
+                "羽毛球挪到周四",
+                "explicit_change",
+                Some(r#"{"yes":false}"#),
+                false,
+            ),
+            (
+                "羽毛球挪到周四",
+                "explicit_change",
+                Some(r#"{"yes":"unsure"}"#),
+                false,
+            ),
+            ("羽毛球现在周四打了", "explicit_change", Some(CONFIRM), true),
+            ("羽毛球改到周四", "explicit_change", Some(CONFIRM), true),
+            (
+                "周一不打了，换成周四",
+                "explicit_change",
+                Some(CONFIRM),
+                true,
+            ),
+        ] {
+            let (_dir, store) = super::super::database();
+            let old = store
+                .write(|tx| {
+                    seed(tx)?;
+                    tx.execute(
+                        "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                        [],
+                    )?;
+                    Ok(note("t", PRIOR).apply(tx)?.unwrap())
+                })
+                .await
+                .unwrap();
+            let mut relation = json!({"target":1, "slot":"羽毛球", "evidence":text});
+            if reason == "same" {
+                relation["decision"] = json!("same");
+                relation["values"] = json!([]);
+            } else {
+                relation["decision"] = json!("update");
+                relation["reason"] = json!(reason);
+            }
+            let provider = FakeProvider::with([
+                Script::answer(&relation.to_string()),
+                Script::answer(answer.unwrap_or(CONFIRM)),
+            ]);
+            let statement = format!("请记住：{text}。");
+            let decision = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(text, &statement, None)
+            .await;
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 1 + usize::from(answer.is_some()), "{text}");
+            if answer.is_some() {
+                let body = requests[1].body(&Default::default());
+                let input: Value = serde_json::from_str(
+                    body["messages"][1]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                assert_eq!(
+                    input,
+                    json!({"old":PRIOR, "fact":text, "statement":statement, "check":"previous_slot_cancelled"})
+                );
+                assert!(body["messages"][0]
+                    .to_string()
+                    .contains("原来那天或那个时段不再做"));
+            }
+            store
+                .write(move |tx| {
+                    let mut change = note("s", text);
+                    let Some(Remembered::Created(new)) = change.remember(tx, decision)? else {
+                        panic!("the new slot must have its own row");
+                    };
+                    let (status, next): (String, Option<String>) = tx.query_row(
+                        "SELECT status,superseded_by FROM memory_items WHERE id=?",
+                        [&old],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?;
+                    assert_eq!(status, if replace { "superseded" } else { "active" });
+                    assert_eq!(next, replace.then_some(new));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_time_in_the_fact_is_not_evidence_of_a_move_in_the_statement() {
+        let (_dir, store) = super::super::database();
+        store
+            .write(|tx| {
+                seed(tx)?;
+                note("t", "每周一下午打羽毛球").apply(tx)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let now = "我每周四下午打羽毛球";
+        let moved = "我每周四下午打羽毛球，原来那天取消";
+        // Extraction can omit the cancellation or add wording not present in
+        // the student's actual turn. The original utterance decides the gate.
+        for (fact, statement, replace) in [
+            (now, moved, true),
+            (moved, now, false),
+            ("打羽毛球", now, false),
+        ] {
+            let relation = json!({"decision":"update","reason":"explicit_change","slot":"羽毛球","target":1,"evidence":now});
+            let provider = FakeProvider::with([
+                Script::answer(&relation.to_string()),
+                Script::answer(CONFIRM),
+            ]);
+            let choice = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(fact, statement, None)
+            .await;
+            assert_eq!(provider.calls(), 1 + usize::from(replace));
+            assert_eq!(matches!(choice, Decision::Replace(_)), replace);
+        }
+    }
+
+    #[tokio::test]
+    async fn previous_schedule_holdout_separates_added_slots_from_all_real_moves() {
+        // Synthetic H-103 inputs, including actual omissions by the model.
+        // Neither the outcome nor any old model answer is fed to the writer.
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/memory_eval_real/holdout_v4.json"
+        ))
+        .unwrap();
+        let replay: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/memory_eval_real/schedule_replay.json"
+        ))
+        .unwrap();
+        for case in &cases[..6] {
+            let turns = case["turns"].as_array().unwrap();
+            let old = without_request(turns[0].as_str().unwrap());
+            let statement = turns.last().unwrap().as_str().unwrap();
+            assert!(
+                schedule::different_slots(old, statement)
+                    && schedule::no_change_content(old, statement),
+                "{case}"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut moves = 0;
+        for row in &replay {
+            let id = row["id"].as_str().unwrap();
+            let run = row["run"].as_u64().unwrap();
+            assert!((1..=3).contains(&run) && seen.insert((id, run)));
+            let case = cases.iter().find(|v| v["id"] == id).unwrap();
+            let old = row["old"].as_str().unwrap().to_owned();
+            let new = row["fact"].as_str().unwrap();
+            let statement = case["turns"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_str()
+                .unwrap();
+            let replace = matches!(
+                case["category"].as_str(),
+                Some("explicit" | "natural" | "once")
+            );
+            let (_dir, store) = super::super::database();
+            store
+                .write(move |tx| {
+                    seed(tx)?;
+                    note("t", &old).apply(tx)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let proposal = json!({"decision":"update","reason":"explicit_change","target":1,
+                                "slot":"日程","evidence":statement});
+            let provider = FakeProvider::with([
+                Script::answer(&proposal.to_string()),
+                Script::answer(CONFIRM),
+            ]);
+            let choice = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(new, statement, None)
+            .await;
+            if replace {
+                assert!(matches!(choice, Decision::Replace(_)), "{row}");
+                assert_eq!(provider.calls(), 2);
+                let check = provider.requests()[1].body(&Default::default());
+                assert!(check.to_string().contains("previous_slot_cancelled"));
+                moves += 1;
+            } else {
+                assert!(matches!(choice, Decision::KeepBoth), "{row}");
+                assert_eq!(provider.calls(), 1);
+            }
+        }
+        assert_eq!((seen.len() - moves, moves), (10, 60));
+    }
+
+    #[tokio::test]
+    async fn equal_scores_do_not_identify_a_subject_if_the_second_check_fails() {
+        use crate::llm::ErrorCode;
+        const PHYSICS: &str = "我的高中物理竞赛初赛目标是105分";
+        const BIO: &str = "我的高中生物竞赛初赛目标是105分";
+        for review in [
+            Script::answer(r#"{"yes":false}"#),
+            Script::answer(r#"{"yes":"true"}"#),
+            Script::answer(r#"{"yes":true,"other":false}"#),
+            Script::answer("invalid"),
+            Script::refuse(ErrorCode::Timeout, "timeout"),
+        ] {
+            let (_dir, store) = super::super::database();
+            let old = store
+                .write(|tx| {
+                    seed(tx)?;
+                    tx.execute(
+                        "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                        [],
+                    )?;
+                    Ok(note("t", PHYSICS).apply(tx)?.unwrap())
+                })
+                .await
+                .unwrap();
+            let answer = json!({"decision":"same","target":1,"values":["105分"],"slot":"初赛目标","evidence":"生物竞赛初赛目标"});
+            let provider = FakeProvider::with([Script::answer(&answer.to_string()), review]);
+            let statement = format!("请记住：{BIO}。");
+            let decision = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(BIO, &statement, None)
+            .await;
+            assert!(matches!(decision, Decision::KeepBoth));
+            let checks = provider.requests();
+            assert_eq!(checks.len(), 2);
+            let body = checks[1].body(&Default::default());
+            let messages = body["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 2);
+            assert!(messages[0].to_string().contains("完全同一件事"));
+            let data: Value =
+                serde_json::from_str(messages[1]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                data,
+                json!({"old":PHYSICS,"statement":statement,"fact":BIO})
+            );
+            store
+                .write(move |tx| {
+                    assert!(matches!(
+                        note("s", BIO).remember(tx, decision)?,
+                        Some(Remembered::Created(_))
+                    ));
+                    let sources: String =
+                        tx.query_row("SELECT sources FROM memory_items WHERE id=?", [old], |r| {
+                            r.get(0)
+                        })?;
+                    assert_eq!(sources, r#"["t"]"#);
+                    assert!(matching_active(tx, "project:p", BIO)?.is_some());
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn deferred_single_value_cannot_supersede_a_different_period() {
+        let (_dir, store) = super::super::database();
+        store
+            .write(|tx| {
+                seed(tx)?;
+                tx.execute(
+                    "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                    [],
+                )?;
+                note("t", "我早上练口算").apply(tx)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let text = "我晚上练口算";
+        let facts =
+            json!({"facts":[{"text":text,"type":"habit","tags":[],"quote":text,"sources":["s"]}]});
+        let relation = json!({"decision":"update","target":1,"slot":"口算","evidence":text,"reason":"single_value"});
+        let provider = FakeProvider::with([
+            Script::answer(&facts.to_string()),
+            Script::answer(&relation.to_string()),
+        ]);
+        let count = writer(
+            &store,
+            &Index::default(),
+            &provider,
+            &CancellationToken::new(),
+        )
+        .extract(&[Source {
+            id: "s".into(),
+            text: text.into(),
+        }])
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(provider.calls(), 2);
+        store
+            .read(|c| {
+                let active = c.query_row(
+                    "SELECT count(*) FROM memory_items WHERE status='active'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?;
+                assert_eq!(active, 2);
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[tokio::test]
@@ -1411,7 +1767,8 @@ mod tests {
                 .await
                 .unwrap();
             let answer = json!({"decision":"same","target":1,"slot":"实验报告","evidence":text,"values":values});
-            let provider = FakeProvider::with([Script::answer(&answer.to_string())]);
+            let provider =
+                FakeProvider::with([Script::answer(&answer.to_string()), Script::answer(CONFIRM)]);
             let choice = writer(
                 &store,
                 &Index::default(),
@@ -1420,7 +1777,7 @@ mod tests {
             )
             .decide(text, text, None)
             .await;
-            assert_eq!(provider.calls(), 1);
+            assert_eq!(provider.calls(), 1 + usize::from(merge));
             store
                 .write(move |tx| {
                     let result = note("t", text).remember(tx, choice)?.unwrap();
@@ -1429,6 +1786,102 @@ mod tests {
                     Ok(())
                 })
                 .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn background_coverage_is_directional_and_never_replaces_a_parallel_activity() {
+        const FULL: &str = "我每个月给摄影社撰写三篇影评";
+        const SHORT: &str = "我每月都给摄影社写影评";
+        const OTHER: &str = "我每月给摄影社撰写三篇器材测评";
+        for (old, text, intent, review) in [
+            (FULL, SHORT, "same", Some(true)),
+            (FULL, SHORT, "same", Some(false)),
+            // Even if the proposal omits all numbers, a newly stated count
+            // must fail the local check before any semantic confirmation.
+            (SHORT, FULL, "same", None),
+            (FULL, OTHER, "same", Some(false)),
+            (FULL, OTHER, "update", Some(false)),
+        ] {
+            let (_dir, store) = super::super::database();
+            let id = store
+                .write(move |tx| {
+                    seed(tx)?;
+                    tx.execute(
+                        "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                        [],
+                    )?;
+                    Ok(note("t", old).apply(tx)?.unwrap())
+                })
+                .await
+                .unwrap();
+            let facts = json!({"facts":[{"text":text,"type":"event","tags":[],"quote":text,"sources":["s"]}]});
+            let mut proposal =
+                json!({"decision":intent,"target":1,"slot":"摄影社","evidence":text});
+            if intent == "same" {
+                proposal["values"] = if text == OTHER {
+                    json!(["三篇"])
+                } else {
+                    json!([])
+                };
+            } else {
+                proposal["reason"] = json!("explicit_change");
+            }
+            let merged = review == Some(true);
+            let provider = FakeProvider::with([
+                Script::answer(&facts.to_string()),
+                Script::answer(&proposal.to_string()),
+                Script::answer(&if intent == "update" {
+                    json!({"objects":["摄影社影评","摄影社器材测评"],"action":"","relation":"并行"})
+                } else {
+                    json!({"yes":review.unwrap_or(true)})
+                }.to_string()),
+            ]);
+            let count = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .extract(&[Source {
+                id: "s".into(),
+                text: text.into(),
+            }])
+            .await
+            .unwrap();
+            assert_eq!(count, 1);
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 2 + usize::from(review.is_some()));
+            if review.is_some() {
+                let body = requests[2].body(&Default::default());
+                let sent: Value = serde_json::from_str(
+                    body["messages"][1]["content"][0]["text"].as_str().unwrap(),
+                )
+                .unwrap();
+                assert_eq!(sent, json!({"old":old,"fact":text,"statement":text}));
+                if intent == "update" {
+                    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/memory_eval_real/extracted-update.request.json");
+                    let encoded = serde_json::to_string(&body).unwrap();
+                    if std::env::var_os("STUDYPAL_BLESS_GOLDEN").is_some() {
+                        std::fs::write(&fixture, &encoded).unwrap();
+                    }
+                    assert_eq!(encoded, std::fs::read_to_string(fixture).unwrap());
+                }
+            }
+            store
+                .read(|c| {
+                    let sources: String = c.query_row(
+                        "SELECT sources FROM memory_items
+                         WHERE id=? AND text=? AND status='active'",
+                        params![id, old],
+                        |r| r.get(0),
+                    )?;
+                    assert_eq!(sources, if merged { r#"["t","s"]"# } else { r#"["t"]"# });
+                    assert_eq!(matching_active(c, "project:p", text)?.is_some(), !merged);
+                    Ok(())
+                })
                 .unwrap();
         }
     }
@@ -1470,7 +1923,11 @@ mod tests {
             let provider = FakeProvider::with([
                 Script::answer(&facts.to_string()),
                 Script::answer(&answer.to_string()),
-                Script::answer(r#"{"yes":true}"#),
+                Script::answer(if statement == text {
+                    r#"{"objects":["论文标题","论文标题"],"action":"","relation":"单值变更"}"#
+                } else {
+                    r#"{"yes":true}"#
+                }),
             ]);
             let changed = writer(
                 &store,
@@ -1485,7 +1942,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(changed, n);
-            assert_eq!(provider.calls(), if statement == text { 3 } else { 2 });
+            assert_eq!(provider.calls(), if statement == other { 2 } else { 3 });
             store
                 .read(|c| {
                     let current: String = c.query_row(

@@ -129,7 +129,10 @@ fn items(active: &Active) -> Result<Vec<Value>> {
 async fn explicit(provider: &dyn Provider, selection: &Selection, t: &Turn) -> Result<Value> {
     let (_dir, active) = isolated().await?;
     seed(&active, &t.project, &[]).await?;
-    explicit_in(provider, selection, t, &active).await
+    let trace = pairs::Trace::new(provider);
+    let mut reply = explicit_in(&trace, selection, t, &active).await?;
+    reply["trace"] = json!(trace.take());
+    Ok(reply)
 }
 
 async fn explicit_in(
@@ -567,23 +570,37 @@ async fn remember_repeat_request_reports_existing_id() -> Result<()> {
             "remember",
             r#"{"text":"我的目标是期末数学考到120分以上"}"#,
         ),
-        Script::answer(r#"{"sentences":[{"display":"已经记着了。","speech":"已经记着了。"}]}"#),
+        Script::answer(r#"{"sentences":[{"display":"等于四。","speech":"等于四。"}]}"#),
     ]);
     let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
-    let sample = cases()
+    let mut sample = cases()
         .into_iter()
         .find(|t| t.user == "请记住：我的目标是期末数学考到 120 分以上")
         .unwrap();
+    // A standalone save now finishes locally. A mixed turn still requires
+    // a follow-up and may receive another call for the same fact.
+    sample.user.push_str("。另外，二加二等于多少？");
     let row = explicit(&provider, &selection, &sample).await?;
     assert_eq!(row["completed"], true);
     assert_eq!(row["items"].as_array().unwrap().len(), 1);
     let id = row["items"][0]["id"].as_str().unwrap();
+    let events = row["events"].as_array().unwrap();
+    assert_eq!(events.len(), 6);
+    assert_eq!(
+        events[2]["text"],
+        "已保存「我的目标是期末数学考到 120 分以上」。"
+    );
+    // A second exact call on the same source gets the original id. It
+    // cannot produce a second receipt or silence the remaining answer.
+    assert_eq!(events[4]["item"], id);
+    assert_eq!(row["items"][0]["sources"].as_array().unwrap().len(), 1);
+    assert!(events[5]["text"].as_str().unwrap().contains("等于四"));
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
     let body = requests[2].body(&selection.wire);
     assert_eq!(
         body["messages"].as_array().unwrap().last().unwrap()["content"],
-        format!("这条之前已经记着了，没有重复保存。编号：{id}")
+        format!("本轮已确认该记录，请勿重复确认，只回答剩余问题。编号：{id}")
     );
     let encoded = serde_json::to_string(&body)?.replace(id, "synthetic-memory-id");
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

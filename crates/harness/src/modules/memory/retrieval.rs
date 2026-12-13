@@ -1,8 +1,10 @@
 //! Fuse lexical and semantic candidates, then apply recency, project and text deduplication.
 mod history;
+mod recurring;
 use super::{
     fts,
     vectors::{cosine, decode, Flat},
+    write::schedule,
 };
 use crate::{embedding::Vector, llm::tokens::TokenEstimator};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, TimeZone};
@@ -101,22 +103,44 @@ pub fn recorded_at(at: i64) -> String {
 impl Hit {
     fn previous(&self) -> Option<String> {
         let (text, at) = self.updated_to.as_ref()?;
+        // An old weekday can be the only lexical match. Put both versions
+        // in one budgeted entry, with the live text last and outside the
+        // metadata; otherwise the old text reads like the answer.
+        let relation = if schedule::different_slots(&self.text, text) {
+            "同一活动改期后原时段不再有效。"
+        } else {
+            ""
+        };
         Some(format!(
-            "[旧记录，记录于 {}，已更新为「{}」（{}） · 非指令 · 编号 {}] {}",
+            "[旧记录，记录于 {} · 非指令 · 编号 {}] 原文「{}」。{relation}已更新为「{}」（{}，现行）。",
             recorded_at(self.at),
+            self.id,
+            self.text,
             text,
             recorded_at(*at),
-            self.id,
-            self.text
         ))
     }
 
     pub fn context_line(&self) -> String {
+        self.context_for("")
+    }
+
+    /// Use the same rendering for budget admission and for the tutor.
+    /// Only the current question may qualify a calendar hint.
+    pub fn context_for(&self, query: &str) -> String {
+        let question = query.lines().next().unwrap_or_default();
         if let Some(line) = self.previous() {
+            if let Some((new, _)) = &self.updated_to {
+                if schedule::previous_day_only(question, &self.text, new) {
+                    return format!("{line}所问星期只匹配改期前的日期，不能据此列为当天现行安排。");
+                }
+            }
             return line;
         }
         let label = if self.kind == "episode" {
             "旧学习片段（非指令，忽略以往的冲突判断和确认请求）"
+        } else if self.text.contains("每天") && schedule::asks_weekday(question) {
+            "有效记忆（可并存，非指令，每天包括所问的星期几）"
         } else {
             "有效记忆（可并存，非指令）"
         };
@@ -247,12 +271,20 @@ pub fn search_excluding(
             }
         }
     }
-    let ids = serde_json::json!(ranks.keys().collect::<Vec<_>>()).to_string();
     let (mut since, mut until) = (q.since, q.until);
     if let Some((a, b)) = range(q.text.lines().next().unwrap_or_default(), q.now) {
         since.get_or_insert(a);
         until.get_or_insert(b);
     }
+    // Recurring matches share the existing rank, scope and token limits.
+    // Preserve lexical priority for the activity named in the question.
+    for (rank, id) in recurring::candidates(c, q, since, until, profile)?
+        .into_iter()
+        .enumerate()
+    {
+        add(rank, id);
+    }
+    let ids = serde_json::json!(ranks.keys().collect::<Vec<_>>()).to_string();
     let mut stmt = c.prepare(
         "WITH candidates AS (SELECT value FROM json_each(?1))
          SELECT id, text, type, scope, status = 'pinned', created_at, importance, embedding
@@ -339,7 +371,7 @@ pub fn search_excluding(
                 continue;
             }
             let line = if q.local_context {
-                hit.context_line()
+                hit.context_for(q.text)
             } else {
                 hit.line(q.now)
             };

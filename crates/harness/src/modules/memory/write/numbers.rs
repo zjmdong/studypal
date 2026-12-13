@@ -145,6 +145,58 @@ pub(super) fn preserves(old: &str, new: &str, values: &[String]) -> bool {
         })
 }
 
+/// A deferred proposal may list a quantity from the student's statement
+/// that was lost or converted while summarizing. In that case check both
+/// texts independently against the old row. Never treat the list alone
+/// as evidence, nor bypass the subsequent identity check.
+pub(super) fn preserves_extracted(
+    old: &str,
+    fact: &str,
+    statement: &str,
+    values: &[String],
+) -> bool {
+    if preserves(old, fact, values) {
+        // An empty declaration must not hide a new quantity omitted from fact.
+        return preserves(old, statement, &[]);
+    }
+    !values.is_empty()
+        && values
+            .iter()
+            .all(|v| numerals(v).next().is_some() && quoted_text(statement, v).is_some())
+        && preserves(old, fact, &[])
+        && preserves(old, statement, values)
+}
+
+#[test]
+fn omitted_quantities_need_support_in_both_the_statement_and_old_row() {
+    let old = "毕业作品做1个花盆";
+    let fact = "毕业作品做花盆";
+    let original = "我选定的毕业作品是花盆，做一个。";
+    let values = ["一个".to_owned()];
+    assert!(preserves_extracted(old, fact, original, &values));
+    assert!(!preserves_extracted(old, fact, fact, &values));
+    assert!(!preserves_extracted(old, "做两个花盆", original, &values));
+    assert!(!preserves_extracted(
+        old,
+        fact,
+        "做两个花盆",
+        &["两个".to_owned()]
+    ));
+    assert!(!preserves_extracted(old, fact, "做两个花盆", &[]));
+    assert!(!preserves_extracted(
+        old,
+        fact,
+        "做一个还要另做两套",
+        &values
+    ));
+    assert!(preserves_extracted(
+        "练字半小时",
+        "练字30分钟",
+        "练字半个小时",
+        &["半个小时".to_owned()]
+    ));
+}
+
 // The exact-text shortcut has no model evidence. Compare *all* boundaries
 // in order: punctuation folding must not turn "2、3" into "23".
 pub(super) fn agree(a: &str, b: &str) -> bool {
