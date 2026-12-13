@@ -616,6 +616,7 @@ impl Writer<'_> {
                     "已确定的作品名称、选题、职责或安排也属于持久事实。指称当前作品或本次活动不等于临时操作，需保留具体对象、数值和最新决定。",
                     "保留具体的未来目标（含目标分数）和计划变更。仅提到有目标、只问离目标还差多少、没说目标内容时不记。",
                     "学生更改安排、方法或选择时，把事项和改后的具体内容一起完整保留为一条。不要把引入话题的半句单独当作事实。",
+                    "新增并存活动时只写新增的独立事项，带上所属范围和适用时间。不要把原有活动当成新增活动的定语、所属单位或另一个名字，也不要只写某计划照旧。",
                     "text 简洁表述核心事实，保留所有适用时段、次数和数量。数字沿用原文，不翻译、不补注释。quote 不改写。",
                     "已取得的分数不写入正文或标签。成绩与目标同句时，只摘录明确的未来目标，分数保留学生写法。跳过临时任务和当前练习的延期。",
                     "只用本批 turns，sources 只能填支持该事实的本轮 id，quote 必须逐字引用，不能编造或拼接。",
@@ -1092,7 +1093,7 @@ mod tests {
     const OLD: &str = "期末数学目标 110 分";
     const NEW: &str = "期末数学目标 120 分";
     const UPDATE: &str = r#"{"decision":"update","target":1,"slot":"期末数学目标","evidence":"目标１２０分","reason":"single_value"}"#;
-    const CONFIRM: &str = r#"{"yes":true,"name":"期末数学的目标"}"#;
+    const CONFIRM: &str = r#"{"yes":true}"#;
     const SAME: &str = r#"{"decision":"same","values":["110分"],"target":1,"slot":"数学目标","evidence":"期末数学目标"}"#;
 
     async fn prior(store: &Store) -> String {
@@ -1217,11 +1218,9 @@ mod tests {
         use crate::llm::ErrorCode;
         for review in [
             Script::answer(r#"{"yes":false}"#),
-            Script::answer(r#"{"yes":true,"name":"英语期末"}"#),
-            Script::answer(r#"{"yes":true,"name":"的"}"#),
-            Script::answer(r#"{"yes":true,"name":"数学120"}"#),
-            Script::answer(r#"{"yes":true}"#),
-            Script::answer(r#"{"yes":"true","name":"数学"}"#),
+            Script::answer(r#"{"yes":true,"extra":false}"#),
+            Script::answer(r#"{}"#),
+            Script::answer(r#"{"yes":"true"}"#),
             Script::answer("bad json"),
             Script::refuse(ErrorCode::Timeout, "timeout"),
         ] {
@@ -1339,7 +1338,7 @@ mod tests {
             let provider = FakeProvider::with([
                 Script::answer(&facts.to_string()),
                 Script::answer(&answer.to_string()),
-                Script::answer(r#"{"yes":true,"name":"社会学论文"}"#),
+                Script::answer(r#"{"yes":true}"#),
             ]);
             let changed = writer(
                 &store,

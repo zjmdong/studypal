@@ -330,12 +330,15 @@ impl AgentLoop<'_> {
             if !calls.is_empty() {
                 messages.push(assistant);
                 let ctx = state.tool_context(self.results.clone());
-                let results = self.tools(&ctx, &calls, &next, state).await;
-                ran_tools = true;
+                let (results, complete) = self.tools(&ctx, &calls, &next, state).await;
                 for message in results {
                     self.history.record(&message);
                     messages.push(message);
                 }
+                if complete && !ran_tools && !state.cancel.is_cancelled() {
+                    return Ok(());
+                }
+                ran_tools = true;
             } else if let Message::Assistant {
                 content: Some(_), ..
             } = &assistant
@@ -492,7 +495,8 @@ impl AgentLoop<'_> {
         calls: &[ToolCall],
         request: &ChatRequest,
         state: &mut RunningTurn<'_>,
-    ) -> Vec<Message> {
+    ) -> (Vec<Message>, bool) {
+        let mut complete = false;
         let deadline = state.deadline;
         let executor = self.executor;
         let read = |call: &ToolCall| {
@@ -518,6 +522,22 @@ impl AgentLoop<'_> {
                 if result.is_ok() && call.name == crate::registry::read_aloud::NAME {
                     state.progress.can_retry_format = false;
                 }
+                // The executor has emitted ToolFinished. A receipt follows it
+                // via the same caption and speech path as the rest of the answer.
+                if result.is_ok() && !state.cancel.is_cancelled() {
+                    if let Some(receipt) = result.receipt {
+                        complete = receipt.complete
+                            && calls.len() == 1
+                            && executor.first == Some(call.name.as_str());
+                        emit_lines(
+                            state,
+                            &mut vec![Line {
+                                speech: receipt.text.clone(),
+                                display: receipt.text,
+                            }],
+                        );
+                    }
+                }
                 if !result.images.is_empty() {
                     pictures.push(crate::llm::Part::Text(result.content.clone()));
                     pictures.extend(result.images.into_iter().map(crate::llm::Part::Image));
@@ -532,7 +552,7 @@ impl AgentLoop<'_> {
         if !pictures.is_empty() {
             messages.push(Message::User(Content::Parts(pictures)));
         }
-        messages
+        (messages, complete)
     }
 }
 

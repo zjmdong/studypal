@@ -154,6 +154,16 @@ impl ToolError {
     }
 }
 
+/// A local confirmation shown and spoken after a successful call.
+/// Kept out of the tool response sent to the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolReceipt {
+    pub text: String,
+    /// The receipt answers the entire request. Only honored for a sole,
+    /// explicitly requested first tool.
+    pub complete: bool,
+}
+
 /// What a tool call produced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolResult {
@@ -163,6 +173,7 @@ pub struct ToolResult {
     pub images: Vec<String>,
     /// For the student, beside the answer.
     pub card: Option<Card>,
+    pub receipt: Option<ToolReceipt>,
     /// Pass to [`Executor::undo`](super::executor::Executor::undo) to reverse a write.
     pub undo_token: Option<String>,
     pub error: Option<ToolError>,

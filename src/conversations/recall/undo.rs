@@ -186,23 +186,23 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_replacement_and_undo_restore_one_searchable_goal() {
-        let (_dir, active, ctx, old, new) = save_pair(
-            NEW,
-            Script::answer(REPLACE),
-            Some(r#"{"yes":true,"name":"期末数学"}"#),
-        )
-        .await;
+        let (_dir, active, ctx, old, new) =
+            save_pair(NEW, Script::answer(REPLACE), Some(r#"{"yes":true}"#)).await;
         let tools = recall::tools(&active, "");
         assert_eq!(current(&active), [NEW]);
         let args = json!({"query":"数学目标"});
         let before = tools[0].call(&ctx, args.clone()).await.content;
-        assert!(before.contains(NEW) && !before.contains(OLD));
+        // One live board goal, plus a labelled prior version for this query.
+        let (live, history) = before.split_once("[旧记录，").expect("matching prior goal");
+        assert!(live.contains(NEW) && !live.contains(OLD));
+        assert!(history.contains(OLD) && history.contains(&format!("已更新为「{NEW}」")));
         tools[1].undo(&ctx, &new).await.unwrap();
         assert!(tools[1].undo(&ctx, &new).await.is_err());
         assert!(tools[1].undo(&ctx, &old).await.is_err());
         assert_eq!(current(&active), [OLD]);
         let after = tools[0].call(&ctx, args).await.content;
         assert!(after.contains(OLD) && !after.contains(NEW));
+        assert!(!after.contains("[旧记录，"));
     }
 
     #[tokio::test]

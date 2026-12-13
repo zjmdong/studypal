@@ -76,7 +76,17 @@ impl Tool for TestTool {
             .lock()
             .unwrap()
             .push(format!("end {}", ctx.call_id));
-        ToolResult::ok(format!("result {}", ctx.call_id))
+        let mut result = ToolResult::ok(format!("result {}", ctx.call_id));
+        if let Some(op @ ("receipt" | "partial" | "denied")) = args["op"].as_str() {
+            if op == "denied" {
+                result = ToolResult::error(ToolError::Denied("denied".into()));
+            }
+            result.receipt = Some(ToolReceipt {
+                text: format!("local {}", ctx.call_id),
+                complete: op != "partial",
+            });
+        }
+        result
     }
 }
 
@@ -195,6 +205,60 @@ impl Case {
             1
         );
         elapsed
+    }
+}
+
+#[tokio::test]
+async fn only_a_complete_first_receipt_can_finish_a_turn() {
+    let call = |op: &str| Script::call("a", "write", &json!({"op":op}).to_string());
+    let pair = Script::new()
+        .tool_call(0, "a", "write", &[r#"{"op":"receipt"}"#])
+        .tool_call(1, "b", "write", &[r#"{"op":"receipt"}"#])
+        .done(FinishReason::ToolCalls);
+    for (script, direct, expected) in [
+        (call("receipt"), true, vec!["local a"]),
+        (call("receipt"), false, vec!["local a", "answer"]),
+        (call("partial"), true, vec!["local a", "answer"]),
+        (call("denied"), true, vec!["answer"]),
+        (pair, true, vec!["local a", "local b", "answer"]),
+    ] {
+        let mut c = Case::new([
+            script,
+            Script::answer(r#"{"sentences":[{"display":"answer","speech":"answer"}]}"#),
+        ]);
+        c.sentences = true;
+        c.choices = &[ToolChoice::Auto, ToolChoice::Required];
+        if direct {
+            c.executor.require_first("write");
+        }
+        c.run(TurnStatus::Completed).await;
+        let events = c.events.0.lock().unwrap();
+        let spoken: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::Sentence { display, speech } => {
+                    assert_eq!(display, speech);
+                    Some(display.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(spoken, expected);
+        assert_eq!(
+            c.fake.calls(),
+            if expected.ends_with(&["answer"]) {
+                2
+            } else {
+                1
+            }
+        );
+        assert!(c
+            .fake
+            .requests()
+            .iter()
+            .all(|r| r.messages.iter().all(
+                |m| !matches!(m, Message::Tool { content, .. } if content.contains("local "))
+            )));
     }
 }
 

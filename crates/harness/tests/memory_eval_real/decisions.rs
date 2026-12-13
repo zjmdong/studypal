@@ -453,3 +453,88 @@ async fn ordinary_memory_latency() -> Result<()> {
     }
     Ok(())
 }
+
+// Stress the read path even if a particular model run has no mistaken
+// replacements. Force the same wrong link in the two PUBLIC sets only.
+// Do not count these synthetic writes as model decisions.
+#[tokio::test]
+#[ignore = "paid old-item recovery stress test; set STUDYPAL_RECOVERY_RESULTS"]
+async fn memory_recovery_deepseek() -> Result<()> {
+    use studypal_harness::modules::memory::write::{Change, Fact};
+    let ev = live_evaluation("STUDYPAL_RECOVERY_RESULTS")?;
+    let questions: Vec<FollowUp> = serde_json::from_str(include_str!("old_questions.json"))?;
+    let mut cases: Vec<Case> = serde_json::from_str(include_str!("holdout.json"))?;
+    cases.extend(serde_json::from_str::<Vec<Case>>(include_str!(
+        "holdout_v2.json"
+    ))?);
+    let (ev, questions, cases) = (&ev, &questions, &cases);
+    let run = |round| async move {
+        for (i, case) in cases
+            .iter()
+            .filter(|c| c.category == "unrelated")
+            .enumerate()
+        {
+            let ask = questions
+                .iter()
+                .find(|q| q.id == case.id)
+                .and_then(|q| q.decoy_ask.as_ref())
+                .context("missing decoy question")?;
+            let (_dir, mut active) = isolated().await?;
+            arrange(&active, case, i).await?;
+            fresh(&mut active).await?;
+            let source = current_source(&active).await?;
+            let decoy = case.decoy.clone();
+            let text = without_request(&case.new).to_owned();
+            let old = active
+                .store
+                .write(move |tx| {
+                    let id: String =
+                        tx.query_row("SELECT id FROM memory_items WHERE text=?", [&decoy], |r| {
+                            r.get(0)
+                        })?;
+                    let change = Change {
+                        fact: Fact {
+                            text: text.clone(),
+                            quote: text,
+                            kind: "note".into(),
+                            sources: vec![source],
+                            tags: vec![],
+                        },
+                        scope: "project:study".into(),
+                        op: "SUPERSEDE".into(),
+                        target: Some((id.clone(), decoy)),
+                        embedding: None,
+                    };
+                    Ok((id, change.apply(tx)?))
+                })
+                .await?;
+            ensure!(old.1.is_some());
+            let model = super::super::current().context("missing E5")?;
+            let (store, index) = (active.store.clone(), active.vectors.clone());
+            tokio::task::spawn_blocking(move || vectors::rebuild(&store, &index, model)).await??;
+            fresh(&mut active).await?;
+            let turn = Turn {
+                id: new_id(),
+                user: ask.clone(),
+                project: "study".into(),
+                week: 1,
+                explicit: false,
+            };
+            let meter = Meter {
+                provider: &ev.provider,
+                calls: Default::default(),
+            };
+            let reply = explicit_in(&meter, &ev.selection, &turn, &active).await?;
+            let mut calls = vec![];
+            meter.collect("recovery", &mut calls);
+            ev.record(round,"forced_recovery",json!({
+                "case":case.id, "old":old.0, "successor":old.1, "prior":case.decoy, "new":case.new,
+                "ask":ask, "reply":reply, "calls":calls
+            }))?;
+        }
+        Ok(())
+    };
+    stream::iter((1..=3).map(Ok))
+        .try_for_each_concurrent(3, run)
+        .await
+}

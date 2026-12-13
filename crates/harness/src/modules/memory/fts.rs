@@ -6,12 +6,6 @@ use std::sync::LazyLock;
 
 static SEGMENT: LazyLock<Jieba> = LazyLock::new(Jieba::new);
 
-/// Non-overlapping literals for checking an extracted name. Do not expand
-/// search synonyms, assign parts of speech or drop short words here.
-pub(super) fn segments(text: &str) -> impl Iterator<Item = &str> {
-    SEGMENT.cut(text, true).into_iter().map(|t| t.word)
-}
-
 static MATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[a-z0-9]+(?:\s*[\^*/+=−-]\s*[a-z0-9]+)+").unwrap());
 
