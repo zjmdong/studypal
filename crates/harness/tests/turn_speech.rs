@@ -186,7 +186,7 @@ async fn disabled_speech_publishes_each_caption_as_soon_as_it_is_parsed() {
         assert_eq!(report.status, TurnStatus::Completed);
         let events = case.log.events.lock().unwrap();
         assert!(matches!(events.as_slice(), [
-            TurnEvent::Started{..}, TurnEvent::Text{..}, TurnEvent::Sentence{display:first,..},
+            TurnEvent::Started{..}, TurnEvent::Context{..}, TurnEvent::Text{..}, TurnEvent::Sentence{display:first,..},
             TurnEvent::Text{..}, TurnEvent::Sentence{display:second,..}, TurnEvent::Usage{..}, TurnEvent::Finished{..}
         ] if first == "First." && second == "Second."));
     }

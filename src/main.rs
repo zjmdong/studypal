@@ -6,6 +6,7 @@ mod conversations;
 mod credentials;
 mod developer_panel;
 mod diagnostics;
+mod embedding;
 mod options;
 #[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
@@ -59,6 +60,12 @@ fn main() {
     let builder = tauri::Builder::default();
     let init_store = |app: &mut tauri::App| {
         app.manage(conversations::Database::open(app.path().app_data_dir()));
+        app.manage(embedding::Downloads::default());
+        tauri::async_runtime::spawn(conversations::storage::startup(app.handle().clone()));
+        let handle = app.handle().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = embedding::sync(&handle, false).await;
+        });
         Ok(())
     };
     let builder = builder.setup(init_store);
@@ -98,6 +105,38 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            embedding::prepare_memory_model,
+            embedding::memory_model_state,
+            conversations::jobs::memory_finish,
+            conversations::projects::projects_list,
+            conversations::projects::project_create,
+            conversations::projects::project_rename,
+            conversations::projects::project_archive,
+            conversations::projects::conversation_move,
+            conversations::files::list_files,
+            conversations::files::open_file,
+            conversations::files::file_thumbnail,
+            conversations::files::delete_file,
+            conversations::files::delete_files,
+            conversations::files::open_in_system,
+            conversations::files::camera_sessions,
+            conversations::storage::storage_stats,
+            conversations::storage::storage_check,
+            conversations::storage::set_storage_limit,
+            conversations::storage::storage_plan,
+            conversations::storage::storage_clean,
+            conversations::memory_stats::memory_stats,
+            conversations::memory_stats::memory_points,
+            conversations::board::memory_list,
+            conversations::board::memory_update,
+            conversations::board::memory_pin,
+            conversations::board::memory_delete,
+            conversations::board::memory_enabled,
+            conversations::board::set_memory_enabled,
+            conversations::board::memory_clear,
+            conversations::board::memory_export,
+            conversations::board::memory_save,
+            conversations::board::memory_sources,
             conversations::stage_legacy_file,
             conversations::import_legacy_history,
             conversations::list_conversations,
@@ -106,6 +145,15 @@ fn main() {
             conversations::rename_conversation,
             conversations::delete_conversation,
             conversations::read_attachment,
+            conversations::stats::chat_models,
+            conversations::stats::conversation_context,
+            conversations::stats::conversation_usage,
+            conversations::stats::conversation_settings,
+            conversations::turn::turn_reasoning,
+            conversations::steps::turn_steps,
+            conversations::compact::progress::conversation_compactions,
+            conversations::turn::mute_thinking_warning,
+            conversations::turn::set_conversation_settings,
             updates::get_update_settings,
             updates::set_update_settings,
             updates::skip_update_version,
@@ -131,7 +179,7 @@ fn main() {
             chat::preview_instruction,
             chat::project_key,
             credentials::save_service_key,
-            chat::pdf_pages,
+            conversations::documents::prepare_pdf,
             chat::open_chat_link,
             chat::check_service,
             developer_panel::set_developer_mode,
@@ -164,7 +212,10 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 diag!("app", "quit");
                 app.state::<sensors::enrollment::Recordings>().stop();
-                tauri::async_runtime::block_on(app.state::<session::Sessions>().close());
+                tauri::async_runtime::block_on(async {
+                    app.state::<session::Sessions>().close().await;
+                    conversations::jobs::shutdown().await;
+                });
             }
         });
 }

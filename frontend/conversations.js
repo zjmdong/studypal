@@ -56,6 +56,22 @@ async function readChat(summary) {
   return chat;
 }
 
+// Take files that could not be stored out of a chat's messages.
+function leaveOut(chat, state, files) {
+  const gone = new Set(files.map(f => f.id));
+  const strip = message => {
+    if (message.attachments?.some(a => gone.has(a.id))) message.attachments = message.attachments.filter(a => !gone.has(a.id));
+  };
+  for (const row of state.dirty.values()) strip(row.message);
+  for (const message of chat.messages) {
+    if (!message.attachments?.some(a => gone.has(a.id))) continue;
+    strip(message);
+    messageKeys.get(message).json = JSON.stringify(message);
+    messageNodes.delete(message);
+  }
+  if (chat.id === current.id) renderMessages();
+}
+
 function saveChat(chat, live) {
   let state = chatWrites.get(chat);
   if (!state) {
@@ -77,14 +93,27 @@ function saveChat(chat, live) {
   return historyWork(async () => {
     const changes = [...state.dirty.values()];
     const files = changes.flatMap(c => (c.message.attachments || []).map(ref => fileMemory.get(ref.id)).filter(Boolean));
-    await invoke("save_conversation", { data: {
-      id: chat.id, title: chat.title, named: !!chat.named, updated: chat.updated,
-      live, create: !state.saved, changes, files,
-    } });
+    let refused = false;
+    try {
+      await invoke("save_conversation", { data: {
+        id: chat.id, title: chat.title, named: !!chat.named, updated: chat.updated,
+        live, create: !state.saved, changes, files,
+        ...(!state.saved && chat.project_id && { project_id: chat.project_id }),
+      } });
+    } catch (err) {
+      if (err?.code !== "storage_full") throw err;
+      // The text is stored, and so are the photos of a running session. Drop only what the
+      // database did not take, so that a later save does not bring it back.
+      const rows = await invoke("read_conversation", { id: chat.id });
+      const kept = new Set(rows.flatMap(r => (r.message.attachments || []).map(a => a.id)));
+      leaveOut(chat, state, files.filter(f => !kept.has(f.id)));
+      refused = true;
+    }
     state.saved = true;
     for (const row of changes) {
       if (state.dirty.get(row.id) === row) state.dirty.delete(row.id);
     }
     for (const file of files) fileMemory.delete(file.id);
+    if (refused) space.refused();
   });
 }

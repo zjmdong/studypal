@@ -14,7 +14,12 @@ extern "C" {
     fn sp_read(camera: *mut c_void, width: *mut i32, height: *mut i32) -> *mut u8;
     fn sp_close(camera: *mut c_void);
     fn sp_free(ptr: *mut c_void);
-    pub(super) fn sp_pdf(data: *const u8, len: usize) -> *mut c_char;
+    pub(super) fn sp_pdf(
+        data: *const u8,
+        len: usize,
+        pages: *const u32,
+        count: usize,
+    ) -> *mut c_char;
 }
 
 pub fn contents() -> Option<PathBuf> {

@@ -16,7 +16,7 @@ use studypal_harness::registry::module::{module_migrations, Module, ModuleRegist
 use studypal_harness::store::{
     new_id, now_ms, Migration, Result as DbResult, Store, StoreError, CORE_MIGRATIONS,
 };
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
 use tempfile::TempDir;
 
 const MIGRATION: Migration = Migration {
@@ -34,10 +34,32 @@ const MIGRATION: Migration = Migration {
     CREATE UNIQUE INDEX attachment_client_id ON attachments(turn_id,client_id);",
 };
 
-pub struct Database(Shared<BoxFuture<'static, Cmd<HistoryDb>>>);
+pub mod board;
+pub mod compact;
+mod context;
+pub mod documents;
+pub mod files;
+pub mod jobs;
+mod legacy;
+pub mod memory_stats;
+pub mod projects;
+#[cfg(test)]
+mod quota_tests;
+pub mod recall;
+mod removal;
+pub mod stats;
+pub mod steps;
+pub mod storage;
+pub mod turn;
+pub struct Database {
+    opening: Shared<BoxFuture<'static, Cmd<HistoryDb>>>,
+}
 
 #[derive(Clone)]
 struct HistoryDb {
+    storage: Arc<storage::Tracker>,
+    projection: Arc<memory_stats::Cache>,
+    vectors: modules::memory::vectors::Index,
     store: Store,
     files: PathBuf,
     staging: Arc<TempDir>,
@@ -82,26 +104,57 @@ const UNAVAILABLE: &str = "无法打开对话数据库，本次对话仍可查�
 const STORAGE_ERROR: &str = "对话存储失败，请重试。";
 type Cmd<T> = Result<T, String>;
 
+/// An error the page acts on. It compares `code`, which never changes, and words the
+/// message itself. `message` is for logs and may be reworded. Errors that are only shown
+/// stay plain strings.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum CommandError {
+    Coded {
+        code: &'static str,
+        message: &'static str,
+    },
+    Text(String),
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::Text(message)
+    }
+}
+
+impl From<&str> for CommandError {
+    fn from(message: &str) -> Self {
+        Self::Text(message.into())
+    }
+}
+
 impl Database {
     pub fn open(path: tauri::Result<PathBuf>) -> Self {
         let path = crate::test_mode::data_dir().map_or(path, Ok);
         let opening = tauri::async_runtime::spawn_blocking(move || {
             let path = path.map_err(|_| UNAVAILABLE.to_string())?;
-            HistoryDb::open(&path).map_err(|error| {
+            let db = HistoryDb::open(&path).map_err(|error| {
                 if let OpenError::Modules(reason) = &error {
                     crate::diag!("modules", "modules registration failed: {reason:#}");
                 }
                 error.message()
-            })
+            })?;
+            Ok(db)
         });
-        Self(
-            async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
+        Self {
+            opening: async move { opening.await.map_err(|_| UNAVAILABLE.to_string())? }
                 .boxed()
                 .shared(),
-        )
+        }
     }
+    pub async fn refresh(&self, model: Arc<crate::embedding::LocalModel>) -> Cmd<()> {
+        self.db().await?.refresh(model);
+        Ok(())
+    }
+
     async fn db(&self) -> Cmd<HistoryDb> {
-        self.0.clone().await
+        self.opening.clone().await
     }
 }
 
@@ -136,12 +189,26 @@ fn default_project(tx: &Transaction<'_>) -> DbResult<String> {
     Ok(id)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct FileData {
     id: String,
     name: String,
     text: String,
     images: Vec<String>,
+    #[serde(default)]
+    camera: bool,
+    /// A PDF that is indexed but not sent yet. Told to the page, never read back or stored.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pending_pdf: bool,
+    /// Which page of a PDF `images` shows. Told to the page, never read back or stored.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    preview: Option<PagePreview>,
+}
+
+#[derive(Clone, Serialize)]
+struct PagePreview {
+    page: u32,
+    total: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -151,7 +218,7 @@ pub struct Staged {
     token: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Change {
     id: String,
     anchor: String,
@@ -160,6 +227,8 @@ pub struct Change {
 
 #[derive(Deserialize)]
 pub struct Save {
+    #[serde(default, alias = "projectId")]
+    project_id: Option<String>,
     id: String,
     title: String,
     updated: i64,
@@ -175,6 +244,7 @@ pub struct Save {
 
 #[derive(Serialize, Deserialize)]
 pub struct Summary {
+    project_id: String,
     id: String,
     title: String,
     updated: i64,
@@ -204,12 +274,12 @@ fn file_path(dir: &Path, token: &str) -> DbResult<PathBuf> {
 // The managed files contain the original materialized attachment object, including
 // every PDF page's exact data URL. SQLite stores just its path and metadata.
 fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> DbResult<()> {
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachments WHERE turn_id=? AND client_id=?)",
-        params![turn, file.id],
-        |r| r.get(0),
-    )?;
-    if exists {
+    if tx.execute(
+        "UPDATE attachments SET last_used_at=max(last_used_at+1,?)
+         WHERE turn_id=? AND client_id=?",
+        params![now_ms(), turn, file.id],
+    )? != 0
+    {
         return Ok(());
     }
     let id = new_id();
@@ -226,8 +296,25 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
         .and_then(|s| s.split_once(';'))
         .map(|(m, _)| m)
         .unwrap_or("text/plain");
-    tx.execute("INSERT INTO attachments(id,turn_id,kind,mime,path,description,client_id) VALUES(?1,?2,'desktop_file',?3,?4,?5,?6)",
-        params![id,turn,mime,path.file_name().unwrap().to_str(),file.name,file.id])?;
+    let bytes = output.get_ref().metadata()?.len() as i64;
+    let origin = if file.camera { "camera" } else { "upload" };
+    tx.execute(
+        "INSERT INTO attachments(
+             id,turn_id,kind,mime,path,description,client_id,origin,disk_bytes,last_used_at
+         )
+         SELECT ?1,id,'desktop_file',?3,?4,?5,?6,?7,?8,started_at
+         FROM turns WHERE id=?2",
+        params![
+            id,
+            turn,
+            mime,
+            path.file_name().unwrap().to_str(),
+            file.name,
+            file.id,
+            origin,
+            bytes
+        ],
+    )?;
     Ok(())
 }
 
@@ -235,8 +322,12 @@ fn save_file(tx: &Transaction<'_>, dir: &Path, turn: &str, file: &FileData) -> D
 // a file and committing its row, or between deleting a row and unlinking the file,
 // therefore leaves only recoverable, unreferenced files.
 fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
-    tx.execute("DELETE FROM attachments WHERE 0", [])?; // Reserve the writer across processes before enumerating files.
-    let mut q = tx.prepare("SELECT path FROM attachments WHERE kind='desktop_file'")?;
+    // Reserve the writer across processes before enumerating files.
+    tx.execute("DELETE FROM attachments WHERE 0", [])?;
+    let mut q = tx.prepare(
+        "SELECT path FROM attachments WHERE kind IN ('desktop_file','pdf')
+        UNION ALL SELECT 'history-'||id||'.pdf' FROM attachments WHERE kind='pdf'",
+    )?;
     let keep = q
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<HashSet<_>>>()?;
@@ -244,9 +335,10 @@ fn sweep(tx: &Transaction<'_>, dir: &Path) -> DbResult<()> {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+        files::reap_preview(&entry, name);
         if name
             .strip_prefix("history-")
-            .and_then(|s| s.strip_suffix(".json"))
+            .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pdf")))
             .and_then(|s| uuid::Uuid::parse_str(s).ok())
             .is_some()
             && !keep.contains(name)
@@ -271,6 +363,18 @@ impl HistoryDb {
     ) -> Result<Self, OpenError> {
         let mut migrations = CORE_MIGRATIONS.to_vec();
         migrations.push(MIGRATION);
+        migrations.push(context::MIGRATION);
+        migrations.push(turn::MIGRATION);
+        migrations.push(stats::MIGRATION);
+        migrations.push(documents::MIGRATION);
+        migrations.push(compact::MIGRATION);
+        migrations.push(steps::MIGRATION);
+        migrations.push(storage::MIGRATION);
+        migrations.push(removal::MIGRATION);
+        migrations.push(compact::NOTICE_MIGRATION);
+        migrations.push(stats::BACKGROUND);
+        migrations.push(legacy::MIGRATION);
+        migrations.push(legacy::TAIL_MIGRATION);
         migrations.extend(module_migrations(&modules, overrides).map_err(OpenError::Modules)?);
         let store = Store::open_with(dir.join("studypal.db"), &migrations)?;
         let registry = ModuleRegistry::with_store(store.clone(), modules, overrides)
@@ -280,9 +384,18 @@ impl HistoryDb {
         let clean = files.clone();
         store.write_blocking(move |tx| {
             default_project(tx)?;
+            legacy::repair(tx, &clean)?;
             sweep(tx, &clean)
         })?;
+        let vectors = if registry.modules().any(|m| m.id == "memory") {
+            store.read(|c| modules::memory::vectors::Flat::load(c, crate::embedding::VERSION))?
+        } else {
+            Default::default()
+        };
         Ok(Self {
+            storage: Default::default(),
+            projection: Default::default(),
+            vectors: Arc::new(std::sync::RwLock::new(vectors)),
             store,
             files,
             staging: Arc::new(tempfile::tempdir()?),
@@ -301,21 +414,32 @@ impl HistoryDb {
             .map_err(|_| STORAGE_ERROR.into())
     }
 
+    fn refresh(&self, model: Arc<crate::embedding::LocalModel>) {
+        let (store, index) = (self.store.clone(), self.vectors.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            if modules::memory::vectors::rebuild(&store, &index, model.as_ref()).is_err() {
+                crate::diag!("memory", "vector refresh deferred");
+            }
+        });
+    }
+
     async fn clean(&self) -> DbResult<()> {
         let dir = self.files.clone();
         self.store.write(move |tx| sweep(tx, &dir)).await
     }
 
-    async fn save(&self, data: Save) -> DbResult<()> {
+    async fn save(&self, data: Save) -> DbResult<bool> {
+        if !data.files.is_empty() {
+            storage::backfill(self).await.map_err(|_| invalid())?;
+        }
+        let staging = self.staging.clone();
         let dir = self.files.clone();
+        let tracker = self.storage.clone();
         let result = self
             .store
-            .write(move |tx| {
-                let project = default_project(tx)?;
-                write_chat(tx, &project, &dir, data)
-            })
+            .write(move |tx| storage::save(tx, &dir, staging.path(), &tracker, data))
             .await;
-        if result.is_err() {
+        if !matches!(result, Ok(false)) {
             self.clean().await?;
         }
         result
@@ -395,6 +519,7 @@ impl HistoryDb {
                         &project,
                         &dir,
                         Save {
+                            project_id: None,
                             id: chat.id,
                             title: chat.title,
                             named: chat.named,
@@ -446,9 +571,30 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         return Err(invalid());
     }
     if data.create {
-        tx.execute("INSERT INTO conversations(id,project_id,title,kind,capability,created_at,updated_at,client_id,named)
-            VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7) ON CONFLICT(client_id) DO NOTHING",
-            params![new_id(),project,data.title,if data.live {"live"} else {"text"},data.updated,data.id,data.named])?;
+        let project = data.project_id.as_deref().unwrap_or(project);
+        projects::available(tx, project)?;
+        tx.execute(
+            "INSERT INTO conversations(
+                 id,project_id,title,kind,capability,created_at,updated_at,client_id,named
+             )
+             VALUES(?1,?2,?3,?4,'tutor',?5,?5,?6,?7)
+             ON CONFLICT(client_id) DO NOTHING",
+            params![
+                new_id(),
+                project,
+                data.title,
+                if data.live { "live" } else { "text" },
+                data.updated,
+                data.id,
+                data.named
+            ],
+        )?;
+        tx.execute(
+            "UPDATE conversations
+             SET chat_settings=(SELECT value_json FROM settings_kv WHERE key='chat.last')
+             WHERE client_id=? AND chat_settings IS NULL",
+            [&data.id],
+        )?;
     }
     let chat: String = tx.query_row(
         "SELECT id FROM conversations WHERE client_id=?",
@@ -461,11 +607,11 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
         params![chat, data.title, data.live, data.updated],
     )?;
     let mut files: HashMap<_, _> = data.files.into_iter().map(|f| (f.id.clone(), f)).collect();
-    for c in data.changes {
+    for mut c in data.changes {
         if !valid_message(&c.message) || c.id.is_empty() || c.anchor.is_empty() {
             return Err(invalid());
         }
-        let role = c.message["role"].as_str().unwrap();
+
         tx.execute(
             "INSERT INTO turns(id,conversation_id,seq,started_at,capability,client_id)
             SELECT ?1,?2,coalesce(max(seq),0)+1,?3,'tutor',?4 FROM turns WHERE conversation_id=?2
@@ -477,18 +623,59 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
             params![chat, c.anchor],
             |r| r.get(0),
         )?;
-        tx.execute("INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
-            VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
-            params![new_id(),turn,role,c.message.to_string(),data.updated,c.id])?;
+        let redacted = removal::filter_late(tx, &turn, &mut c.message)?;
+        let role = c.message["role"].as_str().unwrap();
+        tx.execute(
+            "INSERT INTO display_messages(id,turn_id,role,content_json,created_at,client_id)
+             VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(turn_id,client_id) DO UPDATE SET content_json=excluded.content_json",
+            params![
+                new_id(),
+                turn,
+                role,
+                c.message.to_string(),
+                data.updated,
+                c.id
+            ],
+        )?;
+        if !redacted && matches!(role, "user" | "assistant") {
+            let content = serde_json::json!({
+                "text":removal::model_text(&c.message), "attachments":c.message["attachments"]
+            });
+            tx.execute(
+                "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
+                 VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(turn_id,seq) DO UPDATE SET
+                     content_json=json_patch(model_messages.content_json,excluded.content_json)
+                 WHERE excluded.role<>'assistant' OR NOT EXISTS (
+                     SELECT 1 FROM turns
+                     WHERE id=excluded.turn_id AND runtime_id IS NOT NULL
+                       AND length(json_extract(model_messages.content_json,'$.text')) >
+                           length(json_extract(excluded.content_json,'$.text'))
+                 )",
+                params![
+                    new_id(),
+                    turn,
+                    i32::from(role == "assistant"),
+                    role,
+                    content.to_string()
+                ],
+            )?;
+        }
         if role == "assistant" {
             tx.execute(
-                "UPDATE turns SET finished_at=?2,status='ok' WHERE id=?1",
+                "UPDATE turns SET finished_at=?2,status=coalesce(status,'ok')
+                 WHERE id=?1 AND runtime_id IS NULL",
                 params![turn, data.updated],
             )?;
         }
         if let Some(refs) = c.message["attachments"].as_array() {
-            for key in refs.iter().filter_map(|r| r["id"].as_str()) {
-                if let Some(file) = files.remove(key) {
+            for item in refs {
+                let Some(key) = item["id"].as_str() else {
+                    continue;
+                };
+                if let Some(mut file) = files.remove(key) {
+                    file.camera |= item["camera"] == true;
                     save_file(tx, dir, &turn, &file)?;
                 }
             }
@@ -552,13 +739,33 @@ pub async fn import_legacy_history(
 
 #[tauri::command]
 pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
-    db.db().await?.read(|conn|{
-        let mut q=conn.prepare("SELECT c.client_id,c.title,c.updated_at,c.named,EXISTS(SELECT 1 FROM turns t
-            JOIN display_messages m ON m.turn_id=t.id WHERE t.conversation_id=c.id AND m.role='user')
-            FROM conversations c WHERE c.client_id IS NOT NULL ORDER BY c.updated_at DESC,c.rowid")?;
-        let rows=q.query_map([],|r|Ok(Summary{id:r.get(0)?,title:r.get(1)?,updated:r.get(2)?,named:r.get(3)?,has_user:r.get(4)?}))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }).await
+    db.db()
+        .await?
+        .read(|conn| {
+            let mut q = conn.prepare(
+                "SELECT c.client_id,c.title,c.updated_at,c.named,
+                    EXISTS(
+                        SELECT 1 FROM turns t
+                        JOIN display_messages m ON m.turn_id=t.id
+                        WHERE t.conversation_id=c.id AND m.role='user'
+                    ),c.project_id
+             FROM conversations c
+             WHERE c.client_id IS NOT NULL
+             ORDER BY c.updated_at DESC,c.rowid",
+            )?;
+            let rows = q.query_map([], |r| {
+                Ok(Summary {
+                    project_id: r.get(5)?,
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    updated: r.get(2)?,
+                    named: r.get(3)?,
+                    has_user: r.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
 }
 
 #[tauri::command]
@@ -567,16 +774,27 @@ pub async fn read_conversation(db: State<'_, Database>, id: String) -> Cmd<Vec<R
 }
 
 fn read_rows(conn: &Connection, id: &str) -> DbResult<Vec<Row>> {
-    let mut q=conn.prepare("SELECT m.client_id,t.client_id,m.content_json FROM conversations c
-        JOIN turns t ON t.conversation_id=c.id JOIN display_messages m ON m.turn_id=t.id WHERE c.client_id=? ORDER BY t.seq,m.rowid")?;
+    let mut q = conn.prepare(
+        "SELECT m.client_id,t.client_id,m.content_json,
+                EXISTS(SELECT 1 FROM removed_attachments r WHERE r.turn_id=t.id)
+         FROM conversations c
+         JOIN turns t ON t.conversation_id=c.id
+         JOIN display_messages m ON m.turn_id=t.id
+         WHERE c.client_id=?
+         ORDER BY t.seq,m.rowid",
+    )?;
     let mut rows = q.query([id])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let json: String = r.get(2)?;
+        let mut message = serde_json::from_str(&json).map_err(|_| invalid())?;
+        if r.get(3)? {
+            removal::upgrade(&mut message);
+        }
         out.push(Row {
             id: r.get(0)?,
             anchor: r.get(1)?,
-            message: serde_json::from_str(&json).map_err(|_| invalid())?,
+            message,
         });
     }
     Ok(out)
@@ -587,15 +805,16 @@ pub async fn save_conversation(
     db: State<'_, Database>,
     window: WebviewWindow,
     data: Save,
-) -> Cmd<()> {
+) -> Result<(), CommandError> {
     let id = data.id.clone();
-    db.db()
-        .await?
-        .save(data)
-        .await
-        .map_err(|_| STORAGE_ERROR.to_string())?;
+    let data_db = db.db().await?;
+    let has_files = !data.files.is_empty();
+    let result = storage::save_result(&data_db, data).await;
+    if has_files {
+        data_db.report_space(window.app_handle()).await;
+    }
     notify(&window, &id, "save");
-    Ok(())
+    result
 }
 
 #[tauri::command]
@@ -607,10 +826,22 @@ pub async fn rename_conversation(
     updated: i64,
 ) -> Cmd<()> {
     let key = id.clone();
-    db.db().await?.store.write(move |tx|{
-        if tx.execute("UPDATE conversations SET title=?,named=1,updated_at=max(updated_at,?) WHERE client_id=?",params![title,updated,key])?==0{return Err(invalid())}
-        Ok(())
-    }).await.map_err(|_|STORAGE_ERROR.to_string())?;
+    db.db()
+        .await?
+        .store
+        .write(move |tx| {
+            if tx.execute(
+                "UPDATE conversations SET title=?,named=1,updated_at=max(updated_at,?)
+             WHERE client_id=?",
+                params![title, updated, key],
+            )? == 0
+            {
+                return Err(invalid());
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| STORAGE_ERROR.to_string())?;
     notify(&window, &id, "rename");
     Ok(())
 }
@@ -626,14 +857,23 @@ pub async fn delete_conversation(
         .delete(id.clone())
         .await
         .map_err(|_| STORAGE_ERROR.to_string())?;
+    db.db().await?.report_space(window.app_handle()).await;
     notify(&window, &id, "delete");
     Ok(())
 }
 
 fn load_file(conn: &Connection, dir: &Path, chat: &str, id: &str) -> DbResult<Option<FileData>> {
-    let file:Option<String>=conn.query_row("SELECT a.id FROM attachments a JOIN turns t ON a.turn_id=t.id
-        JOIN conversations c ON c.id=t.conversation_id WHERE c.client_id=? AND a.client_id=? AND a.kind='desktop_file' LIMIT 1",
-        params![chat,id],|r|r.get(0)).optional()?;
+    let file: Option<String> = conn
+        .query_row(
+            "SELECT a.id FROM attachments a
+         JOIN turns t ON a.turn_id=t.id
+         JOIN conversations c ON c.id=t.conversation_id
+         WHERE c.client_id=? AND a.client_id=? AND a.kind IN ('desktop_file','pdf')
+         LIMIT 1",
+            params![chat, id],
+            |r| r.get(0),
+        )
+        .optional()?;
     file.map(|id| {
         let file = fs::File::open(file_path(dir, &id)?)?;
         serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| invalid())
@@ -646,10 +886,26 @@ pub async fn read_attachment(
     db: State<'_, Database>,
     chat: String,
     id: String,
+    thumbnail: Option<bool>,
 ) -> Cmd<Option<FileData>> {
     let db = db.db().await?;
     let dir = db.files.clone();
-    db.read(move |conn| load_file(conn, &dir, &chat, &id)).await
+    let (owner, key) = (chat.clone(), id.clone());
+    let file = db
+        .read(move |conn| {
+            let mut file = load_file(conn, &dir, &chat, &id)?;
+            if let Some(f) = file.as_mut().filter(|_| thumbnail != Some(true)) {
+                documents::preview(conn, &dir, &chat, &id, f)?;
+            }
+            Ok(file)
+        })
+        .await?;
+    if file.is_some() && thumbnail != Some(true) {
+        storage::used_by(&db.store, owner, Some(key), None)
+            .await
+            .map_err(|_| STORAGE_ERROR)?;
+    }
+    Ok(file)
 }
 
 #[cfg(test)]

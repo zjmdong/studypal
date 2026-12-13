@@ -2,6 +2,8 @@
 //! goes to the internet.
 
 mod common;
+#[path = "common/turn.rs"]
+mod turn;
 
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -248,6 +250,90 @@ async fn sends_every_0_2_0_request_byte_for_byte() {
             .count();
         assert_eq!(studypal, 0, "BYOK sends no StudyPal headers");
     }
+}
+
+#[tokio::test]
+async fn incomplete_sentence_document_retries_once_and_bills_both_responses() {
+    use studypal_harness::{
+        agent::events::{Envelope, EventBus, EventSink, TurnEvent, TurnStatus},
+        channels::scene::Scene,
+        llm::{
+            catalog::{select_for_settings, ChatSettings},
+            tokens::TokenEstimator,
+        },
+        registry::executor::Executor,
+    };
+    #[derive(Default)]
+    struct Events(Mutex<Vec<TurnEvent>>);
+    impl EventSink for Events {
+        fn send(&self, e: &Envelope) {
+            self.0.lock().unwrap().push(e.event.clone());
+        }
+    }
+    // The SSE stream itself is complete. Only the document in the assistant
+    // message is broken. Include usage in a separate, later chunk.
+    let reply = |content: &str| {
+        let text =
+            serde_json::json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
+        let usage = serde_json::json!({"usage":{"prompt_tokens":15,"prompt_cache_hit_tokens":9,"completion_tokens":4}});
+        Reply::stream(format!("data: {text}\n\ndata: {usage}\n\ndata: [DONE]\n\n").into_bytes())
+    };
+    let server = Server::start(vec![
+        reply(r#"{"sentences":[{"display":"broken"#),
+        reply(turn::ANSWER),
+    ])
+    .await;
+    let cap = turn::capability();
+    let selection =
+        select_for_settings(&ChatSettings::default(), Purpose::Chat, cap.model).unwrap();
+    let log = Arc::new(Events::default());
+    let report = turn::runner(
+        &provider(&server, selection.wire),
+        &selection,
+        &Executor::new(),
+        &EventBus::new(64, vec![log.clone()]),
+        &TokenEstimator::default(),
+    )
+    .run(&cap, turn::input(&Scene::default()), Default::default())
+    .await;
+    let sent = server.seen();
+    let events = log.0.lock().unwrap();
+    let captions = events
+        .iter()
+        .filter_map(|e| match e {
+            TurnEvent::Sentence { display, speech } => Some((display.as_str(), speech.as_str())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let receipts = events
+        .iter()
+        .filter(|e| matches!(e, TurnEvent::RequestUsage { .. }))
+        .count();
+    println!(
+        "requests={} receipts={receipts} usage={:?} captions={captions:?}",
+        sent.len(),
+        report.usage
+    );
+    assert_eq!(report.status, TurnStatus::Completed);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].body, sent[1].body);
+    assert_eq!(captions, [("First.", "First."), ("Second.", "Second.")]);
+    assert!(!events.iter().any(|e| matches!(e, TurnEvent::Error { .. })));
+    assert_eq!(receipts, 2);
+    assert_eq!(
+        (
+            report.usage.input_tokens,
+            report.usage.cached_tokens,
+            report.usage.output_tokens
+        ),
+        (30, 18, 8)
+    );
+    assert_eq!(report.ledgers.len(), 2);
+    assert_eq!(report.ledgers[0].total(), report.ledgers[1].total());
+    assert_eq!(report.messages.len(), 1);
+    assert!(
+        matches!(&report.messages[0], Message::Assistant{content:Some(s),..} if s==turn::ANSWER)
+    );
 }
 
 #[tokio::test]
@@ -637,4 +723,133 @@ async fn works_as_a_provider() {
         calls.push(event.as_ref().unwrap());
     }
     assert_eq!(calls.finish().unwrap().len(), 2);
+}
+
+const STALL: Duration = Duration::from_millis(500);
+
+fn short_watchdog(server: &Server) -> ByokProvider {
+    let mut config = ByokConfig::new(&server.url, KEY, Wire::default());
+    assert_eq!(config.progress_timeout, Duration::from_secs(45));
+    config.progress_timeout = STALL;
+    ByokProvider::new(config).unwrap()
+}
+
+fn heartbeats() -> Reply {
+    let mut reply = Reply::stream(Vec::new());
+    let chunk = concat!(
+        ": keep-alive\n\n",
+        "data: {\"choices\":[{\"delta\":{}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\" \",\"reasoning_content\":\"\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\n\n",
+        "data: {\"usage\":{\"prompt_tokens\":17}}\n\n"
+    );
+    reply.chunks = vec![chunk.as_bytes().to_vec(); 12];
+    reply.pause = Duration::from_millis(100);
+    reply.chunks.push(b"data: [DONE]\n\n".to_vec());
+    reply
+}
+
+#[tokio::test]
+async fn heartbeats_and_usage_do_not_buy_more_time() {
+    let server = Server::start(vec![heartbeats()]).await;
+    let stream = short_watchdog(&server)
+        .start(simple_request(), CancellationToken::new())
+        .await
+        .unwrap();
+    let (mut events, timing) = drain(stream).await;
+    let error = events.pop().unwrap().unwrap_err();
+    assert_eq!(error.code.as_str(), "timeout");
+    assert!(error.code.user_message(Language::Chinese).contains("重试"));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Ok(StreamEvent::Usage(_)))));
+    assert!(events
+        .iter()
+        .all(|e| matches!(e, Ok(StreamEvent::Usage(_) | StreamEvent::Text(_)))));
+    assert_eq!(timing.first_token, None);
+    assert!(timing.total.unwrap() >= STALL);
+    assert_eq!(timing.attempts, 1);
+}
+
+#[tokio::test]
+async fn a_partial_answer_can_still_stall() {
+    let mut reply = heartbeats();
+    reply.chunks[2] = b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n".to_vec();
+    let server = Server::start(vec![reply]).await;
+    let stream = short_watchdog(&server)
+        .start(simple_request(), CancellationToken::new())
+        .await
+        .unwrap();
+    let (events, timing) = drain(stream).await;
+    assert_eq!(
+        events.last().unwrap().as_ref().unwrap_err().code,
+        ErrorCode::Timeout
+    );
+    assert!(timing.total.unwrap() >= timing.first_token.unwrap() + STALL);
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[tokio::test]
+async fn reasoning_text_and_tool_fragments_each_extend_the_wait() {
+    let mut reply = Reply::stream(Vec::new());
+    reply.pause = Duration::from_millis(100);
+    for delta in [
+        r#"{"reasoning_content":"thinking"}"#,
+        r#"{"content":"text"}"#,
+        r#"{"tool_calls":[{"index":0,"function":{"arguments":"x"}}]}"#,
+    ] {
+        let chunk = format!("data: {{\"choices\":[{{\"delta\":{delta}}}]}}\n\n");
+        reply.chunks.extend(vec![chunk.into_bytes(); 7]);
+    }
+    reply.chunks.push(b"data: [DONE]\n\n".to_vec());
+    let server = Server::start(vec![reply]).await;
+    let mut request = simple_request();
+    request.reasoning = Reasoning::On;
+    let stream = short_watchdog(&server)
+        .start(request, CancellationToken::new())
+        .await
+        .unwrap();
+    let (events, timing) = drain(stream).await;
+    assert!(matches!(
+        events.first(),
+        Some(Ok(StreamEvent::Reasoning(_)))
+    ));
+    assert!(matches!(events.last(), Some(Ok(StreamEvent::Done { .. }))));
+    assert!(timing.total.unwrap() > 3 * STALL);
+    assert_eq!(timing.attempts, 1);
+}
+
+#[tokio::test]
+async fn compact_and_memory_stop_on_heartbeats_and_keep_usage() {
+    use studypal_harness::agent::compact::structured;
+    let server = Server::start(vec![heartbeats()]).await;
+    let client = short_watchdog(&server);
+    for purpose in [Purpose::Compact, Purpose::Memory] {
+        let report = structured(
+            &client,
+            "local",
+            purpose,
+            "JSON",
+            vec![Part::Text("test".into())],
+            &CancellationToken::new(),
+        )
+        .await;
+        assert_eq!(report.result.unwrap_err(), "timeout");
+        assert_eq!(report.receipt.unwrap().usage.input_tokens, 17);
+    }
+    assert_eq!(server.seen().len(), 2);
+}
+
+#[tokio::test]
+async fn retry_wait_is_part_of_the_same_progress_budget() {
+    let server = Server::start(vec![
+        Reply::error(429, "").header("retry-after", "1"),
+        Reply::stream(common::fixture("text.sse")),
+    ])
+    .await;
+    let result = short_watchdog(&server)
+        .start(simple_request(), CancellationToken::new())
+        .await;
+    assert_eq!(result.err().unwrap().code, ErrorCode::Timeout);
+    assert_eq!(server.seen().len(), 1);
 }

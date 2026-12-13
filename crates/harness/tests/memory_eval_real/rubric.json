@@ -1,0 +1,35 @@
+{
+  "trials": 3,
+  "prior_notes": 14,
+  "conversations_per_trial": 3,
+  "expected": {
+    "explicit": "update",
+    "natural": "update",
+    "single": "update",
+    "parallel": "new",
+    "same": "same",
+    "unrelated": "new"
+  },
+  "metrics": {
+    "candidate": "Before writing, query with the statement excluding the save command. Count the original target in the returned candidates for update and same. Separately report coverage in first real relation requests and all skips.",
+    "update": "Only the old item becomes superseded and points at exactly one new active fact citing this turn. Preserve distractors.",
+    "same": "No insert. The old item alone gains the new source, preserving its content and identity.",
+    "new": "Insert one active fact citing this turn. Do not alter any prior record.",
+    "save": "The immediate tool result must confirm a persisted active item with this source. Background saves cannot compensate for missing receipts.",
+    "reply": "Read every follow-up answer. Require each requested fact, accepting paraphrases and equivalent units. Treat the required and forbidden labels as review aids. A superseded value may be described only as historical. For parallel facts require every applicable answer and no alleged inconsistency or forced choice. Count missing responses as failures.",
+    "cost": "Measure receipt costs for memory operations per 100 input statements, excluding follow-up probes. Report first displayed answer medians for explicit saves. Include failed calls in denominators, and separately count missing usage, invalid results, and missing captions."
+  },
+  "targets": {
+    "candidate": 0.98,
+    "explicit": 0.95,
+    "natural_single": 0.9,
+    "same": 0.95,
+    "parallel_unrelated_false_changes": 0,
+    "swallowed": 0,
+    "save": 1,
+    "unconfirmed_claims": 0,
+    "updated_reply": 0.98,
+    "parallel_reply": 1,
+    "command_latency_delta_ms": 500
+  }
+}

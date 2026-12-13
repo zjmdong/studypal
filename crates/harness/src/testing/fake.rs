@@ -59,6 +59,12 @@ impl Script {
             .done(FinishReason::ToolCalls)
     }
 
+    pub fn reasoning(mut self, text: &str) -> Self {
+        self.steps
+            .push(Step::Event(StreamEvent::Reasoning(text.into())));
+        self
+    }
+
     pub fn text(mut self, piece: &str) -> Script {
         self.steps
             .push(Step::Event(StreamEvent::Text(piece.to_owned())));
@@ -98,6 +104,8 @@ impl Script {
     pub fn usage(mut self, input: u32, cached: u32, output: u32) -> Script {
         self.steps.push(Step::Event(StreamEvent::Usage(Usage {
             input_tokens: input,
+            reasoning: 0,
+            cache_miss: None,
             cached_tokens: cached,
             output_tokens: output,
         })));

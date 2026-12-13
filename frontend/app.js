@@ -129,63 +129,45 @@ function runInOrder(fn) {
   operation = task.catch(() => {});
   return task;
 }
-async function pairs() {
-  const turns = [];
-  let question;
-  for (const message of current.messages) {
-    if (message.role === "user") question = message;
-    if (message.role === "assistant" && question) {
-      turns.push([question, message.text]);
-      question = null;
-    }
-  }
-  const recent = turns.slice(-8);
-  const lastFiles = recent.findLastIndex(
-    ([message]) => message.attachments?.length,
-  );
-  return Promise.all(
-    recent.map(async ([message, answer], index) => {
-      if (index !== lastFiles) return [message.text, answer];
-      const files = await Promise.all(
-        message.attachments.map((ref) => loadFile(ref.id)),
-      );
-      return [
-        message.text,
-        answer,
-        files
-          .filter(Boolean)
-          .map(({ name, text, images }) => ({ name, text, images })),
-      ];
-    }),
-  );
-}
 const chats = new Map(),
   deferredRefresh = new Set(),
   scheme = window.matchMedia("(prefers-color-scheme: dark)");
 const makeId = () =>
   globalThis.crypto?.randomUUID?.() ||
   String(Date.now()) + "-" + Math.random().toString(36).slice(2);
-function makeChat() {
-  return { id: makeId(), title: "新对话", updated: Date.now(), messages: [] };
+// `project` is where the chat is saved; an archived one falls back to the default.
+function makeChat(project) {
+  if (projectById(project)?.archived) project = undefined;
+  return { id: makeId(), title: "新对话", updated: Date.now(), messages: [], project_id: project };
 }
 function storedChats() {
   return [...chats.values()];
 }
 async function refreshHistory() {
-  const list = await invoke("list_conversations");
+  const [list, owners] = await Promise.all([invoke("list_conversations"), invoke("projects_list")]);
   const active = current;
+  projects = owners;
   chats.clear();
   for (const item of list) chats.set(item.id, item);
   if (chatWrites.has(active) && !chatWrites.get(active).saved)
     chats.set(active.id, active);
+  if (chats.has(active.id)) active.project_id = chats.get(active.id).project_id;
   if (id("sidebar").opened) renderHistory();
 }
 let current = makeChat();
-function toast(message) {
-  id("toast").textContent = uiError(message);
-  id("toast").hidden = false;
+// `action` adds a button, "undo" unless `label` says otherwise.
+function toast(message, action, label = "撤销") {
+  const node = id("toast");
+  node.textContent = uiError(message);
+  node.classList.toggle("with-action", !!action);
+  if (action)
+    node.append(el("button", { type: "button", text: tr(label), onclick: () => {
+      node.hidden = true;
+      action();
+    } }));
+  node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (id("toast").hidden = true), 2600);
+  toastTimer = setTimeout(() => (node.hidden = true), action ? 6000 : 2600);
 }
 function persist() {
   current.updated = Date.now();
@@ -220,6 +202,7 @@ applyPrefs();
 const settings = new PreferencesPanel(prefs, (next, previous) => {
   updates.configure(next).catch((err) => toast(uiError(err)));
   prefs = next;
+  models.load();
   if (uiLanguage !== next.language) setLanguage(next.language);
   applyPrefs();
   if (live) {
@@ -367,6 +350,7 @@ function tick() {
     ":" +
     String(seconds % 60).padStart(2, "0");
 }
+let saveCamera = true;
 let sceneFiles = [],
   typedFiles = [],
   typedQueue = [];
@@ -378,6 +362,7 @@ function clearSelection() {
 function resetTurn() {
   clearTimeout(followTimer);
   player.stop();
+  settleSteps(pending?.message);
   pending = null;
   firstText = null;
   firstAudio = true;
@@ -423,8 +408,8 @@ function restartLive(cameraOff = false, micOff = false) {
   const options = cloudOptions(prefs, settings.keys);
   activeConfig = JSON.stringify(options);
   const config = {
-    options,
-    history: [],
+    options: { ...options, language: uiLanguage },
+    conversation_id: current.id,
     ...cameraOptions(prefs),
     microphone: prefs.microphone,
     camera_off: cameraOff,
@@ -440,7 +425,8 @@ function restartLive(cameraOff = false, micOff = false) {
   status("正在连接学习设备…");
   runInOrder(async () => {
     if (session !== tag) return;
-    config.history = await pairs();
+    await historyQueue;
+    await models.settle();
     if (session !== tag) return;
     // Camera preview frames arrive as raw JPEG bytes.
     const frames = new Channel();
@@ -449,13 +435,18 @@ function restartLive(cameraOff = false, micOff = false) {
       showPreview(frame);
       if (id("camera-empty").hidden === false) renderDevices();
     };
-    await invoke("start_session", {
+    const startedSession = await invoke("start_session", {
       id: tag,
       zh: prefs.zh,
       en: prefs.en,
       config,
       frames,
     });
+    if (session !== tag) return;
+    // Full before it starts: the photos are still looked at, but not kept.
+    const kept = saveCamera;
+    saveCamera = startedSession?.save_camera !== false;
+    if (kept && !saveCamera) toast("空间满了，这次学习的画面不会保存。");
   }).catch((err) => {
     if (session === tag) {
       endStudy(false);
@@ -465,9 +456,15 @@ function restartLive(cameraOff = false, micOff = false) {
 }
 async function beginStudy() {
   if (live) return;
+  if (models.model && !models.model.image) {
+    toast("这个模型看不了图，请先换一个再开始学习。");
+    models.open();
+    return;
+  }
   player.unlock().catch((err) => {
     if (live) toast(String(err));
   });
+  saveCamera = true;
   live = true;
   updates.sessionChanged();
   started = Date.now();
@@ -483,6 +480,7 @@ function endStudy(record = true) {
   session = 0;
   clearInterval(clockTimer);
   cancelText();
+  models.paint();
   runInOrder(() => invoke("stop_session")).catch((err) => toast(String(err))).finally(() => updates.sessionChanged());
   slots.camera = { state: "off" };
   slots.microphone = { state: "off" };
@@ -499,29 +497,7 @@ function endStudy(record = true) {
   layout();
   renderMessages();
   renderDevices();
-}
-function closeSidebar(focus = true) {
-  dismissHistoryMenus();
-  const drawer = id("sidebar");
-  drawer.opened = false;
-  drawer.classList.remove("is-open");
-  drawer.inert = true;
-  id("menu").setAttribute("aria-expanded", "false");
-  id("workspace").inert = false;
-  document.querySelector(".topbar").inert = false;
-  if (focus) id("menu").focus();
-}
-function openSidebar() {
-  historyWork(refreshHistory).catch(err => toast(String(err)));
-  renderHistory();
-  const drawer = id("sidebar");
-  drawer.inert = false;
-  drawer.classList.add("is-open");
-  drawer.opened = true;
-  id("menu").setAttribute("aria-expanded", "true");
-  id("workspace").inert = true;
-  document.querySelector(".topbar").inert = true;
-  id("close-menu").focus();
+  space.tell();
 }
 function chatTitle(chat) {
   return !chat.named &&
@@ -529,87 +505,6 @@ function chatTitle(chat) {
     ["新对话", "纸上学习"].includes(chat.title)
     ? tr(chat.title)
     : chat.title;
-}
-function renderHistory() {
-  const nav = id("history");
-  nav.replaceChildren();
-  const items = [...chats.values()].sort((a, b) => b.updated - a.updated);
-  if (!items.length) {
-    const p = document.createElement("p");
-    p.className = "history-empty";
-    p.textContent = tr("开始对话后，会在这里找到记录。");
-    nav.append(p);
-    return;
-  }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  let group = "";
-  for (const item of items) {
-    const bucket =
-      item.updated >= today.getTime()
-        ? "今天"
-        : item.updated >= yesterday.getTime()
-          ? "昨天"
-          : "更早";
-    if (bucket !== group) {
-      const h = document.createElement("div");
-      h.className = "history-date";
-      h.textContent = tr(bucket);
-      nav.append(h);
-      group = bucket;
-    }
-    const b = document.createElement("md-list-item");
-    b.type = "button";
-    b.className = "history-link";
-    const headline = document.createElement("span");
-    headline.className = "history-title";
-    headline.slot = "headline";
-    headline.textContent = b.title = chatTitle(item);
-    b.append(headline);
-    b.setAttribute("aria-current", String(item.id === current.id));
-    b.onclick = () => switchChat(item.id);
-    const row = document.createElement("div");
-    row.className = "history-item";
-    row.classList.toggle("selected", item.id === current.id);
-    const more = document.createElement("md-icon-button");
-    more.className = "icon-btn history-more";
-    more.append(icon("more"));
-    more.setAttribute(
-      "aria-label",
-      tr("{name}的操作", { name: chatTitle(item) }),
-    );
-    more.setAttribute("aria-expanded", "false");
-    const actions = document.createElement("md-menu");
-    actions.className = "history-actions";
-    const rename = menuItem(tr("重命名"), "pen");
-    rename.onclick = () => {
-      dismissHistoryMenus();
-      askName("重命名对话", chatTitle(item), 80, async (name) => {
-        const updated = Date.now();
-        try {
-          await historyWork(() => invoke("rename_conversation", { id: item.id, title: name, updated }));
-        } catch { return "保存失败，请重试。"; }
-        const rename = { title: name, named: true, updated };
-        Object.assign(item, rename);
-        if (chats.has(item.id)) Object.assign(chats.get(item.id), rename);
-        if (current.id === item.id) Object.assign(current, rename);
-        renderHistory();
-        layout();
-      });
-    };
-    const remove = menuItem(tr("删除对话"), "trash");
-    remove.onclick = () => deleteChat(item.id);
-    actions.append(rename, remove);
-    bindMenu(more, actions);
-    row.append(b, more, actions);
-    nav.append(row);
-  }
-}
-function dismissHistoryMenus() {
-  for (const menu of document.querySelectorAll(".history-actions"))
-    menu.open = false;
 }
 async function deleteChat(chatId) {
   try {
@@ -622,7 +517,9 @@ function forgetChat(chatId) {
   if (current.id === chatId) {
     endStudy(false);
     cancelText();
-    current = makeChat();
+    current = makeChat(current.project_id);
+    models.load();
+    usage.load();
     id("prompt").value = "";
     clearDraft();
     status("");
@@ -634,24 +531,31 @@ function forgetChat(chatId) {
   renderHistory();
 }
 let navigation = 0;
-async function switchChat(nextId) {
+async function switchChat(nextId, project) {
   const visit = ++navigation;
   if (nextId !== current.id) {
-    let next = makeChat();
+    let next = makeChat(project);
     if (nextId) {
       try { next = await historyWork(() => readChat(chats.get(nextId))); }
       catch (err) { toast(String(err)); return; }
       if (visit !== navigation || !chats.has(nextId)) return;
     }
+    const finishedChat = current.id;
     deferredRefresh.delete(current.id);
     endStudy();
     cancelText();
+    // Both New Chat and a history selection come here. Queue the finish
+    // signal after endStudy has queued its final save for the old chat.
+    historyWork(() => invoke("memory_finish", { id: finishedChat })).catch(() => {});
     status("");
     current = next;
+    models.load();
+    usage.load();
     id("prompt").value = "";
     clearDraft();
   }
   closeSidebar(false);
+  openBoard(null);
   layout();
   renderMessages();
   id("prompt").focus();
@@ -694,13 +598,16 @@ function renderMessages() {
     );
     desired.push(intro);
   }
-  for (const message of current.messages) {
+  for (const [index, message] of current.messages.entries()) {
+    const previous = current.messages[index - 1];
+    if (previous) desired.push(...usage.rowsAfter(previous, message));
     const cached = messageNodes.get(message);
     if (cached && cached.language === uiLanguage) {
       if (cached.body && cached.text !== message.text) {
-        renderReply(cached.body, message.text);
+        renderReply(cached.body, shownText(message));
         cached.text = message.text;
       }
+      paintReply(message, cached);
       desired.push(cached.row);
       continue;
     }
@@ -725,10 +632,11 @@ function renderMessages() {
     }
     const body = document.createElement("div");
     body.className = "bubble rich-text";
-    renderReply(body, message.text);
+    renderReply(body, shownText(message));
     showMessageFiles(row, message.attachments);
     row.append(body);
-    if (message.role === "assistant") row.append(replyActions(message));
+    let actions = null;
+    if (message.role === "assistant") row.append((actions = replyActions(message)));
     if (sameChat && !cached && !reduceMotion()) {
       row.classList.add("arrive");
       row.addEventListener(
@@ -737,32 +645,41 @@ function renderMessages() {
         { once: true },
       );
     }
-    messageNodes.set(message, {
-      row,
-      body,
-      text: message.text,
-      language: uiLanguage,
-    });
+    const drawn = { row, body, actions, text: message.text, language: uiLanguage };
+    messageNodes.set(message, drawn);
+    paintReply(message, drawn);
     messageResize.observe(row);
     desired.push(row);
   }
+  if (current.messages.length) desired.push(...usage.rowsAfter(current.messages.at(-1)));
   if (pending && !pending.message) {
     const p = document.createElement("p");
     p.className = "thinking-label";
     p.textContent = tr("小派正在想…");
     desired.push(p);
   }
-  desired.forEach((node, index) => {
-    const existing = log.children[index];
-    if (existing !== node) log.insertBefore(node, existing || null);
-  });
-  while (log.children.length > desired.length) log.lastElementChild.remove();
+  syncChildren(log, desired);
   scrollToEnd();
+}
+function shownText({ text, attachment_deleted: deleted }) {
+  return deleted ? (text && text + "\n") + tr("附件已删除") : text;
+}
+// A reply's steps come before its text, and may be all it has so far.
+function paintReply(message, { row, body, actions }) {
+  if (message.role !== "assistant") return;
+  if (message.steps?.length) {
+    const box = paintSteps(message);
+    if (box.parentElement !== row) body.before(box);
+  }
+  body.hidden = !message.text;
+  actions.hidden = message === pending?.message;
 }
 function layout() {
   if (!pending && deferredRefresh.delete(current.id))
     refreshPeerChat(current.id).catch(err => toast(String(err)));
   const thread = current.messages.length > 0;
+  id("board").hidden = !board;
+  id("app").classList.toggle("in-board", !!board);
   id("app").classList.toggle("in-live", live);
   id("app").classList.toggle("with-messages", thread);
   id("app").classList.toggle("thinking", !!pending);
@@ -794,7 +711,7 @@ function layout() {
     ((!id("prompt").value.trim() && !draftFiles.length) || !!importing);
   id("attach").disabled = !!pending || !!importing;
 }
-function addUser(question, files = []) {
+function addUser(question, files = [], anchor) {
   if (!current.named && !current.messages.some((m) => m.role === "user"))
     current.title = Array.from(question).slice(0, 24).join("");
   current.messages.push({
@@ -802,6 +719,7 @@ function addUser(question, files = []) {
     text: question,
     attachments: rememberFiles(current.id, files),
   });
+  if (anchor) messageKeys.set(current.messages.at(-1), { id: anchor, anchor });
   pending = {};
   persist();
   layout();
@@ -843,18 +761,35 @@ function replyActions(message) {
   bindMenu(more, menu);
   return group;
 }
+// The reply of the running turn, added with its first step or its first sentence.
+function replyMessage() {
+  if (!pending) pending = {};
+  if (!pending.message) {
+    pending.message = { role: "assistant", text: "", timing: {} };
+    if (endpoint > 0) pending.message.timing.end = endpoint;
+    current.messages.push(pending.message);
+  }
+  return pending.message;
+}
 function answerEvent(kind, d) {
   if (kind === "stage") {
     status(d.text);
     return;
   }
+  if (kind === "usage") {
+    usage.add(d);
+    return;
+  }
+  if (kind === "context") {
+    usage.setContext(d);
+    return;
+  }
+  if (["reasoning", "reasoning_done", "tool_started", "tool_finished"].includes(kind)) {
+    stepEvent(kind, d);
+    return;
+  }
   if (kind === "answer") {
-    if (!pending) pending = {};
-    if (!pending.message) {
-      pending.message = { role: "assistant", text: "", timing: {} };
-      if (endpoint > 0) pending.message.timing.end = endpoint;
-      current.messages.push(pending.message);
-    }
+    settleSteps(replyMessage(), "done");
     pending.message.text += d.text;
     firstText ??= d.ms;
     pending.message.timing.caption = firstText;
@@ -877,6 +812,7 @@ function answerEvent(kind, d) {
   }
 }
 function finishTurn() {
+  settleSteps(pending?.message);
   if (pending?.message && receipt) {
     pending.message.timing.total = Math.round(
       endpoint + performance.now() - receipt,
@@ -884,6 +820,7 @@ function finishTurn() {
     persist();
   }
   pending = null;
+  usage.finish();
   layout();
   renderMessages();
   const tag = session,
@@ -933,6 +870,7 @@ function stopAnswer() {
     textJob = 0;
   }
   resetTurn();
+  usage.finish(true);
   persist();
   status(live ? "已停止回答，可以继续提问" : "已停止回答");
   layout();
@@ -940,6 +878,10 @@ function stopAnswer() {
 }
 function errorReply(error) {
   player.stop();
+  if (pending?.message?.steps) {
+    settleSteps(pending.message);
+    persist();
+  }
   pending = null;
   status(String(error));
   layout();
@@ -962,6 +904,8 @@ async function submitChat(event) {
     layout();
     try {
       typedQueue.push(files);
+      await historyQueue;
+      if (session !== tag) return;
       await control("text", question, attachments);
       if (session === tag && id("prompt").value.trim() === input) {
         id("prompt").value = "";
@@ -976,13 +920,13 @@ async function submitChat(event) {
     }
     return;
   }
-  const prior = pairs();
   cancelText();
   receipt = performance.now();
   const job = (textJob = ++serial);
   id("prompt").value = "";
   clearDraft();
   addUser(question, files);
+  const sent = current.messages.at(-1);
   status("正在思考");
   const events = new Channel();
   events.onmessage = (e) => {
@@ -995,17 +939,20 @@ async function submitChat(event) {
     }
   };
   try {
-    const history = await prior;
+    await models.settle();
+    await historyQueue;
     if (prefs.speak) await player.unlock();
     if (textJob !== job) return;
     await invoke("ask_text", {
       request: {
         id: job,
         question,
-        attachments,
-        history,
+        attachments: attachments.filter((_, i) =>
+          sent.attachments.some(ref => ref.id === files[i].id)),
+        conversation_id: current.id,
+        anchor: messageKeys.get(current.messages.at(-1)).anchor,
         speak: prefs.speak,
-        options: cloudOptions(prefs, settings.keys),
+        options: { ...cloudOptions(prefs, settings.keys), language: uiLanguage },
       },
       events,
     });
@@ -1091,14 +1038,14 @@ function tutorEvent({ payload: e }) {
       [d.page, tr("本轮纸面.jpg")],
       [d.roi, tr("指尖局部.jpg")],
     ]
-      .filter(([url]) => url)
-      .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "" }));
+      .filter(([url]) => url && saveCamera)
+      .map(([url, name]) => ({ id: makeId(), name, images: [url], text: "", camera: true }));
     endpoint = d.endpoint_ms;
     receipt = performance.now();
     return;
   }
   if (e.kind === "transcript") {
-    if (d.text) addUser(d.text, [...sceneFiles, ...typedFiles]);
+    if (d.text) addUser(d.text, [...sceneFiles, ...typedFiles], d.anchor);
     sceneFiles = [];
     typedFiles = [];
     return;
@@ -1134,7 +1081,7 @@ id("sidebar").addEventListener("navigation-drawer-changed", () => {
   if (!id("sidebar").opened && id("sidebar").classList.contains("is-open"))
     closeSidebar();
 });
-id("new-chat").onclick = () => switchChat(null);
+id("new-chat").onclick = () => switchChat(null, current.project_id);
 function openSettings() {
   let origin = null;
   if (id("sidebar").opened) {
@@ -1149,6 +1096,13 @@ id("start-live").onclick = () =>
   tutorReady.then(beginStudy).catch((err) => status(String(err)));
 id("end-live").onclick = () => endStudy();
 const updates = new AppUpdates(prefs);
+const models = new ModelPicker();
+const usage = new ChatUsage();
+const space = new DiskSpace();
+space.load();
+listen("memory_model", ({ payload }) => memoryBoard.modelEvent(payload));
+models.load();
+usage.load();
 id("show-paper").onclick = () =>
   control("example").catch((err) => status(String(err)));
 id("live-note").onclick = () =>
@@ -1288,6 +1242,7 @@ window.addEventListener("studypal-language", () => {
     fromBottom = log.scrollHeight - log.scrollTop;
   applyPrefs();
   renderHistory();
+  renderBoard();
   renderMessages();
   log.scrollTop = log.scrollHeight - fromBottom;
   renderDevices();

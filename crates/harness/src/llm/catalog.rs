@@ -283,7 +283,12 @@ pub fn select_for_settings(
 ) -> Result<Selection, LlmError> {
     let provider = provider_for(&settings.url);
     let preset = provider.map(preset);
-    let model = typed_model(chat_model(settings), preset.as_ref());
+    let mut model = typed_model(chat_model(settings), preset.as_ref());
+    let flash = provider == Some(ProviderId::DeepSeek) && model.id == DEFAULT_MODEL;
+    if flash {
+        model.context_window = 1_000_000;
+        model.reasoning = ReasoningSupport::Optional;
+    }
     if let Some(reason) = shortfall(&model, need) {
         return Err(unsupported(&model.id, reason));
     }
@@ -291,6 +296,7 @@ pub fn select_for_settings(
         Some(p) => Selection {
             provider,
             model,
+            // Flash also returns token usage on the default stream.
             wire: p.wire,
             reasoning: p.reasoning,
             tools_with_json: p.json_with_tools,

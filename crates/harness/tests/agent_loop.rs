@@ -76,7 +76,20 @@ impl Tool for TestTool {
             .lock()
             .unwrap()
             .push(format!("end {}", ctx.call_id));
-        ToolResult::ok(format!("result {}", ctx.call_id))
+        let mut result = ToolResult::ok(format!("result {}", ctx.call_id));
+        if args["op"] == "invalid" {
+            return ToolResult::error(ToolError::InvalidArgs("invalid".into()));
+        }
+        if let Some(op @ ("receipt" | "partial" | "denied")) = args["op"].as_str() {
+            if op == "denied" {
+                result = ToolResult::error(ToolError::Denied("denied".into()));
+            }
+            result.receipt = Some(ToolReceipt {
+                text: format!("local {}", ctx.call_id),
+                complete: op != "partial",
+            });
+        }
+        result
     }
 }
 
@@ -137,10 +150,26 @@ impl Case {
             events: Arc::default(),
         }
     }
+    fn tool_failure(&self, id: &str, expected: &str) {
+        let events = self.events.0.lock().unwrap();
+        let starts = events
+            .iter()
+            .filter(|e| matches!(e, TurnEvent::ToolStarted { call_id, .. } if call_id == id));
+        let ends = events.iter().filter_map(|e| match e {
+            TurnEvent::ToolFinished { call_id, error, .. } if call_id == id => {
+                Some(error.as_ref().unwrap().code)
+            }
+            _ => None,
+        });
+        assert_eq!(starts.count(), 1);
+        assert_eq!(ends.collect::<Vec<_>>(), [expected]);
+    }
+
     async fn run(&mut self, status: TurnStatus) -> Duration {
         let turn = EventBus::new(64, vec![self.events.clone()]).start_turn("conv", "tutor", "fake");
         let allowed: Vec<_> = self.tools.iter().map(|tool| tool.spec()).collect();
         let mut agent = AgentLoop {
+            accounting: None,
             provider: &self.fake,
             executor: &self.executor,
             allowed: &allowed,
@@ -183,6 +212,101 @@ impl Case {
 }
 
 #[tokio::test]
+async fn only_a_complete_first_receipt_can_finish_a_turn() {
+    let call = |op: &str| Script::call("a", "write", &json!({"op":op}).to_string());
+    let pair = Script::new()
+        .tool_call(0, "a", "write", &[r#"{"op":"receipt"}"#])
+        .tool_call(1, "b", "write", &[r#"{"op":"receipt"}"#])
+        .done(FinishReason::ToolCalls);
+    for (script, direct, expected) in [
+        (call("receipt"), true, vec!["local a"]),
+        (call("receipt"), false, vec!["local a", "answer"]),
+        (call("partial"), true, vec!["local a", "answer"]),
+        (call("denied"), true, vec!["answer"]),
+        (pair, true, vec!["local a", "local b", "answer"]),
+    ] {
+        let mut c = Case::new([
+            script,
+            Script::answer(r#"{"sentences":[{"display":"answer","speech":"answer"}]}"#),
+        ]);
+        c.sentences = true;
+        c.choices = &[ToolChoice::Auto, ToolChoice::Required];
+        if direct {
+            c.executor.require_first("write");
+        }
+        c.run(TurnStatus::Completed).await;
+        let events = c.events.0.lock().unwrap();
+        let spoken: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                TurnEvent::Sentence { display, speech } => {
+                    assert_eq!(display, speech);
+                    Some(display.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(spoken, expected);
+        assert_eq!(
+            c.fake.calls(),
+            if expected.ends_with(&["answer"]) {
+                2
+            } else {
+                1
+            }
+        );
+        assert!(c
+            .fake
+            .requests()
+            .iter()
+            .all(|r| r.messages.iter().all(
+                |m| !matches!(m, Message::Tool { content, .. } if content.contains("local "))
+            )));
+    }
+}
+
+#[tokio::test]
+async fn a_corrected_first_receipt_can_finish_only_after_argument_rejections() {
+    let call = |id, name, op| Script::call(id, name, &json!({"op":op}).to_string());
+    let pair = Script::new()
+        .tool_call(0, "a", "write", &[r#"{"op":"invalid"}"#])
+        .tool_call(1, "b", "write", &[r#"{"op":"invalid"}"#])
+        .done(FinishReason::ToolCalls);
+    for (prefix, complete) in [
+        (vec![call("a", "write", "invalid")], true),
+        (vec![call("a", "write", "denied")], false),
+        (vec![call("a", "write", "partial")], false),
+        (vec![call("a", "write", "ok")], false),
+        (vec![pair], false),
+        (
+            vec![call("a", "write", "invalid"), call("b", "read", "invalid")],
+            false,
+        ),
+        (
+            vec![call("a", "write", "ok"), call("b", "write", "invalid")],
+            false,
+        ),
+    ] {
+        let count = prefix.len();
+        let mut c = Case::new(prefix.into_iter().chain([
+            call("corrected", "write", "receipt"),
+            Script::answer(r#"{"sentences":[{"display":"answer","speech":"answer"}]}"#),
+        ]));
+        c.sentences = true;
+        c.budget.tool_rounds = 4;
+        c.choices = &[ToolChoice::Auto, ToolChoice::Required];
+        c.executor.require_first("write");
+        c.run(TurnStatus::Completed).await;
+        assert_eq!(c.fake.calls(), count + 1 + usize::from(!complete));
+        let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events.iter().filter(|e| matches!(e, TurnEvent::Sentence { display, .. } if display == "local corrected")).count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
 async fn sentence_parser_starts_fresh_after_tools_and_handles_length_limit() {
     let mut c = Case::new([
         Script::call("a", "read", "{}"),
@@ -209,19 +333,28 @@ async fn sentence_parser_starts_fresh_after_tools_and_handles_length_limit() {
 #[tokio::test]
 async fn sentence_parser_errors_reach_the_student_verbatim() {
     let partial = r#"{"sentences":[{"display":"还没写完"#;
-    for (script, code, message) in [
+    for (script, attempts, code, message) in [
         (
             Script::answer(r#"{"sentences":[{"display":"","speech":"朗读"}]}"#),
+            2,
             ErrorCode::Internal,
             "模型返回空句",
         ),
         (
+            Script::answer(partial),
+            2,
+            ErrorCode::Internal,
+            "模型未返回完整的字幕与朗读稿",
+        ),
+        (
             Script::new().text(partial).done(FinishReason::Length),
+            1,
             ErrorCode::Internal,
             "回答太长，超出了单次回答的长度上限，请把问题拆开问",
         ),
         (
             Script::new().text(partial),
+            1,
             ErrorCode::Network,
             "回答连接提前结束，请重试",
         ),
@@ -229,14 +362,23 @@ async fn sentence_parser_errors_reach_the_student_verbatim() {
             Script::new()
                 .text(partial)
                 .error(ErrorCode::Network, "private transport detail"),
+            1,
             ErrorCode::Network,
             "回答连接提前结束，请重试",
         ),
     ] {
-        let mut c = Case::new([script]);
+        let mut c = Case::new([script.clone(), script]);
         c.sentences = true;
         c.run(TurnStatus::Failed).await;
+        assert_eq!(c.fake.calls(), attempts);
         let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, TurnEvent::Error { .. }))
+                .count(),
+            1
+        );
         assert_eq!(
             events[events.len() - 2],
             TurnEvent::Error {
@@ -245,6 +387,125 @@ async fn sentence_parser_errors_reach_the_student_verbatim() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn malformed_followup_retries_only_the_answer_without_replaying_the_write() {
+    let answer = r#"{"sentences":[{"display":"好","speech":"好"}]}"#;
+    let mut c = Case::new([
+        Script::call("save", "write", "{}"),
+        Script::new()
+            .text(r#"{"sentences":[{"display":"bad","speech":""}]}"#)
+            .usage(7, 3, 5)
+            .done(FinishReason::Stop),
+        Script::new()
+            .text(answer)
+            .usage(15, 8, 3)
+            .done(FinishReason::Stop),
+    ]);
+    c.sentences = true;
+    c.budget.tool_rounds = 1;
+    c.run(TurnStatus::Completed).await;
+    assert_eq!(*c.order.lock().unwrap(), ["start save", "end save"]);
+    let mut requests = c.fake.requests();
+    assert_eq!(requests.len(), 3);
+    assert_ne!(requests[1].request_id, requests[2].request_id);
+    requests[2].request_id = requests[1].request_id;
+    assert_eq!(requests[1], requests[2]);
+    assert_eq!(requests[2].tool_choice, ToolChoice::None);
+    assert!(
+        matches!(&c.history.0[..],[Message::Assistant{..},Message::Tool{..},Message::Assistant{content:Some(s),..}] if s==answer)
+    );
+    assert!(c.events.0.lock().unwrap().contains(&TurnEvent::Usage {
+        input: 22,
+        cached: 11,
+        output: 8
+    }));
+}
+
+#[tokio::test]
+async fn a_format_retry_after_tools_must_not_repeat_a_write_even_with_a_new_call_id() {
+    for (rounds, second_id) in [(20, "save"), (20, "another"), (1, "another"), (2, "mixed")] {
+        let repeated = if second_id == "mixed" {
+            Script::new()
+                .text(r#"{"sentences":[{"display":"好","speech":"好"}]}"#)
+                .tool_call(0, second_id, "write", &["{}"])
+                .done(FinishReason::ToolCalls)
+        } else {
+            Script::call(second_id, "write", "{}")
+        };
+        let mut c = Case::new([
+            Script::call("save", "write", "{}"),
+            Script::answer("{"),
+            repeated,
+        ]);
+        c.sentences = true;
+        c.budget.tool_rounds = rounds;
+        c.run(TurnStatus::Failed).await;
+        assert_eq!(c.fake.calls(), 3);
+        assert_eq!(*c.order.lock().unwrap(), ["start save", "end save"]);
+        let events = c.events.0.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .any(|e| matches!(e, TurnEvent::Sentence { .. })),
+            second_id == "mixed"
+        );
+        assert!(events.contains(&TurnEvent::Error {
+            code: ErrorCode::Internal,
+            message: "模型未返回完整的字幕与朗读稿".into(),
+        }));
+    }
+}
+
+#[tokio::test]
+async fn a_sentence_in_this_or_a_previous_tool_round_blocks_format_retry() {
+    let first = r#"{"sentences":[{"display":"第一句","speech":"第一句"},"#;
+    for scripts in [
+        vec![Script::answer(first)],
+        vec![
+            Script::new()
+                .text(first)
+                .tool_call(0, "a", "read", &["{}"])
+                .done(FinishReason::ToolCalls),
+            Script::answer("{"),
+        ],
+    ] {
+        let count = scripts.len();
+        let mut c = Case::new(scripts);
+        c.sentences = true;
+        c.run(TurnStatus::Failed).await;
+        assert_eq!(c.fake.calls(), count);
+        assert_eq!(
+            c.events
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, TurnEvent::Sentence { .. }))
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancellation_while_waiting_for_a_bad_line_usage_trailer_does_not_retry() {
+    let mut c = Case::new([Script::new()
+        .text(r#"{"sentences":[{"display":"bad","speech":""}]}"#)
+        .delay(Duration::from_secs(60))
+        .done(FinishReason::Stop)]);
+    c.sentences = true;
+    let cancel = c.cancel.clone();
+    let fake = c.fake.clone();
+    let stop = async move {
+        while fake.calls() == 0 {
+            tokio::task::yield_now().await;
+        }
+        cancel.cancel();
+    };
+    tokio::join!(c.run(TurnStatus::Cancelled), stop);
+    assert_eq!(c.fake.calls(), 1);
 }
 
 #[tokio::test]
@@ -291,7 +552,7 @@ async fn a_tool_round_appends_messages_and_accumulates_usage() {
     assert_ne!(requests[0].request_id, requests[1].request_id);
     assert_eq!(requests[1].messages[1..], c.history.0[..2]);
     assert!(
-        matches!(&requests[1].messages[1], Message::Assistant{content:Some(t),tool_calls} if t=="checking" && tool_calls[0].arguments=="{}")
+        matches!(&requests[1].messages[1], Message::Assistant{content:Some(t),tool_calls,..} if t=="checking" && tool_calls[0].arguments=="{}")
     );
     assert!(
         matches!(&requests[1].messages[2], Message::Tool{call_id,content} if call_id=="a" && content=="result a")
@@ -344,6 +605,7 @@ async fn time_limit_stops_a_tool_and_leaves_the_final_answer_unlimited() {
     c.budget.tool_time = Duration::from_millis(30);
     c.run(TurnStatus::Completed).await;
     assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content.contains("timeout")));
+    c.tool_failure("a", "timeout");
     assert_eq!(*c.reply.deltas.lock().unwrap(), ["long answer"]);
     assert_eq!(c.fake.requests()[1].tool_choice, ToolChoice::None);
 }
@@ -376,6 +638,8 @@ async fn tool_errors_go_back_to_model_and_unoffered_tools_never_run() {
     assert!(
         matches!(&c.fake.requests()[1].messages[3], Message::Tool{content,..} if content.contains("denied"))
     );
+    c.tool_failure("a", "failed");
+    c.tool_failure("b", "denied");
     assert!(c.order.lock().unwrap().is_empty());
 }
 
@@ -396,19 +660,26 @@ async fn model_failure_before_or_during_stream_fails_the_turn() {
     }
 
     // An unfinished sentence document must not mask an explicit provider error.
-    let mut c = Case::new([Script::new()
-        .text("partial")
-        .error(ErrorCode::Internal, "private provider detail")]);
-    c.sentences = true;
-    c.run(TurnStatus::Failed).await;
-    let events = c.events.0.lock().unwrap();
-    assert_eq!(
-        events[events.len() - 2],
-        TurnEvent::Error {
-            code: ErrorCode::Internal,
-            message: ErrorCode::Internal.user_message(Language::Chinese).into(),
+    for code in [ErrorCode::Internal, ErrorCode::Timeout] {
+        let failure = Script::new()
+            .text("partial")
+            .error(code, "private provider detail");
+        for scripts in [vec![failure.clone()], vec![Script::answer("{"), failure]] {
+            let count = scripts.len();
+            let mut c = Case::new(scripts);
+            c.sentences = true;
+            c.run(TurnStatus::Failed).await;
+            assert_eq!(c.fake.calls(), count);
+            let events = c.events.0.lock().unwrap();
+            assert_eq!(
+                events[events.len() - 2],
+                TurnEvent::Error {
+                    code,
+                    message: code.user_message(Language::Chinese).into(),
+                }
+            );
         }
-    );
+    }
 }
 
 #[tokio::test]
@@ -426,6 +697,7 @@ async fn cancel_in_model_stream_or_tool_saves_generated_messages() {
         .done(FinishReason::ToolCalls)]);
     c.run(TurnStatus::Cancelled).await;
     assert_eq!(c.fake.calls(), 1);
+    c.tool_failure("b", "cancelled");
     assert!(matches!(&c.history.0[1], Message::Tool{content,..} if content=="result a"));
 }
 
@@ -456,4 +728,56 @@ async fn parallel_reads_join_in_model_order_and_writes_are_barriers() {
         })
         .collect();
     assert_eq!(ids, ["a", "b", "c", "d"]);
+}
+
+#[tokio::test]
+async fn private_reasoning_survives_tool_rounds_but_never_becomes_a_caption() {
+    use studypal_harness::llm::{Effort, ReasoningField, Wire};
+    for purpose in [Purpose::Live, Purpose::Chat] {
+        for level in [Effort::Low, Effort::High, Effort::Max] {
+            let mut c = Case::new([
+                Script::new()
+                    .reasoning("private")
+                    .tool_call(0, "r", "read", &["{}"])
+                    .done(FinishReason::ToolCalls),
+                Script::new()
+                    .reasoning("second")
+                    .text(r#"{"sentences":[{"display":"完成","speech":"完成"}]}"#)
+                    .done(FinishReason::Stop),
+            ]);
+            c.sentences = true;
+            c.request.reasoning = Reasoning::Effort(level);
+            c.request.purpose = purpose;
+            c.run(TurnStatus::Completed).await;
+            let wire = Wire {
+                reasoning: ReasoningField::Thinking,
+                include_usage: false,
+            };
+            let mut sent = c.fake.requests().pop().unwrap();
+            let body = sent.body(&wire);
+            assert_eq!(body["reasoning_effort"], json!(level));
+            assert_eq!(body["messages"][1]["reasoning_content"], "private");
+            assert_eq!(body["response_format"]["type"], "json_object");
+            assert_eq!(
+                sent.reasoning.output(8192),
+                if level == Effort::Max { 131072 } else { 65536 }
+            );
+            sent.tools.clear();
+            assert!(sent.body(&wire)["messages"][1]
+                .get("reasoning_content")
+                .is_none());
+            let events = c.events.0.lock().unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, TurnEvent::ReasoningDone { .. }))
+                    .count(),
+                2
+            );
+            assert!(events.iter().any(|e|matches!(e,TurnEvent::Sentence{display,speech} if display=="完成" && speech=="完成")));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e,TurnEvent::Text{delta} if delta.contains("private"))));
+        }
+    }
 }

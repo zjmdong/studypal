@@ -108,6 +108,9 @@ impl ChunkParser {
         let mut events = Vec::new();
         let choice = &chunk["choices"][0];
         let delta = &choice["delta"];
+        if let Some(text) = non_empty(&delta["reasoning_content"]) {
+            events.push(StreamEvent::Reasoning(text));
+        }
         if let Some(text) = delta["content"].as_str().filter(|t| !t.is_empty()) {
             events.push(StreamEvent::Text(text.to_owned()));
         }
@@ -118,11 +121,18 @@ impl ChunkParser {
                     .and_then(|i| u32::try_from(i).ok())
                     .unwrap_or(position as u32);
                 let function = &call["function"];
+                let id = non_empty(&call["id"]);
+                let name = non_empty(&function["name"]);
+                let args = function["arguments"].as_str().unwrap_or("");
+                // An index alone must not start a tool call or its time budget.
+                if id.is_none() && name.is_none() && args.is_empty() {
+                    continue;
+                }
                 events.push(StreamEvent::ToolCallDelta {
                     index,
-                    id: non_empty(&call["id"]),
-                    name: non_empty(&function["name"]),
-                    args_fragment: function["arguments"].as_str().unwrap_or("").to_owned(),
+                    id,
+                    name,
+                    args_fragment: args.to_owned(),
                 });
             }
         }
@@ -171,6 +181,9 @@ fn parse_usage(usage: &Value) -> Option<Usage> {
         cached_tokens: count(&usage["prompt_tokens_details"]["cached_tokens"])
             .or_else(|| count(&usage["prompt_cache_hit_tokens"]))
             .unwrap_or(0),
+        reasoning: count(&usage["completion_tokens_details"]["reasoning_tokens"])
+            .unwrap_or_default(),
+        cache_miss: count(&usage["prompt_cache_miss_tokens"]),
         output_tokens: count(&usage["completion_tokens"]).unwrap_or(0),
     })
 }

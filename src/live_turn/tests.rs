@@ -7,6 +7,7 @@
 //! before the old path was removed.
 
 use super::*;
+use crate::cloud::Previous;
 use crate::test_server::*;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -153,13 +154,13 @@ fn sink(events: &Arc<Events>, stop: Option<CancellationToken>) -> Notify {
 
 const WAV: &[u8] = b"RIFF fake recording";
 
-/// The new session: `live_turn::spoken` and `typed`, the new `LiveHistory`, and
+/// The new session: `live_turn::spoken` and `typed`, conversation history, and
 /// `complete` once the turn completed.
 async fn new_path(case: &Case) -> Result {
     let server = start(case.script.clone());
     let cloud = Cloud::new(options(&server.url)).unwrap();
     let mute = crate::session::speech_token(case.speak);
-    let mut history = LiveHistory::new(pairs());
+    let mut history = tutor_turn::previous_turns(&pairs());
     let mut turns = Vec::new();
     for (i, ask) in case.asks.iter().enumerate() {
         let events = Arc::new(Events::default());
@@ -168,13 +169,11 @@ async fn new_path(case: &Case) -> Result {
         let notify = sink(&events, (case.interrupt && last).then(|| cancel.clone()));
         let (Ask::Spoken { scene: value, .. } | Ask::Typed { scene: value, .. }) = ask;
         let scene = scene(value.clone());
-        history.turn_page(scene.page_id);
-        let prior = history.snapshot();
         let live = Live {
             cloud: &cloud,
             conversation: "live-1",
             scene: &scene,
-            history: &prior,
+            history: &history,
             voice: Some(Voice {
                 queue: cloud.speech_queue(),
                 mute: mute.clone(),
@@ -244,8 +243,8 @@ async fn the_live_page_sees_the_same_events_and_requests() {
     let history = |body: &Value| body["messages"].as_array().unwrap().len();
     assert_eq!(
         pages.requests.iter().map(history).collect::<Vec<_>>(),
-        [4, 6, 2],
-        "a new page starts afresh"
+        [4, 6, 8],
+        "page changes keep earlier questions"
     );
     assert_eq!(get("wake-word-only").turns[0].end, "empty");
     assert_eq!(get("echo").turns[0].end, "empty");

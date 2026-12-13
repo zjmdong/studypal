@@ -57,6 +57,7 @@ fn an_empty_model_means_deepseek_flash_everywhere() {
         assert_eq!(all.len(), PURPOSES.len());
         for (purpose, pick) in all {
             assert_eq!(pick.model.id, DEFAULT_MODEL, "{url} {purpose:?}");
+            assert!(!pick.wire.include_usage, "{url} {purpose:?}");
         }
     }
 }

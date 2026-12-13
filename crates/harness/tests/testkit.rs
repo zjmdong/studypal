@@ -53,6 +53,8 @@ async fn a_script_plays_text_usage_and_the_finish_reason() {
             StreamEvent::Text("好".into()),
             StreamEvent::Usage(Usage {
                 input_tokens: 10,
+                reasoning: 0,
+                cache_miss: None,
                 cached_tokens: 4,
                 output_tokens: 2
             }),

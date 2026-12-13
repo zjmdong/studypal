@@ -112,7 +112,7 @@ fn cases() -> Vec<(&'static str, Value)> {
             text(
                 "auto",
                 "讲义里这个配方法例题，下一步是什么？",
-                attached(json!([file("讲义.pdf", &[img("pdf-page")], "第 1 页\n一元二次方程\n例 1 用配方法解 x² + 6x - 7 = 0")])),
+                attached(json!([file("讲义.pdf", &[], "附件 a_demo：讲义.pdf，共 1 页，有文字层。需要内容时用 read_pdf 读取，可以指定页码。")])),
             ),
         ),
         (

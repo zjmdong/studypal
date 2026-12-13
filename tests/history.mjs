@@ -34,13 +34,6 @@ export async function historyChecks(evaluate, until) {
     const key="studypal.desktop.history", marker=key+".sqlite";
     localStorage.setItem(key,JSON.stringify([...archived,null]));
     const old=JSON.parse(localStorage.getItem(key))[0];
-    const originalLoader=loadFile;
-    let expected;
-    try {
-      current=old;
-      loadFile=id=>fileTransaction("readonly",store=>store.get(id));
-      expected=await pairs();
-    } finally {loadFile=originalLoader;current=makeChat();}
     localStorage.removeItem(marker);
     let frames=0, gap=0, last=performance.now(), watching=true;
     function frame(now) {
@@ -61,10 +54,6 @@ export async function historyChecks(evaluate, until) {
         Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])) : v;
       if(JSON.stringify(stable(current.messages))!==JSON.stringify(stable(old.messages))) throw Error("display messages changed");
     }
-    const actual=await pairs();
-    if(JSON.stringify(actual)!==JSON.stringify(expected)) throw Error("history sent to the model differs");
-    if(actual.length!==8 || actual.filter(p=>p.length===3).length!==1 || actual.at(-2)[2][0].images[0]!==webp)
-      throw Error("recent pairs or MIME changed");
     for(const f of files.slice(0,2)) {
       const saved=await loadFile(f.id);
       if(saved.images[0]!==f.images[0] || saved.text!==f.text || saved.name!==f.name) throw Error("attachment changed");
@@ -89,7 +78,8 @@ export async function historyChecks(evaluate, until) {
     if(fileMemory.has(file.id)) throw Error("file still in write cache");
     await switchChat(null);
     await switchChat(chat);
-    const result=await pairs();
+    const {name,text,images}=await loadFile(file.id);
+    const result=[[current.messages[0].text,current.messages[1].text,[{name,text,images}]]];
     await deleteChat(chat);
     await switchChat("legacy-0");
     return result;

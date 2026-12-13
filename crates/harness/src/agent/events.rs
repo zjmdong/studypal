@@ -70,6 +70,14 @@ pub struct Card {
     pub data: Value,
 }
 
+/// Structured UI error. Parameters contain only public numeric metadata.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToolFailure {
+    pub code: &'static str,
+    pub params: Value,
+    pub message: String,
+}
+
 /// One thing a turn did.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -77,6 +85,13 @@ pub enum TurnEvent {
     Started {
         capability: String,
         model: String,
+    },
+    Reasoning {
+        delta: String,
+    },
+    ReasoningDone {
+        ms: u64,
+        tokens: Option<u32>,
     },
     /// Caption text as it streams in.
     Text {
@@ -96,6 +111,8 @@ pub enum TurnEvent {
         call_id: String,
         ok: bool,
         summary: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<Box<ToolFailure>>,
         card: Option<Card>,
     },
     /// For a later `ask_student` tool; not sent in 0.3.0.
@@ -106,6 +123,22 @@ pub enum TurnEvent {
     Compacted {
         from_seq: u64,
         to_seq: u64,
+    },
+    /// A retry omits earlier groups for this request only. It writes no summary.
+    OmissionStarted {
+        turns: usize,
+        before: u64,
+    },
+    OmissionFinished {
+        /// A failed retry preparation has no new context.
+        after: Option<Value>,
+    },
+    Context {
+        data: Value,
+    },
+    RequestUsage {
+        usage: crate::llm::Usage,
+        requested_at: i64,
     },
     /// Token counts only; quota fields come with H-60.
     Usage {
@@ -243,7 +276,7 @@ impl EventBus {
 
     /// Events sent from now on.
     pub fn subscribe(&self) -> Subscriber {
-        // Under the lock, so no event falls between x and last_seq.
+        // Under the lock, so no event falls between rx and last_seq.
         let state = lock(&self.shared.state);
         Subscriber {
             rx: self.shared.tx.subscribe(),

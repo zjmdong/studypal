@@ -136,6 +136,47 @@ impl Recorder {
             }
         }
     }
+    pub fn compaction(&self, turn: &str, to_seq: u64, failure: Option<&'static str>) {
+        self.update(turn, |r| {
+            r.compactions.push(json!({
+                "from_seq":1, "to_seq":to_seq, "failed":failure.is_some(), "reason":failure,
+            }));
+            if let Some(reason) = failure {
+                r.errors
+                    .push(json!({"message":format!("自动整理失败 ({reason})")}));
+            }
+        });
+        self.refresh();
+    }
+    pub fn background_usage(&self, turn: &str, kind: &'static str, u: crate::llm::Usage) {
+        self.update(turn, |r| {
+            let total = r.usage.get_or_insert_with(|| json!({}));
+            for (key, n) in [
+                ("input", u.input_tokens),
+                ("cached", u.cached_tokens),
+                ("output", u.output_tokens),
+            ] {
+                total[key] = json!(total[key].as_u64().unwrap_or_default() + u64::from(n));
+            }
+            let entries = total
+                .as_object_mut()
+                .unwrap()
+                .entry("background")
+                .or_insert_with(|| json!([]));
+            entries
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"kind":kind, "usage":u}));
+        });
+        self.refresh();
+    }
+    fn refresh(&self) {
+        if self.session.strong_count() > 0 {
+            if let Some(notify) = &self.on_finished {
+                notify();
+            }
+        }
+    }
     pub fn ledger(&self, turn: &str, ledger: &Ledger) {
         self.update(turn, |r| {
             let mut value = serde_json::to_value(ledger).expect("ledger serializes");
@@ -205,13 +246,16 @@ impl EventSink for Recorder {
             TurnEvent::ToolStarted { .. }
             | TurnEvent::ToolFinished { .. }
             | TurnEvent::Compacted { .. }
+            | TurnEvent::OmissionFinished { .. }
             | TurnEvent::Usage { .. }
             | TurnEvent::Error { .. } => {
                 let mut value = serde_json::to_value(&e.event).expect("event serializes");
                 self.clean_value(&mut value);
                 value["at_ms"] = json!(e.at_ms);
                 match e.event {
-                    TurnEvent::Compacted { .. } => r.compactions.push(value),
+                    TurnEvent::Compacted { .. } | TurnEvent::OmissionFinished { .. } => {
+                        r.compactions.push(value)
+                    }
                     TurnEvent::Usage { .. } => r.usage = Some(value),
                     TurnEvent::Error { .. } => r.errors.push(value),
                     _ => r.tools.push(value),
@@ -219,10 +263,8 @@ impl EventSink for Recorder {
             }
             _ => {}
         });
-        if e.event.is_finished() && self.session.strong_count() > 0 {
-            if let Some(notify) = &self.on_finished {
-                notify();
-            }
+        if e.event.is_finished() {
+            self.refresh();
         }
     }
 }

@@ -26,7 +26,7 @@ async function fileTransaction(mode, work) {
 }
 function rememberFiles(chat, files) {
   for (const file of files) fileMemory.set(file.id, { ...file, chat });
-  return files.map(({ id, name }) => ({ id, name }));
+  return files.map(({ id, name, camera }) => ({ id, name, camera: !!camera }));
 }
 function toDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -37,6 +37,12 @@ function toDataURL(file) {
   });
 }
 async function prepareFile(file) {
+  if (/\.pdf$/i.test(file.name)) {
+    if (file.size > 20 * 1024 * 1024) throw Error("PDF 最大为 20 MB");
+    return invoke("prepare_pdf", { name: file.name, chat: current.id,
+      data: (await toDataURL(file)).split(",")[1],
+    });
+  }
   if (file.size > 10 * 1024 * 1024) throw Error("单个附件最大为 10 MB");
   const item = { id: makeId(), name: file.name, images: [], text: "" };
   if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
@@ -58,10 +64,6 @@ async function prepareFile(file) {
     } finally {
       bitmap.close();
     }
-  } else if (/\.pdf$/i.test(file.name)) {
-    item.images = await invoke("pdf_pages", {
-      data: (await toDataURL(file)).split(",")[1],
-    });
   } else if (/\.(md|txt|csv)$/i.test(file.name)) {
     item.text = new TextDecoder("utf-8", { fatal: true }).decode(
       await file.arrayBuffer(),
@@ -107,17 +109,19 @@ function viewFile(item) {
     img.alt = item.name + " " + (index + 1);
     content.append(img);
   }
-  if (item.text) {
+  const note = item.pending_pdf ? tr("PDF 已就绪，发送后可预览")
+    : item.preview ? tr("第 {page} 页预览，共 {total} 页", item.preview) : item.text;
+  if (note) {
     const pre = document.createElement("pre");
-    pre.textContent = item.text;
+    pre.textContent = note;
     content.append(pre);
   }
   dialog.show();
 }
-function loadFile(id) {
+function loadFile(id, thumbnail = false) {
   return fileMemory.has(id)
     ? Promise.resolve(fileMemory.get(id))
-    : invoke("read_attachment", { chat: current.id, id });
+    : invoke("read_attachment", { chat: current.id, id, thumbnail });
 }
 function showMessageFiles(node, refs) {
   if (!refs?.length) return;
@@ -129,10 +133,14 @@ function showMessageFiles(node, refs) {
     slot.className = "attachment-slot";
     slot.setAttribute("aria-label", ref.name);
     strip.append(slot);
-    loadFile(ref.id)
+    loadFile(ref.id, true)
       .then((item) => {
         if (item)
-          slot.replaceWith(makeAttachmentButton(item, () => viewFile(item)));
+          slot.replaceWith(makeAttachmentButton(item, () => {
+            loadFile(ref.id).then((file) => {
+              if (file) viewFile(file);
+            }).catch(() => toast(tr("本机附件暂不可用")));
+          }));
       })
       .catch(() => {
         slot.title = tr("本机附件暂不可用");
@@ -177,10 +185,13 @@ async function importFiles(files) {
   importing++;
   layout();
   try {
+    const adding = [...files].reduce((sum, f) => sum + f.size, 0) + draftFiles.reduce((sum, f) => sum + f.sourceBytes, 0);
+    if (!(await space.room(adding))) return;
     for (const file of files) {
       if (generation !== draftGeneration) break;
       if (draftFiles.length >= 6) throw Error("每条消息最多 6 个附件");
       const item = await prepareFile(file);
+      item.sourceBytes = file.size;
       if (generation !== draftGeneration) break;
       const pages = [...draftFiles, item].flatMap((f) => f.images);
       if (
@@ -211,7 +222,8 @@ function wireAttachments() {
   ]) {
     id(button).onclick = () => {
       menu.open = false;
-      id(input).click();
+      if (space.full) space.ask();
+      else id(input).click();
     };
   }
   const hasFiles = (e) => e.dataTransfer?.types.includes("Files");

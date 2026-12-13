@@ -10,6 +10,7 @@ use super::*;
 use crate::test_server::*;
 use std::path::PathBuf;
 use std::time::Duration;
+use studypal_harness::testing::{FakeProvider, Script as Model};
 
 struct Case {
     name: &'static str,
@@ -122,7 +123,8 @@ async fn new_path(case: &Case) -> Recording {
     let ask = TextQuestion {
         question: QUESTION,
         scene: &scene,
-        history: &pairs,
+        history: &previous_turns(&pairs),
+        conversation: "text",
         speak: case.speak,
     };
     let result = answer_text(&cloud, ask, notify.clone(), None, &cancel).await;
@@ -164,25 +166,23 @@ async fn the_chat_page_sees_the_same_events() {
     assert_eq!(get("empty-sentence").end, "模型返回空句");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_passage_read_aloud_finishes_before_complete() {
-    // The model calls read_aloud on DeepSeek, then answers. The passage is read once,
-    // the answer after it is read once the passage ends, and complete waits for both.
+async fn spoken(
+    fake: &FakeProvider,
+    turn: Option<Active>,
+) -> (Result<TurnStatus, String>, Arc<Events>) {
     let url = serve(Script::stream(Vec::new(), None));
     let speech = Cloud::new(options(&url)).unwrap().speech_queue();
-    let call = r#"{"text":"Listen carefully.","pace":"slow"}"#;
-    let fake = studypal_harness::testing::FakeProvider::with([
-        studypal_harness::testing::Script::call("call-1", "read_aloud", call),
-        studypal_harness::testing::Script::answer(&answer()),
-    ]);
-    let mut settings = options(&url);
-    settings.apis.chat.url = "https://api.deepseek.com".into();
+    let settings = Options {
+        turn,
+        wake_words: vec!["小派".into()],
+        ..Default::default()
+    };
     let selection = selection(&settings).unwrap();
     assert!(selection.tools_with_json);
     let events = Arc::new(Events::default());
     let notify: Notify = Arc::new(sink(&events, None));
     let status = run(
-        &fake,
+        fake,
         &selection,
         TutorTurn {
             options: &settings,
@@ -203,7 +203,20 @@ async fn a_passage_read_aloud_finishes_before_complete() {
         &CancellationToken::new(),
     )
     .await;
-    assert_eq!(status.map(|a| a.status), Ok(TurnStatus::Completed));
+    (status.map(|a| a.status), events)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passage_read_aloud_finishes_before_complete() {
+    // The model calls read_aloud on DeepSeek, then answers. The passage is read once,
+    // the answer after it is read once the passage ends, and complete waits for both.
+    let call = r#"{"text":"Listen carefully.","pace":"slow"}"#;
+    let fake = FakeProvider::with([
+        Model::call("call-1", "read_aloud", call),
+        Model::answer(&answer()),
+    ]);
+    let (status, events) = spoken(&fake, None).await;
+    assert_eq!(status, Ok(TurnStatus::Completed));
     let requests = fake.requests();
     assert_eq!(requests[0].tools[0].name, "read_aloud");
     // Everything was spoken before the turn returned.
@@ -230,4 +243,111 @@ async fn a_passage_read_aloud_finishes_before_complete() {
         .sum();
     // The mock speaks 4 bytes per request.
     assert_eq!(total, 4 * 5, "the passage, then each of the four sentences");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn immediate_format_failure_after_a_sentence_keeps_its_caption_with_speech_on() {
+    // Both chunks arrive before the speech consumer gets a chance to run.
+    let fake = FakeProvider::with([
+        Model::answer(r#"{"sentences":[{"display":"好。","speech":"好。"},"#),
+        Model::answer(&answer()),
+    ]);
+    let (status, events) = spoken(&fake, None).await;
+    assert_eq!(status, Err("模型未返回完整的字幕与朗读稿".into()));
+    assert_eq!(fake.calls(), 1);
+    let events = events.0.lock().unwrap();
+    let captions = events
+        .iter()
+        .filter(|(k, _)| k == "answer")
+        .map(|(_, d)| &d["text"]);
+    assert_eq!(captions.collect::<Vec<_>>(), ["好。"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_format_retry_after_a_passage_is_queued_even_without_a_caption() {
+    let fake = FakeProvider::with([
+        Model::call("call-1", "read_aloud", r#"{"text":"Listen carefully."}"#),
+        Model::answer("{"),
+        Model::answer(&answer()),
+    ]);
+    let (status, events) = spoken(&fake, None).await;
+    assert_eq!(status, Err("模型未返回完整的字幕与朗读稿".into()));
+    assert_eq!(fake.calls(), 2);
+    // The failed reply now gets one local error caption, never a second reading.
+    let events = events.0.lock().unwrap();
+    let answers: Vec<_> = events.iter().filter(|(k, _)| k == "answer").collect();
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].1["text"]
+        .as_str()
+        .is_some_and(|text| !text.is_empty()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn format_retry_speaks_once_and_persists_both_charges_on_one_turn() {
+    use studypal_harness::llm::FinishReason;
+
+    assert!(crate::test_mode::data_dir().is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::conversations::Database::open(Ok(dir.path().to_owned()));
+    let active = db.bind("text", "first".into()).await.unwrap();
+    active
+        .store
+        .write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','synthetic',0,0);
+             INSERT INTO conversations(id,client_id,project_id,kind,created_at,updated_at)
+             VALUES('text','text','p','text',0,0);",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let fake = FakeProvider::with([
+        Model::new()
+            .text(r#"{"sentences":[{"display":"坏句","speech":""}]}"#)
+            .usage(7, 3, 5)
+            .done(FinishReason::Stop),
+        Model::new()
+            .text(r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#)
+            .usage(15, 8, 3)
+            .done(FinishReason::Stop),
+    ]);
+    let (status, events) = spoken(&fake, Some(active.clone())).await;
+    assert_eq!(status, Ok(TurnStatus::Completed));
+    assert_eq!(fake.calls(), 2);
+    let events = events.0.lock().unwrap();
+    let payloads = |kind: &'static str| {
+        events
+            .iter()
+            .filter_map(move |(k, d)| (k == kind).then_some(d))
+    };
+    assert_eq!(
+        payloads("answer").map(|d| &d["text"]).collect::<Vec<_>>(),
+        ["好。"]
+    );
+    let audio: usize = payloads("audio")
+        .map(|d| STANDARD.decode(d["data"].as_str().unwrap()).unwrap().len())
+        .sum();
+    assert_eq!(audio, 4, "one speech request");
+    let receipts: Vec<_> = payloads("usage").cloned().collect();
+    assert_eq!(receipts.len(), 2);
+    let total: i64 = receipts
+        .iter()
+        .map(|r| (r["cost"]["amount"].as_f64().unwrap() * 1e9).round() as i64)
+        .sum();
+    assert!(total > 0);
+    active
+        .store
+        .read(|c| {
+            let (count,input,cached,output,cost,raw):(i64,i64,i64,i64,i64,String) = c.query_row(
+            "SELECT count(*), input_tokens, cached_tokens, output_tokens, cost_cny, request_usage
+             FROM turns WHERE runtime_id IS NOT NULL",
+            [],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)),
+        )?;
+            assert_eq!((count, input, cached, output, cost), (1, 22, 11, 8, total));
+            assert_eq!(serde_json::from_str::<Vec<Value>>(&raw).unwrap(), receipts);
+            Ok(())
+        })
+        .unwrap();
 }

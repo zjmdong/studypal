@@ -53,8 +53,9 @@ impl TokenEstimator {
             Message::Assistant {
                 content,
                 tool_calls,
+                reasoning_content,
             } => tool_calls.iter().fold(
-                self.text(content.as_deref().unwrap_or_default()),
+                self.text(content.as_deref().unwrap_or_default()) + self.text(reasoning_content),
                 |total, c| {
                     total
                         .saturating_add(self.text(&c.name))
