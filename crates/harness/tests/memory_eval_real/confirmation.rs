@@ -62,9 +62,7 @@ async fn reasserting_an_extracted_habit_keeps_its_id_and_both_sources() -> Resul
         Script::answer(
             r#"{"decision":"same","values":[],"target":1,"slot":"每周整理错题本","evidence":"每周日下午整理错题本"}"#,
         ),
-        Script::answer(
-            r#"{"sentences":[{"display":"之前已经记着了。","speech":"之前已经记着了。"}]}"#,
-        ),
+        Script::answer(r#"{"yes":true}"#),
     ]);
     let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
     let result = explicit_in(&chat, &selection, &request(), &active).await?;
@@ -79,11 +77,76 @@ async fn reasserting_an_extracted_habit_keeps_its_id_and_both_sources() -> Resul
     let requests = chat.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[1].purpose, studypal_harness::llm::Purpose::Memory);
-    let receipt = requests[2].body(&selection.wire);
-    let text = receipt["messages"].as_array().unwrap().last().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(text.contains("之前已经记着了，没有重复保存"));
+    assert_eq!(requests[2].purpose, studypal_harness::llm::Purpose::Memory);
+    assert_eq!(result["events"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        result["events"][2]["text"],
+        "保留的原记录是「每周日下午整理错题本」。没有另存新内容。"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_false_same_cannot_confirm_the_students_unwritten_goal() -> Result<()> {
+    const OLD: &str = "我参加的高中物理竞赛初赛目标是105分。";
+    const NEW: &str = "我的高中生物竞赛初赛目标是105分。";
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    for mixed in [false, true] {
+        let (_dir, mut active) = isolated().await?;
+        seed(&active, "study", &[]).await?;
+        let save = |text| Script::call("save", "remember", &json!({"text":text}).to_string());
+        let setup = FakeProvider::with([
+            save(OLD),
+            Script::answer(r#"{"sentences":[{"display":"已新增。","speech":"已新增。"}]}"#),
+        ]);
+        let mut turn = request();
+        turn.user = format!("请记住：{OLD}");
+        let prior = explicit_in(&setup, &selection, &turn, &active).await?;
+        let id = &prior["items"][0]["id"];
+        active.anchor = new_id();
+        turn.user = format!("请记住：{NEW}");
+        if mixed {
+            turn.user.push_str("另外，二加二等于多少？");
+        }
+        // Force both classifiers to be wrong. The local receipt must still
+        // report the actual row, while a separate question needs an answer.
+        let chat = FakeProvider::with([
+            save(NEW),
+            Script::answer(
+                r#"{"decision":"same","values":["105分"],"target":1,"slot":"竞赛目标","evidence":"生物竞赛初赛目标是105分"}"#,
+            ),
+            Script::answer(r#"{"yes":true}"#),
+            Script::answer(r#"{"sentences":[{"display":"等于四。","speech":"等于四。"}]}"#),
+        ]);
+        let row = explicit_in(&chat, &selection, &turn, &active).await?;
+        assert_eq!(row["completed"], true);
+        let current = row["items"].as_array().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(&current[0]["id"], id);
+        assert_eq!(current[0]["text"], OLD);
+        assert_eq!(current[0]["sources"].as_array().unwrap().len(), 2);
+        let events = row["events"].as_array().unwrap();
+        assert_eq!(events[1]["ok"], true);
+        assert_eq!(&events[1]["item"], id);
+        assert_eq!(
+            events[2]["text"],
+            format!("保留的原记录是「{OLD}」。没有另存新内容。")
+        );
+        assert_eq!(events.len(), 3 + usize::from(mixed));
+        let requests = chat.requests();
+        assert_eq!(requests.len(), 3 + usize::from(mixed));
+        if mixed {
+            assert!(events[3]["text"].as_str().unwrap().contains("等于四"));
+            let body = requests[3].body(&selection.wire);
+            let message = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap();
+            assert!(message.contains("未另存新内容"));
+            assert!(
+                !message.contains("已经记着") && !message.contains(OLD) && !message.contains(NEW)
+            );
+        }
+    }
     Ok(())
 }
 

@@ -271,6 +271,22 @@ struct MemoryTool<'a> {
     spec: ToolSpec,
     comparison: Option<Comparison<'a>>,
 }
+
+enum MemoryEdit {
+    Existing {
+        text: String,
+        exact: bool,
+    },
+    Created {
+        revision: i64,
+        retired: Option<(String, String, String)>,
+    },
+    Forgotten {
+        revision: i64,
+        prior: String,
+    },
+}
+
 #[cfg(test)]
 pub fn tools(active: &Active, question: &str) -> Vec<Arc<dyn Tool>> {
     for_turn(active, question, &[], None)
@@ -495,7 +511,8 @@ impl MemoryTool<'_> {
             Decision::Add
         };
         let cancel = ctx.cancel.clone();
-        let (id, before, revision, retired) =
+        let complete = save && key(without_request(command)) == key(&text);
+        let (id, edit) =
             self.active
                 .store
                 .write(move |tx| {
@@ -550,21 +567,31 @@ impl MemoryTool<'_> {
                             .ok_or_else(invalid)?
                         {
                             Remembered::Created(id) => id,
-                            Remembered::Existing(id) => return Ok((id, String::new(), None, None)),
+                            Remembered::Existing(id) => {
+                                // Exact matches and verified merges both cite an existing
+                                // row. Read the actual wording under the same write lock.
+                                let text = tx.query_row(
+                                    "SELECT text FROM memory_items WHERE id=?",
+                                    [&id],
+                                    |r| r.get(0),
+                                )?;
+                                return Ok((
+                                    id,
+                                    MemoryEdit::Existing {
+                                        text,
+                                        exact: change.target.is_none(),
+                                    },
+                                ));
+                            }
                         };
                         let revision: i64 = tx.query_row(
                             "SELECT updated_at FROM memory_items WHERE id=?",
                             [&id],
                             |r| r.get(0),
                         )?;
-                        Ok((
-                            id,
-                            String::new(),
-                            Some(revision),
-                            // Only a supersede actually committed under this lock has
-                            // both a new row and a revalidated predecessor.
-                            change.target.map(|(id, old)| (id, old, change.fact.text)),
-                        ))
+                        // Only a committed supersede has a revalidated predecessor.
+                        let retired = change.target.map(|(id, old)| (id, old, change.fact.text));
+                        Ok((id, MemoryEdit::Created { revision, retired }))
                     } else {
                         let id = args["id"].as_str().ok_or_else(invalid)?;
                         let prior: String = tx.query_row(
@@ -579,19 +606,34 @@ impl MemoryTool<'_> {
                         params![now, id], |r| r.get::<_, i64>(0),
                     )?;
                         tx.execute("DELETE FROM memory_fts WHERE ref_id=?", [id])?;
-                        Ok((id.into(), prior, Some(revision), None))
+                        Ok((id.into(), MemoryEdit::Forgotten { revision, prior }))
                     }
                 })
                 .await?;
-        // Merging a source must not issue an undo token that deletes the original.
-        let Some(revision) = revision else {
-            let mut result =
-                ToolResult::ok(format!("这条之前已经记着了，没有重复保存。编号：{id}"));
-            result.card = Some(Card {
-                kind: "memory".into(),
-                data: json!({"id":id,"action":op}),
-            });
-            return Ok(result);
+        let (before, revision, retired) = match edit {
+            MemoryEdit::Existing { text, exact } => {
+                // Cite only the unchanged row. Even a mistaken semantic match must
+                // not confirm the student's new wording or permit deleting the row.
+                let mut result = ToolResult::ok(if exact {
+                    format!("这条之前已经记着了，没有重复保存。编号：{id}")
+                } else {
+                    format!("仅关联了原记录，已向学生显示原文。未另存新内容，请勿再确认，只回答剩余问题。编号：{id}")
+                });
+                result.card = Some(Card {
+                    kind: "memory".into(),
+                    data: json!({"id":id,"action":op,"existing":true}),
+                });
+                let text = if studypal_harness::channels::scene::asks_in_chinese(original) {
+                    format!("保留的原记录是「{text}」。没有另存新内容。")
+                } else {
+                    format!("The existing memory is “{text}”. No new entry was added.")
+                };
+                result.receipt =
+                    Some(studypal_harness::registry::tool::ToolReceipt { text, complete });
+                return Ok(result);
+            }
+            MemoryEdit::Created { revision, retired } => (String::new(), revision, retired),
+            MemoryEdit::Forgotten { prior, revision } => (prior, revision, None),
         };
         {
             let mut index = self
@@ -627,7 +669,7 @@ impl MemoryTool<'_> {
             result.receipt = Some(studypal_harness::registry::tool::ToolReceipt {
                 text,
                 // A shorter extract can leave another question or request to answer.
-                complete: key(without_request(command)) == key(&new),
+                complete,
             });
         }
         Ok(result)

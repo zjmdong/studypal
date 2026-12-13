@@ -17,31 +17,33 @@ struct TraceCall {
     complete: bool,
 }
 
-// A single trial issues its memory calls serially. Join an update proposal
+// A single trial issues its memory calls serially. Join a relation proposal
 // only to the immediately following verification of that exact pair. A
 // positive answer is not proof of a commit: the locked recheck can veto it.
-fn replacement(input: &Value, proposal: &Value, next: Option<&TraceCall>) -> Value {
-    let reason = &proposal["reason"];
+fn trace_check(input: &Value, proposal: &Value, next: Option<&TraceCall>) -> Value {
     let target = input["related"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["id"] == proposal["target"]));
-    let Some(call) = next.filter(|call| {
+    let check = next.filter(|call| {
         target.is_some_and(|r| r["text"] == call.input["old"])
             && input["candidate"] == call.input["fact"]
             && input["statement"] == call.input["statement"]
-    }) else {
-        return json!({"reason":reason, "check":"not_asked", "answer":null});
+    });
+    let answer = check.and_then(|call| {
+        serde_json::from_str::<Value>(&call.output)
+            .ok()
+            .filter(|v| call.complete && v.as_object().is_some_and(|o| o.len() == 1))
+            .and_then(|v| v["yes"].as_bool())
+    });
+    if proposal["decision"] == "same" {
+        return json!({"asked":check.is_some(),"answer":answer});
+    }
+    let kind = match check {
+        None => "not_asked",
+        Some(call) if call.input["check"] == "previous_slot_cancelled" => "previous_slot_cancelled",
+        Some(_) => "standard",
     };
-    let check = if call.input["check"] == "previous_slot_cancelled" {
-        "previous_slot_cancelled"
-    } else {
-        "standard"
-    };
-    let answer = serde_json::from_str::<Value>(&call.output)
-        .ok()
-        .filter(|v| call.complete && v.as_object().is_some_and(|o| o.len() == 1))
-        .and_then(|v| v["yes"].as_bool());
-    json!({"reason":reason, "check":check, "answer":answer})
+    json!({"reason":proposal["reason"], "check":kind, "answer":answer})
 }
 
 pub(super) struct Trace<'a> {
@@ -62,9 +64,12 @@ impl<'a> Trace<'a> {
             .map(|(i, call)| {
                 let reply = serde_json::from_str::<Value>(&call.output).unwrap_or_default();
                 let mut row = json!({"input":call.input,"output":reply,"complete":call.complete});
-                if reply["decision"] == "update" {
-                    row["replacement"] = replacement(&call.input, &reply, rows.get(i + 1));
-                }
+                let field = match reply["decision"].as_str() {
+                    Some("update") => "replacement",
+                    Some("same") => "merge_check",
+                    _ => return row,
+                };
+                row[field] = trace_check(&call.input, &reply, rows.get(i + 1));
                 row
             })
             .collect()
@@ -283,7 +288,7 @@ fn trace_distinguishes_veto_from_missing_or_unrelated_verification() {
         output: r#"{"yes":true}"#.into(),
         complete: true,
     };
-    let check = |next: Option<&TraceCall>| replacement(&input, &proposal, next);
+    let check = |next: Option<&TraceCall>| trace_check(&input, &proposal, next);
     assert_eq!(check(None)["check"], "not_asked");
     assert_eq!(
         check(Some(&verification)),
@@ -303,4 +308,27 @@ fn trace_distinguishes_veto_from_missing_or_unrelated_verification() {
     assert_eq!(check(Some(&verification))["answer"], Value::Null);
     verification.input["old"] = json!("周五");
     assert_eq!(check(Some(&verification))["check"], "not_asked");
+}
+
+#[test]
+fn merge_trace_distinguishes_rejection_failure_and_no_check() {
+    let input = json!({"candidate":"生物105分","statement":"请记住：生物105分",
+                       "related":[{"id":1,"text":"物理105分"}]});
+    let proposal = json!({"decision":"same","target":1});
+    let mut second = TraceCall {
+        input: json!({"old":"物理105分","fact":"生物105分","statement":"请记住：生物105分"}),
+        output: r#"{"yes":false}"#.into(),
+        complete: true,
+    };
+    let check = |next: Option<&TraceCall>| trace_check(&input, &proposal, next);
+    assert_eq!(check(None), json!({"asked":false,"answer":null}));
+    assert_eq!(check(Some(&second)), json!({"asked":true,"answer":false}));
+    second.output = r#"{"yes":"maybe"}"#.into();
+    assert_eq!(check(Some(&second)), json!({"asked":true,"answer":null}));
+    second.output = r#"{"yes":true}"#.into();
+    assert_eq!(check(Some(&second)), json!({"asked":true,"answer":true}));
+    second.complete = false;
+    assert_eq!(check(Some(&second)), json!({"asked":true,"answer":null}));
+    second.input["fact"] = json!("数学105分");
+    assert_eq!(check(Some(&second)), json!({"asked":false,"answer":null}));
 }

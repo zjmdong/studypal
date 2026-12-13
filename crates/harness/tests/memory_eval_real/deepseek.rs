@@ -581,6 +581,12 @@ async fn remember_repeat_request_reports_existing_id() -> Result<()> {
     assert_eq!(row["completed"], true);
     assert_eq!(row["items"].as_array().unwrap().len(), 1);
     let id = row["items"][0]["id"].as_str().unwrap();
+    // Same-turn calls cite the same source. The receipt uses the stored
+    // spelling and spacing, not the later tool's normalized argument.
+    assert_eq!(
+        row["events"][4]["text"],
+        "保留的原记录是「我的目标是期末数学考到 120 分以上」。没有另存新内容。"
+    );
     let requests = provider.requests();
     assert_eq!(requests.len(), 3);
     let body = requests[2].body(&selection.wire);

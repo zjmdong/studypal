@@ -226,6 +226,7 @@ impl EventSink for Bridge {
                     && card.as_ref().is_some_and(|c| {
                         c.kind == "memory"
                             && c.data["action"] == "remember"
+                            && c.data["existing"] != true
                             && c.data["id"].is_string()
                     })
                 {

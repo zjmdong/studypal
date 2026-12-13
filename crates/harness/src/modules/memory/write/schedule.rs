@@ -28,7 +28,7 @@ fn quantity(day: &str, tail: &str) -> bool {
 }
 
 impl<'a> Schedule<'a> {
-    fn parse(text: &'a str) -> Self {
+    fn parse(text: &'a str, keep_content: bool) -> Self {
         static SLOT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
                 r"(每)?(?:周|星期|礼拜)\s*([一二三四五六日天1-7１-７])",
@@ -60,12 +60,16 @@ impl<'a> Schedule<'a> {
                 result.periods.push(cap.get(4).unwrap().as_str());
             }
             // Keep quantities separated even if a slot moves in the sentence.
-            result
-                .rest
-                .extend(numbers::key(&text[start..token.start()]));
+            if keep_content {
+                result
+                    .rest
+                    .extend(numbers::key(&text[start..token.start()]));
+            }
             start = token.end();
         }
-        result.rest.extend(numbers::key(&text[start..]));
+        if keep_content {
+            result.rest.extend(numbers::key(&text[start..]));
+        }
         result
     }
 
@@ -79,19 +83,148 @@ impl<'a> Schedule<'a> {
 
 // A different slot alone cannot establish that the old schedule ended.
 pub(super) fn only_slot_differs(old: &str, new: &str) -> bool {
-    let (old, new) = (Schedule::parse(old), Schedule::parse(new));
+    let (old, new) = (Schedule::parse(old, true), Schedule::parse(new, true));
     old.differs(&new) && old.weekly == new.weekly && old.daily == new.daily && old.rest == new.rest
 }
 
 // A statement can repeat the old slot, omit the activity or rephrase it.
 // Whether it actually cancels that slot is left to independent verification.
 pub(super) fn different_slots(old: &str, new: &str) -> bool {
-    Schedule::parse(old).differs(&Schedule::parse(new))
+    Schedule::parse(old, false).differs(&Schedule::parse(new, false))
+}
+
+// Changes in word order, omissions and these eight function words don't
+// establish a change of plan. Count occurrences to keep new numbers and
+// repeated content distinct. Interpret any added content in verification.
+pub(super) fn no_change_content(old: &str, statement: &str) -> bool {
+    fn content(text: &str) -> impl Iterator<Item = numbers::Part<'_>> {
+        let text = text.trim();
+        // 另外请记住 is a request prefix. Keep 另外 inside the fact.
+        let text = text
+            .strip_prefix("另外")
+            .filter(|rest| without_request(rest) != *rest)
+            .unwrap_or(text);
+        const PARTICLES: &str = "我去都也要会的了";
+        Schedule::parse(text, true)
+            .rest
+            .into_iter()
+            .filter(|part| !matches!(part, numbers::Part::Char(c) if PARTICLES.contains(*c)))
+    }
+    let mut available = std::collections::HashMap::<_, usize>::new();
+    for part in content(old) {
+        *available.entry(part).or_default() += 1;
+    }
+    content(statement).all(|part| {
+        let Some(count) = available.get_mut(&part) else {
+            return false;
+        };
+        if *count == 0 {
+            return false;
+        }
+        *count -= 1;
+        true
+    })
+}
+
+// A question can constrain either dimension independently. An unspecified
+// weekday is not evidence that a practice takes place every day.
+pub(crate) struct Recurrence<'a> {
+    days: u8,
+    periods: Vec<&'a str>,
+}
+
+impl<'a> Recurrence<'a> {
+    fn parse(text: &'a str) -> Self {
+        const WORKDAYS: u8 = 0b001_1111;
+        const WEEKEND: u8 = 0b110_0000;
+        let schedule = Schedule::parse(text, false);
+        let mut days = 0;
+        if text.contains("每天") {
+            days |= WORKDAYS | WEEKEND;
+        }
+        if text.contains("工作日") {
+            days |= WORKDAYS;
+        }
+        if text.contains("周末") {
+            days |= WEEKEND;
+        }
+        for day in schedule.days {
+            days |= 1 << (day - 1);
+        }
+        Self {
+            days,
+            periods: schedule.periods,
+        }
+    }
+
+    pub(crate) fn question(text: &'a str) -> Option<Self> {
+        let q = Self::parse(text);
+        ((q.days != 0 && !text.contains("每天")) || !q.periods.is_empty()).then_some(q)
+    }
+
+    pub(crate) fn matches(&self, text: &str) -> bool {
+        let item = Recurrence::parse(text);
+        item.days != 0
+            && (self.days == 0 || self.days & item.days != 0)
+            && (self.periods.is_empty() || self.periods.iter().any(|p| item.periods.contains(p)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slots_and_particles_do_not_supply_new_content() {
+        for (old, statement) in [
+            (
+                "我每周四晚上做生物题。",
+                "另外请记住，我每周日晚上做生物题。",
+            ),
+            ("我周一去打球。", "请记住：周四，我也要去打球了。"),
+            ("我每周一晚上会去操场跑步", "我每周四晚上跑步"),
+            ("我每天早上做十道题", "每天晚上我要做10道题。"),
+            ("周四去图书馆看书", "我看的书，都要周一去图书馆。"),
+        ] {
+            assert!(no_change_content(old, statement), "{old} / {statement}");
+        }
+        for statement in [
+            "请记住：羽毛球现在周四打了",
+            "请记住：我改到周四打羽毛球",
+            "周一不打了，换成周四",
+            "羽毛球，以后周四打。",
+        ] {
+            assert!(!no_change_content("我每周一下午打羽毛球", statement));
+        }
+        assert!(!no_change_content("周一做12题", "周二做2题"));
+        assert!(!no_change_content("周一听课", "周二听听课"));
+    }
+
+    #[test]
+    fn day_and_period_constraints_are_independent() {
+        for (query, text, matching) in [
+            ("周一", "每天跑步", true),
+            ("星期五", "工作日练琴", true),
+            ("礼拜六", "工作日练琴", false),
+            ("周日", "周末练琴", true),
+            ("周五", "周末练琴", false),
+            ("周四", "我早上练口算", false),
+            ("周一", "每周一次晨练", false),
+            ("周三晚上", "每星期三晚上听音乐", true),
+            ("周三晚上", "每天中午读书", false),
+            ("周三晚上", "每周五晚上听音乐", false),
+            ("晚上", "每周五晚上听音乐", true),
+            ("中午", "每天中午练鼓", true),
+            ("中午", "每天练鼓", false),
+        ] {
+            assert_eq!(
+                Recurrence::question(query).unwrap().matches(text),
+                matching,
+                "{query} / {text}"
+            );
+        }
+        assert!(Recurrence::question("哪几天练琴？").is_none());
+    }
 
     #[test]
     fn compare_slots_separately_from_the_activity_and_its_numbers() {

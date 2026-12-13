@@ -4,7 +4,7 @@ mod decision;
 mod evidence;
 mod numbers;
 mod pending;
-mod schedule;
+pub(crate) mod schedule;
 use super::{
     fts,
     vectors::{blob, Index},
@@ -1291,7 +1291,7 @@ mod tests {
             .decide(text, &quote, None)
             .await;
             let requests = provider.requests();
-            assert_eq!(requests.len(), if expected == "update" { 2 } else { 1 });
+            assert_eq!(requests.len(), if expected == "new" { 1 } else { 2 });
             if expected == "update" {
                 for (request, name) in requests.iter().zip(["compare", "verify"]) {
                     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1353,8 +1353,26 @@ mod tests {
         for (text, reason, answer, replace) in [
             (OTHER, "single_value", None, false),
             (OTHER, "same", None, false),
-            (OTHER, "explicit_change", Some(r#"{"yes":false}"#), false),
-            (OTHER, "explicit_change", Some(r#"{"yes":"unsure"}"#), false),
+            (OTHER, "explicit_change", None, false),
+            (
+                "我每周四下午也要去打羽毛球了",
+                "explicit_change",
+                None,
+                false,
+            ),
+            (
+                "羽毛球挪到周四",
+                "explicit_change",
+                Some(r#"{"yes":false}"#),
+                false,
+            ),
+            (
+                "羽毛球挪到周四",
+                "explicit_change",
+                Some(r#"{"yes":"unsure"}"#),
+                false,
+            ),
+            ("羽毛球现在周四打了", "explicit_change", Some(CONFIRM), true),
             ("羽毛球改到周四", "explicit_change", Some(CONFIRM), true),
             (
                 "周一不打了，换成周四",
@@ -1425,6 +1443,190 @@ mod tests {
                     )?;
                     assert_eq!(status, if replace { "superseded" } else { "active" });
                     assert_eq!(next, replace.then_some(new));
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_time_in_the_fact_is_not_evidence_of_a_move_in_the_statement() {
+        let (_dir, store) = super::super::database();
+        store
+            .write(|tx| {
+                seed(tx)?;
+                note("t", "每周一下午打羽毛球").apply(tx)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let now = "我每周四下午打羽毛球";
+        let moved = "我每周四下午打羽毛球，原来那天取消";
+        // Extraction can omit the cancellation or add wording not present in
+        // the student's actual turn. The original utterance decides the gate.
+        for (fact, statement, replace) in [
+            (now, moved, true),
+            (moved, now, false),
+            ("打羽毛球", now, false),
+        ] {
+            let relation = json!({"decision":"update","reason":"explicit_change","slot":"羽毛球","target":1,"evidence":now});
+            let provider = FakeProvider::with([
+                Script::answer(&relation.to_string()),
+                Script::answer(CONFIRM),
+            ]);
+            let choice = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(fact, statement, None)
+            .await;
+            assert_eq!(provider.calls(), 1 + usize::from(replace));
+            assert_eq!(matches!(choice, Decision::Replace(_)), replace);
+        }
+    }
+
+    #[tokio::test]
+    async fn previous_schedule_holdout_separates_added_slots_from_all_real_moves() {
+        // Synthetic H-103 inputs, including actual omissions by the model.
+        // Neither the outcome nor any old model answer is fed to the writer.
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/memory_eval_real/holdout_v4.json"
+        ))
+        .unwrap();
+        let replay: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../tests/memory_eval_real/schedule_replay.json"
+        ))
+        .unwrap();
+        for case in &cases[..6] {
+            let turns = case["turns"].as_array().unwrap();
+            let old = without_request(turns[0].as_str().unwrap());
+            let statement = turns.last().unwrap().as_str().unwrap();
+            assert!(
+                schedule::different_slots(old, statement)
+                    && schedule::no_change_content(old, statement),
+                "{case}"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut moves = 0;
+        for row in &replay {
+            let id = row["id"].as_str().unwrap();
+            let run = row["run"].as_u64().unwrap();
+            assert!((1..=3).contains(&run) && seen.insert((id, run)));
+            let case = cases.iter().find(|v| v["id"] == id).unwrap();
+            let old = row["old"].as_str().unwrap().to_owned();
+            let new = row["fact"].as_str().unwrap();
+            let statement = case["turns"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_str()
+                .unwrap();
+            let replace = matches!(
+                case["category"].as_str(),
+                Some("explicit" | "natural" | "once")
+            );
+            let (_dir, store) = super::super::database();
+            store
+                .write(move |tx| {
+                    seed(tx)?;
+                    note("t", &old).apply(tx)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let proposal = json!({"decision":"update","reason":"explicit_change","target":1,
+                                "slot":"日程","evidence":statement});
+            let provider = FakeProvider::with([
+                Script::answer(&proposal.to_string()),
+                Script::answer(CONFIRM),
+            ]);
+            let choice = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(new, statement, None)
+            .await;
+            if replace {
+                assert!(matches!(choice, Decision::Replace(_)), "{row}");
+                assert_eq!(provider.calls(), 2);
+                let check = provider.requests()[1].body(&Default::default());
+                assert!(check.to_string().contains("previous_slot_cancelled"));
+                moves += 1;
+            } else {
+                assert!(matches!(choice, Decision::KeepBoth), "{row}");
+                assert_eq!(provider.calls(), 1);
+            }
+        }
+        assert_eq!((seen.len() - moves, moves), (10, 60));
+    }
+
+    #[tokio::test]
+    async fn equal_scores_do_not_identify_a_subject_if_the_second_check_fails() {
+        use crate::llm::ErrorCode;
+        const PHYSICS: &str = "我的高中物理竞赛初赛目标是105分";
+        const BIO: &str = "我的高中生物竞赛初赛目标是105分";
+        for review in [
+            Script::answer(r#"{"yes":false}"#),
+            Script::answer(r#"{"yes":"true"}"#),
+            Script::answer(r#"{"yes":true,"other":false}"#),
+            Script::answer("invalid"),
+            Script::refuse(ErrorCode::Timeout, "timeout"),
+        ] {
+            let (_dir, store) = super::super::database();
+            let old = store
+                .write(|tx| {
+                    seed(tx)?;
+                    tx.execute(
+                        "INSERT INTO turns(id,conversation_id,seq,started_at) VALUES('s','c',2,1)",
+                        [],
+                    )?;
+                    Ok(note("t", PHYSICS).apply(tx)?.unwrap())
+                })
+                .await
+                .unwrap();
+            let answer = json!({"decision":"same","target":1,"values":["105分"],"slot":"初赛目标","evidence":"生物竞赛初赛目标"});
+            let provider = FakeProvider::with([Script::answer(&answer.to_string()), review]);
+            let statement = format!("请记住：{BIO}。");
+            let decision = writer(
+                &store,
+                &Index::default(),
+                &provider,
+                &CancellationToken::new(),
+            )
+            .decide(BIO, &statement, None)
+            .await;
+            assert!(matches!(decision, Decision::KeepBoth));
+            let checks = provider.requests();
+            assert_eq!(checks.len(), 2);
+            let body = checks[1].body(&Default::default());
+            let messages = body["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 2);
+            assert!(messages[0].to_string().contains("完全同一件事"));
+            let data: Value =
+                serde_json::from_str(messages[1]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                data,
+                json!({"old":PHYSICS,"statement":statement,"fact":BIO})
+            );
+            store
+                .write(move |tx| {
+                    assert!(matches!(
+                        note("s", BIO).remember(tx, decision)?,
+                        Some(Remembered::Created(_))
+                    ));
+                    let sources: String =
+                        tx.query_row("SELECT sources FROM memory_items WHERE id=?", [old], |r| {
+                            r.get(0)
+                        })?;
+                    assert_eq!(sources, r#"["t"]"#);
+                    assert!(matching_active(tx, "project:p", BIO)?.is_some());
                     Ok(())
                 })
                 .await
@@ -1548,7 +1750,8 @@ mod tests {
                 .await
                 .unwrap();
             let answer = json!({"decision":"same","target":1,"slot":"实验报告","evidence":text,"values":values});
-            let provider = FakeProvider::with([Script::answer(&answer.to_string())]);
+            let provider =
+                FakeProvider::with([Script::answer(&answer.to_string()), Script::answer(CONFIRM)]);
             let choice = writer(
                 &store,
                 &Index::default(),
@@ -1557,7 +1760,7 @@ mod tests {
             )
             .decide(text, text, None)
             .await;
-            assert_eq!(provider.calls(), 1);
+            assert_eq!(provider.calls(), 1 + usize::from(merge));
             store
                 .write(move |tx| {
                     let result = note("t", text).remember(tx, choice)?.unwrap();
@@ -1622,7 +1825,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(changed, n);
-            assert_eq!(provider.calls(), if statement == text { 3 } else { 2 });
+            assert_eq!(provider.calls(), if statement == other { 2 } else { 3 });
             store
                 .read(|c| {
                     let current: String = c.query_row(

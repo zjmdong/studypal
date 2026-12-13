@@ -718,6 +718,12 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
         existing.content,
         "这条之前已经记着了，没有重复保存。编号：legacy"
     );
+    let receipt = existing.receipt.unwrap();
+    assert!(receipt.complete);
+    assert_eq!(
+        receipt.text,
+        "保留的原记录是「请记住：我周末看书。」。没有另存新内容。"
+    );
     assert!(existing.undo_token.is_none());
     let mut id = Value::Null;
     for (i, q) in [
@@ -739,6 +745,11 @@ async fn remember_after_deletion_and_repeated_confirmation_use_one_active_fact()
             assert!(result.undo_token.is_some());
         } else {
             assert_eq!(id, card["id"]);
+            assert_eq!(card["existing"], true);
+            assert_eq!(
+                result.receipt.unwrap().text,
+                "保留的原记录是「我每周六上午复习 2 小时导数。」。没有另存新内容。"
+            );
             assert_eq!(
                 result.content,
                 format!(
