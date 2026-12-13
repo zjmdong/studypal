@@ -454,6 +454,66 @@ async fn recall_request_labels_the_original_after_the_current_record() -> Result
 }
 
 #[tokio::test]
+async fn same_board_distinguishes_weekly_period_tonight_and_empty_slot() -> Result<()> {
+    let selection = tutor_turn::selection(&settings()).map_err(anyhow::Error::msg)?;
+    let mut prefix = None;
+    for (ask, heading) in [
+        ("晚上有哪些安排？", Some(("晚上适用的安排共 2 项", true))),
+        (
+            "今晚有哪些安排？",
+            Some(("今晚（星期日）适用的安排共 1 项", false)),
+        ),
+        ("周二下午有空吗？", None),
+    ] {
+        let (_dir, active) = isolated().await?;
+        seed(&active, "study", &[]).await?;
+        active.store.write(|tx| {
+            tx.execute_batch(
+                "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
+                 VALUES ('a','每周二晚上学素描','note','project:study',json_array('s1'),1,1,1),
+                        ('b','每天晚上散步','note','project:study',json_array('s2'),1,2,2)"
+            )?;
+            Ok(())
+        }).await?;
+        let provider = FakeProvider::with([Script::answer(
+            r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#,
+        )]);
+        let question = Turn {
+            user: ask.into(),
+            explicit: false,
+            ..request()
+        };
+        crate::conversations::recall::TEST_NOW
+            .scope(
+                fixed_day(),
+                explicit_in(&provider, &selection, &question, &active),
+            )
+            .await?;
+        let body = provider.requests()[0].body(&selection.wire);
+        let messages = body["messages"].as_array().context("messages")?;
+        let rules = messages[0]["content"].as_str().context("rules")?;
+        ensure!(rules.contains("按整周") && rules.contains("不概括全天"));
+        ensure!(rules.contains("记录较新不代表替换") && rules.contains("清单总数是编号项数"));
+        ensure!(messages[1]["content"].as_str().unwrap().contains("学素描"));
+        ensure!(messages[2]["content"] == "今天是 2026-12-13，星期日（本机时间）");
+        assert_eq!(
+            &messages[..3],
+            prefix
+                .get_or_insert_with(|| messages[..3].to_vec())
+                .as_slice()
+        );
+        if let Some((scope, includes_tuesday)) = heading {
+            let plan = messages[3]["content"].as_str().context("agenda")?;
+            ensure!(plan.starts_with(&format!("按记忆推算，{scope}")));
+            ensure!(plan.contains("散步") && plan.contains("学素描") == includes_tuesday);
+        } else {
+            ensure!(messages[3]["role"] == "user");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn note_and_event_share_one_board_after_the_project_rules_and_before_episodes() -> Result<()>
 {
     use studypal_harness::agent::{context::BOARD_TITLE, devlog::DevLog};
