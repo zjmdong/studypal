@@ -36,7 +36,7 @@
 
 ## ✨ 为什么做 StudyPal？
 
-大多数 AI 作业工具要你把整道题打出来，或者拍下整页再等一份完整解答。StudyPal 更像坐在你旁边的老师：**你继续在纸上写，卡在哪一行就指着它问。** 它看得到你指着什么、听得到你的问题，然后用一句简短的语音提示讲*这一步*，而不是把整道题做完。
+大多数 AI 作业工具要你把整道题打出来，或者拍下整页再等一份完整解答。StudyPal 更像坐在你旁边的老师：**你继续在纸上写，卡在哪一行就指着它问。** 它看得到你指着什么、听得到你的问题，然后用一句简短的语音提示讲*这一步*，而不是把整道题做完。用得越久，它越记得你容易卡在哪里、喜欢怎么学。
 
 <table>
 <tr>
@@ -56,6 +56,20 @@
 <tr>
 <td valign="top">
 
+### 🧠 记得你
+小派会记下你容易卡住的地方、已经掌握的内容、喜欢的学习方式、目标和近期考试，以后讲题时用上。说一句「请记住……」，它会告诉你记下了什么。所有内容都在 **记忆** 页，可以置顶、修改、删除或导出。
+
+</td>
+<td valign="top">
+
+### 🧩 模块化 harness 底座
+每个问题都由自研的 Rust harness 处理：上下文、工具、记忆和模型客户端各自是独立模块。长对话会自动整理，可以一直聊下去；思考和每一步工具调用都会实时显示。
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 ### 🧮 公式看得清，也听得懂
 回答用 KaTeX 渲染公式；语音播报会像老师一样读出分式、导数和各类公式。
 
@@ -63,21 +77,21 @@
 <td valign="top">
 
 ### 🧑‍🏫 给提示，不直接抄答案
-默认老师设定只提示下一步思路；手指落在两行之间时，会先问一句具体的澄清问题。
+默认老师设定只提示下一步思路；手指落在两行之间时，会先问一句具体的澄清问题。遇到难题，可以调高思考强度。
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-### 📎 也支持照片和 PDF
-没有摄像头？把题目照片或 PDF 试卷拖进来，用文字提问。PDF 的每一页都会转成老师能看的图片。
+### 📎 整本 PDF、照片和项目
+把题目照片或整本 PDF 讲义拖进来，小派只读需要的那几页。对话可以按项目归类，图片、PDF 和学习时拍的画面都能在 **文件** 页找到。
 
 </td>
 <td valign="top">
 
-### 🔐 本地优先，密钥自己掌握
-摄像头和麦克风数据在本机处理，只有问题和相关的局部画面会发送到*你自己配置*的模型服务。密钥保存在 Windows 凭据管理器或 macOS 钥匙串中。
+### 🔐 隐私优先
+摄像头和麦克风数据在本机处理。对话、文件和记忆存在本地数据库里，记忆检索也在本机完成。只有回答问题所需的内容（问题、相关的局部画面和上下文）会发送到模型服务。
 
 </td>
 </tr>
@@ -88,19 +102,19 @@
 <table>
 <tr>
 <td><img src="docs/assets/live-tutoring.png" alt="实时辅导：纸面画面、指尖进度圈和回答"></td>
-<td><img src="docs/assets/chat.png" alt="附带题图的文字问答和公式渲染"></td>
+<td><img src="docs/assets/chat-zh.png" alt="对话里显示思考过程、读取 PDF 页面和带公式的回答"></td>
 </tr>
 <tr>
 <td align="center"><sub>实时辅导：纸面、指尖和回答并排显示</sub></td>
-<td align="center"><sub>针对照片或 PDF 提问，公式用 KaTeX 渲染</sub></td>
+<td align="center"><sub>先显示思考和工具步骤，再给出带公式的回答</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/bilingual.png" alt="首页，一半中文一半英文"></td>
-<td><img src="docs/assets/settings.png" alt="设置窗口"></td>
+<td><img src="docs/assets/memory-zh.png" alt="记忆页：置顶、分类和统计"></td>
+<td><img src="docs/assets/projects-zh.png" alt="侧边栏中的项目和对话"></td>
 </tr>
 <tr>
-<td align="center"><sub>整个界面可在中文和英文之间切换</sub></td>
-<td align="center"><sub>设置语言、设备、外观、语音和 API 服务</sub></td>
+<td align="center"><sub>记忆页：小派记住的事，都可以修改</sub></td>
+<td align="center"><sub>按项目整理各科对话</sub></td>
 </tr>
 </table>
 
@@ -108,24 +122,41 @@
 
 ```mermaid
 flowchart LR
-    subgraph PC["你的电脑（离线）"]
-        CAM["📷 摄像头<br/>Media Foundation / AVFoundation"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
-        DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
-        HAND --> ROI["整页 + 指尖局部图"]
-        MIC["🎙️ 麦克风<br/>WASAPI"] --> KWS["唤醒词<br/>sherpa-onnx"]
-        KWS --> VAD["句尾判断<br/>WebRTC VAD"]
+    subgraph PC["你的电脑"]
+        direction LR
+        subgraph Sense["感知（离线）"]
+            CAM["📷 摄像头"] --> DOC["纸面检测<br/>ONNX + OpenCV"]
+            DOC --> HAND["指尖跟踪<br/>MediaPipe 手部模型"]
+            MIC["🎙️ 麦克风"] --> KWS["唤醒词<br/>sherpa-onnx"]
+            KWS --> VAD["句尾判断<br/>WebRTC VAD"]
+        end
+        subgraph Harness["StudyPal harness（Rust）"]
+            CTX["上下文<br/>规则 · 记忆 · 对话 · 纸面"]
+            LOOP["Agent 循环"]
+            TOOLS["工具<br/>读 PDF · 翻看对话 · 记忆 · 朗读"]
+            MEM[("本地数据库<br/>对话 · 文件 · 记忆")]
+        end
     end
-    subgraph Cloud["你配置的模型服务"]
-        ASR["语音转文字"] --> LLM["视觉对话模型"]
-        LLM --> TTS["文字转语音"]
+    subgraph Cloud["模型服务"]
+        ASR["语音转文字"]
+        LLM["视觉对话模型<br/>可开启思考"]
+        TTS["文字转语音"]
     end
-    VAD --> ASR
-    ROI --> LLM
-    TTS --> SPK["🔊 语音提示"]
-    LLM --> UI["💬 带公式的回答"]
+    VAD --> ASR --> CTX
+    HAND --> CTX
+    MEM --> CTX
+    CTX --> LOOP
+    LOOP <--> LLM
+    LOOP <--> TOOLS
+    TOOLS <--> MEM
+    LOOP -- "每轮结束后更新记忆" --> MEM
+    LOOP --> TTS --> SPK["🔊 语音提示"]
+    LOOP --> UI["💬 带公式的回答"]
 ```
 
-采集和推理运行在同一个 Rust 程序的独立子进程中，摄像头或驱动出问题时不会卡住窗口。云端部分可替换：默认支持 DeepSeek，也可以改用任何 OpenAI 兼容的对话、转写和语音合成接口（包括本机 `localhost` 上的服务）。
+每个问题都经过 harness。它先在模型的容量内组好上下文：辅导规则、你的记忆、之前的问答（最早的部分会整理成摘要）、纸面和这次的问题；再带着工具运行模型，把回答同时送到屏幕和扬声器。每轮结束后，它在后台更新记忆。记忆检索同时用关键词和本机向量（multilingual E5），学生的文字不会为此离开电脑。
+
+采集和推理运行在同一个 Rust 程序的独立子进程中，摄像头或驱动出问题时不会卡住窗口。
 
 ## 📦 安装
 
@@ -168,7 +199,7 @@ cd studypal
 ```text
 src/                 Rust 后端（Tauri 命令、对话管理、凭据管理）
 src/sensors/         原生采集进程：摄像头、音频、视觉、手部、唤醒词
-crates/harness/      模块化 harness 底座：上下文、模型调用、工具、语音、存储
+crates/harness/      模块化 harness 底座：上下文、模型调用、工具、记忆、语音、存储
 frontend/            WebView 界面（原生 JS + Material Web，无需构建）
 richtext/            打包 Markdown/KaTeX/Material 前端依赖的源码
 tests/               驱动真实应用的端到端回归测试
@@ -178,24 +209,29 @@ setup.ps1            一站式构建、测试和打包脚本
 
 ## 🗺️ 路线图
 
-- [x] 文字、图片和 PDF 答疑，公式渲染
-- [x] 实时纸面跟踪、指尖指向和停留提问
-- [x] 离线中英双语唤醒词，自定义唤醒词校准
-- [x] 可配置的对话、ASR、TTS 服务，内置 DeepSeek、智谱、硅基流动、百炼、豆包语音预设
-- [x] 应用内更新、更新包签名验证和双下载源
-- [x] 支持 macOS（Apple Silicon）
-- [x] 使用自训练纸张边缘检测模型，无论纸张怎么放、摄像头怎么装都能自动摆正
-- [x] 可选摄像头分辨率、纸面图像增强和按纸面自动曝光
-- [x] 可编辑的导师配置：提示、找错、给答案、教学和复习
-- [x] 富文本回答（标题、高亮、表格），回答中可随时停止
-- [x] 数理化公式自然朗读，长回答完整读完
-- [x] 不含隐私内容的诊断日志导出
-- [x] 模块化 harness 底座，现有功能全面接入为工具和能力
-- [x] 本地数据库，存储对话与上下文
+- [x] 文字、照片和 PDF 答疑
+- [x] 实时纸面跟踪，指着就能问
+- [x] 离线中英双语和自定义唤醒词
+- [x] 可配置的对话和语音服务
+- [x] 带签名验证的应用内更新
+- [x] 支持 Apple Silicon 的 macOS
+- [x] 自训练纸面检测，自动摆正
+- [x] 摄像头分辨率、画面增强和曝光
+- [x] 可编辑的导师配置
+- [x] 富文本回答，随时停止
+- [x] 数理化公式自然朗读
+- [x] 不含隐私的诊断日志导出
+- [x] 模块化 Rust harness
+- [x] 本地数据库存储对话和文件
+- [x] 项目、文件页和上下文用量
+- [x] 长对话自动整理
+- [x] 思考模式，工具步骤可见
+- [x] 按需读取整本 PDF
+- [x] 长期记忆和记忆页
 - [ ] 跨多行的连续手写推导
-- [ ] 错题回顾和跨次学习记忆
+- [ ] 跨次学习的错题回顾
 - [ ] 实时情绪和专注度识别
-- [ ] 学习统计：学习时长、全程专注度和情绪曲线，让学生看见自己的努力
+- [ ] 学习时长和专注度统计
 - [ ] 更多语言和学科
 
 有想法？欢迎[提交功能建议](https://github.com/zjmdong/studypal/issues/new/choose)。
