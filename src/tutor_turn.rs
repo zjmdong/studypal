@@ -543,15 +543,26 @@ async fn run_inner(
                 .map_err(|e| e.to_string())?;
         }
         let memory = active.recall(&mut prepared, input.question, &scene).await;
-        if memory && (!prepared.extras.profile.is_empty() || !prepared.extras.recall.is_empty()) {
-            system.push_str(crate::conversations::recall::MEMORY_CONTEXT);
+        if let Some(instructions) = &memory {
+            if !instructions.is_empty() {
+                system.push('\n');
+                system.push_str(instructions);
+            }
+            if !prepared.extras.board.is_empty()
+                || !prepared.extras.episodes.is_empty()
+                || prepared.extras.board_dropped.is_some()
+            {
+                crate::conversations::recall::describe_memory(
+                    &mut system,
+                    prepared.extras.board_dropped.unwrap_or(0),
+                );
+            }
         }
-        if memory && selection.tools_with_json {
+        if memory.is_some() && selection.tools_with_json {
             system.push_str(concat!(
                 "\n记忆规则：学生明确要求记住、记下某件事时，必须先调用 remember，",
                 "只原样摘录事实，去掉开头称呼和请求语。另有问题时不要存入，保存后再回答问题。不要先回复或承诺。",
                 "成功后按实际结果说明，已向学生显示回执时只回答剩余问题，不再确认。只有工具确实替换了旧内容才说已更新。",
-                "有效记忆默认同时成立，按所问列全。只有同一事项确实只能取一个值时才按记录时间取最新。可重复活动的多个有效时段都保留。",
                 "未调用或未成功时必须如实说明没有保存。没有明确要求时不要调用 remember。"
             ));
             if scene.attachments.is_empty()

@@ -1,0 +1,268 @@
+use super::*;
+use crate::{embedding::DIM, modules::memory::database};
+
+const DAY: i64 = 86_400_000;
+
+fn query() -> Query<'static> {
+    Query {
+        project: "p",
+        text: "geometry",
+        now: 100 * DAY,
+        budget: 20_000,
+        limit: 3,
+        ..Default::default()
+    }
+}
+
+fn ids(board: &Board) -> Vec<&str> {
+    board.entries.iter().map(|e| e.id.as_str()).collect()
+}
+
+#[test]
+fn every_type_in_order_without_a_search_or_pagination() {
+    let (_dir, store) = database();
+    store
+        .write_blocking(|tx| {
+            let kinds = ["event", "goal", "habit", "note", "preference", "profile", "strength", "weakness"];
+            for kind in kinds.into_iter().rev() {
+                tx.execute(
+                    "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
+                     VALUES(?1,'原文保留',?1,'global','[1]',1,1,9)",
+                    [kind],
+                )?;
+            }
+            tx.execute_batch(
+                "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at,status)
+                 VALUES('before','原文保留','note','project:p','[1]',0,0,10,'active'),
+                       ('after','原文保留','note','project:p','[1]',1,1,10,'pinned'),
+                       ('other','不可见','note','project:q','[1]',0,0,0,'pinned'),
+                       ('gone','不可见','note','global','[1]',0,0,0,'deleted'),
+                       ('expires','不可见','event','global','[1]',0,0,0,'active'),
+                       ('later','不可见','note','global','[1]',8640000001,1,1,'active');
+                 UPDATE memory_items SET valid_to=8640000000 WHERE id='expires';
+                 DROP TABLE memory_fts;",
+            )?;
+            let q = Query {
+                text: "昨天",
+                kind: Some("goal"),
+                limit: 1,
+                offset: 4,
+                since: Some(99),
+                ..query()
+            };
+            let index = Flat::default();
+            let full = board(tx, &index, &q)?;
+            let mut expected = kinds.to_vec();
+            expected.splice(3..3, ["before", "after"]);
+            assert_eq!(ids(&full), expected);
+            assert!(full.entries.iter().all(|e| e.text.ends_with("] 原文保留")));
+            assert_eq!(full.entries[3].text, format!("[note · {}] 原文保留", recorded_at(0)));
+            let est = TokenEstimator::default();
+            let budget = full.entries.iter().map(|e| est.text(&format!("\n{}", e.text))).sum();
+            assert_eq!(full.tokens, budget);
+            let exact = board(tx, &index, &Query { budget, ..query() })?;
+            assert!(!exact.overflow);
+            assert_eq!(exact.dropped, 0);
+            assert_eq!(ids(&exact), expected);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn inline_only_one_previous_version_and_follow_visible_chains_only_on_request() {
+    let (_dir, store) = database();
+    store
+        .write_blocking(|tx| {
+            tx.execute_batch(
+                "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at,status,valid_to,superseded_by)
+                 VALUES('live','current','goal','project:p','[1]',3000,3000,4000,'active',NULL,NULL),
+                       ('prior','middle','goal','project:p','[1]',2000,2000,4000,'superseded',3000,'live'),
+                       ('first','geometry','goal','project:p','[1]',1,1,1,'superseded',2000,'prior'),
+                       ('away','geometry elsewhere','goal','project:q','[1]',1,1,1,'superseded',5000,'live'),
+                       ('gone','geometry gone','goal','project:p','[1]',1,1,1,'deleted',5000,'live');",
+            )?;
+            let q = query();
+            let index = Flat::default();
+            let snapshot = board(tx, &index, &q)?;
+            assert_eq!(ids(&snapshot), ["live"]);
+            let date = recorded_at(3000);
+            assert_eq!(
+                snapshot.entries[0].text,
+                format!("[goal · {date}] current\n（此前记为：middle，于 {date} 更新）")
+            );
+            assert!(search(tx, &index, &q)?.is_empty());
+            let old = search_tool(tx, &index, &Query { kind: Some("history"), ..q })?;
+            assert_eq!(old.len(), 1);
+            assert_eq!(old[0].id, "first");
+            assert!(old[0].line(q.now).contains("现行记录：current"));
+            let all = search_tool(
+                tx,
+                &index,
+                &Query {
+                    text: "current",
+                    kind: Some("history"),
+                    ..q
+                },
+            )?;
+            assert_eq!(all.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["prior", "first"]);
+            for change in [
+                "UPDATE memory_items SET scope='project:q' WHERE id='prior'",
+                "UPDATE memory_items SET superseded_by='first' WHERE id='prior'",
+                "UPDATE memory_items SET status='deleted' WHERE id='prior'",
+                "UPDATE memory_items SET valid_to=3001 WHERE id='live'",
+                "UPDATE memory_items SET status='deleted' WHERE id='live'",
+            ] {
+                tx.execute_batch("SAVEPOINT hidden")?;
+                tx.execute(change, [])?;
+                assert!(search_tool(tx, &index, &q)?.is_empty());
+                assert!(board(tx, &index, &q)?.entries.iter().all(|e| !e.text.contains("此前记为")));
+                tx.execute_batch("ROLLBACK TO hidden; RELEASE hidden")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn overflow_protects_raw_rows_then_fills_with_hybrid_matches_beyond_fifty() {
+    let (_dir, store) = database();
+    store
+        .write_blocking(|tx| {
+            let q = query();
+            let mut index = Flat::default();
+            let mut vector = [0.; DIM];
+            vector[0] = 1.;
+            let add = |id: &str, text: &str, at: i64| -> rusqlite::Result<()> {
+                tx.execute(
+                    "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at)
+                     VALUES(?1,?2,'note','project:p','[1]',?3,?3,?3)",
+                    params![id, text, at],
+                )?;
+                fts::index(tx, "item", id, text)
+            };
+            add("pin", "原文固定", 0)?;
+            tx.execute("UPDATE memory_items SET status='pinned' WHERE id='pin'", [])?;
+            add("recent", "九十天内", 10 * DAY)?;
+            add("older", "边界以外", 10 * DAY - 1)?;
+            add("vector", "医药研究", 1)?;
+            index.upsert("vector".into(), Some(vector));
+            add("oversized", &format!("geometry {}", "长".repeat(100)), 2)?;
+            index.upsert("oversized".into(), Some(vector));
+            for i in 0..60 {
+                add(&format!("lex{i:02}"), "geometry", 3)?;
+            }
+            let unexpected = |_: &str| -> Option<Vector> { panic!("board needs no vector") };
+            let full = board_with_encoder(tx, &index, &q, unexpected)?;
+            assert_eq!(full.entries.len(), 65);
+            let required = board_with_encoder(tx, &index, &Query { budget: 1, ..q }, unexpected)?;
+            assert!(required.overflow);
+            assert_eq!(ids(&required), ["pin", "recent"]);
+            assert!(required.tokens > 1);
+            assert_eq!(required.dropped, 63);
+            let est = TokenEstimator::default();
+            let cost = |id: &str| {
+                let e = full.entries.iter().find(|e| e.id == id).unwrap();
+                est.text(&format!("\n{}", e.text))
+            };
+            let budget = required.tokens + cost("vector") + cost("lex00");
+            let small = board_with_encoder(tx, &index, &Query { budget, ..q }, |text| {
+                assert_eq!(text, "geometry");
+                Some(vector)
+            })?;
+            assert_eq!(ids(&small), ["pin", "vector", "lex00", "recent"]);
+            assert_eq!(small.tokens, budget);
+            assert_eq!(small.dropped, 61);
+            let budget = full.tokens - cost("older");
+            let broad = board_with_encoder(
+                tx,
+                &index,
+                &Query {
+                    budget,
+                    vector: Some(&vector),
+                    ..q
+                },
+                unexpected,
+            )?;
+            assert_eq!(broad.dropped, 1);
+            assert_eq!(broad.entries.len(), 64);
+            assert_eq!(broad.tokens, budget);
+            assert!(!ids(&broad).contains(&"older"));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn episode_candidates_are_scoped_before_both_rankings_and_budgeting() {
+    let (_dir, store) = database();
+    store
+        .write_blocking(|tx| {
+            tx.execute_batch(
+                "INSERT INTO projects(id,name,created_at,updated_at) VALUES('p','数学',0,0),('q','物理',0,0);
+                 INSERT INTO conversations(id,project_id,kind,created_at,updated_at) VALUES('c','p','text',0,0),('d','q','text',0,0);
+                 INSERT INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json)
+                 VALUES('there','d','p',1,2,'{}');",
+            )?;
+            let mut index = Flat::default();
+            let vector = [1.; DIM];
+            for i in 0..60 {
+                let id = format!("crowd{i:02}");
+                tx.execute(
+                    "INSERT INTO memory_items(id,text,type,scope,sources,valid_from,created_at,updated_at,status)
+                     VALUES(?1,'geometry','note','project:p','[1]',1,1,1,'pinned')",
+                    [&id],
+                )?;
+                fts::index(tx, "item", &id, "geometry")?;
+                index.upsert(id, Some(vector));
+            }
+            index.upsert("there".into(), Some(vector));
+            fts::index(tx, "episode", "there", "geometry")?;
+            for i in 1..=4 {
+                let id = format!("local{i}");
+                tx.execute(
+                    "INSERT INTO memory_episodes(id,conversation_id,project_id,started_at,ended_at,summary_json)
+                     VALUES(?1,'c','q',1,?2,json_object('topic',?2,'sources',json_array('private')))",
+                    params![id, i],
+                )?;
+                fts::index(tx, "episode", &id, "geometry")?;
+                index.upsert(id, Some(vector));
+            }
+            let q = query();
+            assert_eq!(board(tx, &index, &q)?.entries.len(), 60);
+            for query in [
+                q,
+                Query {
+                    text: "",
+                    vector: Some(&vector),
+                    ..query()
+                },
+            ] {
+                let hits = episodes(tx, &index, &query)?;
+                assert_eq!(hits.len(), 3);
+                for hit in &hits {
+                    assert_eq!(hit.kind, "episode");
+                    assert_eq!(hit.scope, "project:p");
+                    assert!(hit.id.starts_with("local"));
+                    assert!(!hit.context_line().contains("private"));
+                }
+                let budget = TokenEstimator::default().text(&hits[0].context_line());
+                assert_eq!(episodes(tx, &index, &Query { budget, ..query })?.len(), 1);
+            }
+            tx.execute("UPDATE conversations SET deleted=1 WHERE id='c'", [])?;
+            assert!(episodes(tx, &index, &query())?.is_empty());
+            let tool = search_tool(
+                tx,
+                &index,
+                &Query {
+                    kind: Some("episode"),
+                    only_project: Some("q"),
+                    ..query()
+                },
+            )?;
+            assert_eq!(tool.len(), 1);
+            assert_eq!(tool[0].id, "there");
+            Ok(())
+        })
+        .unwrap();
+}

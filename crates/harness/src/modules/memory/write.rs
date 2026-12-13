@@ -4,7 +4,13 @@ mod decision;
 mod evidence;
 mod numbers;
 mod pending;
-pub(crate) mod schedule;
+// H-104 also defines read-only weekday helpers in this frozen parser.
+// Nothing in recall calls them after the board migration.
+#[expect(
+    dead_code,
+    reason = "unused H-104 recurrence helpers in the frozen writer"
+)]
+mod schedule;
 use super::{
     fts,
     vectors::{blob, Index},

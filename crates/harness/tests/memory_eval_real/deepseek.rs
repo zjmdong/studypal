@@ -141,6 +141,16 @@ async fn explicit_in(
     t: &Turn,
     active: &Active,
 ) -> Result<Value> {
+    explicit_recorded_in(provider, selection, t, active, None).await
+}
+
+async fn explicit_recorded_in(
+    provider: &dyn Provider,
+    selection: &Selection,
+    t: &Turn,
+    active: &Active,
+    recorder: Option<Arc<studypal_harness::agent::devlog::Recorder>>,
+) -> Result<Value> {
     let options = Options {
         turn: Some(active.clone()),
         ..settings()
@@ -173,7 +183,7 @@ async fn explicit_in(
             };
             output.lock().unwrap().push(row);
         }),
-        None,
+        recorder,
         &CancellationToken::new(),
     )
     .await;

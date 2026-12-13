@@ -193,16 +193,18 @@ mod tests {
         let args = json!({"query":"数学目标"});
         let before = tools[0].call(&ctx, args.clone()).await.content;
         // One live board goal, plus a labelled prior version for this query.
-        let (live, history) = before.split_once("[旧记录，").expect("matching prior goal");
+        let (live, history) = before
+            .split_once("[旧记录 · ")
+            .expect("matching prior goal");
         assert!(live.contains(NEW) && !live.contains(OLD));
-        assert!(history.contains(OLD) && history.contains(&format!("已更新为「{NEW}」")));
+        assert!(history.contains(OLD) && history.contains(&format!("现行记录：{NEW}")));
         tools[1].undo(&ctx, &new).await.unwrap();
         assert!(tools[1].undo(&ctx, &new).await.is_err());
         assert!(tools[1].undo(&ctx, &old).await.is_err());
         assert_eq!(current(&active), [OLD]);
         let after = tools[0].call(&ctx, args).await.content;
         assert!(after.contains(OLD) && !after.contains(NEW));
-        assert!(!after.contains("[旧记录，"));
+        assert!(!after.contains("[旧记录 · "));
     }
 
     #[tokio::test]

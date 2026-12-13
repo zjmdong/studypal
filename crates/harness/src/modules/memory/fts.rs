@@ -54,11 +54,16 @@ pub fn index(tx: &Transaction<'_>, kind: &str, id: &str, text: &str) -> rusqlite
     Ok(())
 }
 
-pub fn search(c: &Connection, query: &str) -> rusqlite::Result<Vec<(String, String)>> {
+pub(super) fn terms(query: &str) -> Vec<String> {
     let mut terms = tokens(query);
     terms.truncate(128);
     terms.sort();
     terms.dedup();
+    terms
+}
+
+pub fn search(c: &Connection, query: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    let terms = terms(query);
     if terms.is_empty() {
         return Ok(vec![]);
     }
