@@ -107,6 +107,26 @@ def audit(row, case):
                   decisions=len(lists), max_candidates=max(map(len, [probe, *lists])),
                   answer="".join(e.get("text", "") for e in row["reply"]["events"]),
                   completed=row["reply"]["completed"])
+    if "direct" in row or row["split"] == "holdout_v3":
+        follow = []
+        for target in ("old", "decoy"):
+            if target + "_ask" not in case:
+                continue
+            matches = [d for d in row["direct"] if d["target"] == target]
+            if (len(matches) != 1 or matches[0]["ask"] != case[target + "_ask"]
+                    or matches[0]["text"] != case[target]):
+                raise ValueError("Mismatched follow-up")
+            reply = matches[0]["reply"]
+            prior = next(i for i in row["before"] if i["text"] == case[target])
+            active = indexed(row["items"])[prior["id"]]
+            follow.append(dict(target=target, ask=matches[0]["ask"], text=prior["text"],
+                               status=active["status"], completed=reply["completed"],
+                               answer="".join(e.get("text", "") for e in reply["events"]),
+                               required=case[target + "_required"],
+                               forbidden=case[target + "_forbidden"]))
+        if len(follow) != len(row["direct"]):
+            raise ValueError("Unexpected follow-up")
+        result["direct"] = follow
     return dict(result, **state, passed=not errors)
 
 
@@ -144,14 +164,21 @@ if __name__ == "__main__":
     data = Path(sys.argv[1]).read_bytes()
     rows = [json.loads(line) for line in data.decode("utf-8-sig").splitlines()]
     split = rows[0]["split"]
-    count = {"development": 24, "holdout": 60}[split]
+    count = {"development": 24, "holdout": 60, "holdout_v2": 60, "holdout_v3": 60}[split]
     labels = Path(__file__).with_name(split + ".json").read_bytes()
     fixtures = json.loads(labels)
     cases = {case["id"]: case for case in fixtures}
     if (len(fixtures) != count or len(cases) != count or
             {c["category"] for c in fixtures} != set(CATEGORIES)):
         raise ValueError("Invalid frozen dataset")
+    if split in ("holdout", "holdout_v2") and any("direct" in row for row in rows):
+        extra = Path(__file__).with_name("old_questions.json").read_bytes()
+        for q in json.loads(extra):
+            if q["id"] in cases:
+                cases[q["id"]].update(q)
     summary = score(rows, cases)
+    if split in ("holdout", "holdout_v2") and any("direct" in row for row in rows):
+        summary["questions_sha256"] = hashlib.sha256(extra).hexdigest()
     summary.update(data_sha256=hashlib.sha256(data).hexdigest(),
                    labels_sha256=hashlib.sha256(labels).hexdigest())
     print(json.dumps(summary, ensure_ascii=False, indent=2))

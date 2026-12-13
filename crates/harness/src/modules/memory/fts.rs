@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, Transaction};
 use std::sync::LazyLock;
 
 static SEGMENT: LazyLock<Jieba> = LazyLock::new(Jieba::new);
+
 static MATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[a-z0-9]+(?:\s*[\^*/+=−-]\s*[a-z0-9]+)+").unwrap());
 

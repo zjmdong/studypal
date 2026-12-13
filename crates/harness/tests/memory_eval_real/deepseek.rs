@@ -163,7 +163,7 @@ async fn explicit_in(
             let row = match event {
                 "tool_started" if data["name"] == "remember" => json!({"call":data["call_id"]}),
                 "tool_finished" => json!({"end":data["call_id"],"ok":data["ok"],
-                                        "item":data["card"]["data"]["id"]}),
+                                        "item":data["card"]["data"]["id"],"failure":data["error"]["code"]}),
                 "answer" => json!({"text":data["text"],"ms":data["ms"]}),
                 "error" => json!({"error":data["code"]}),
                 _ => return,

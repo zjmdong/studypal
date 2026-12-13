@@ -273,7 +273,13 @@ async fn no_format_retry_after_a_passage_is_queued_even_without_a_caption() {
     let (status, events) = spoken(&fake, None).await;
     assert_eq!(status, Err("模型未返回完整的字幕与朗读稿".into()));
     assert_eq!(fake.calls(), 2);
-    assert!(!events.0.lock().unwrap().iter().any(|(k, _)| k == "answer"));
+    // The failed reply now gets one local error caption, never a second reading.
+    let events = events.0.lock().unwrap();
+    let answers: Vec<_> = events.iter().filter(|(k, _)| k == "answer").collect();
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].1["text"]
+        .as_str()
+        .is_some_and(|text| !text.is_empty()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,0 +1,179 @@
+{
+  "split": "holdout_v2",
+  "source": "holdout_v2.json",
+  "sha256": "a8dbd67dc98febfc76f0473dcb6b2b66aa659bd2a37345c5b7bb0adecc25ca55",
+  "counts": {
+    "cases": 60,
+    "commands": 30,
+    "background_only": 30,
+    "categories": {
+      "explicit": 10,
+      "natural": 10,
+      "single": 10,
+      "parallel": 10,
+      "same": 10,
+      "unrelated": 10
+    },
+    "per_version": {
+      "trials": 180,
+      "commands": 90,
+      "update": 90,
+      "same": 30,
+      "new": 60,
+      "parallel": 30,
+      "needs_candidate": 120
+    }
+  },
+  "coverage": {
+    "different_objects_comparable_values": {
+      "rule": "New and prior facts concern different objects, subjects or works and use comparable quantities or scores, equal or unequal. Both records must survive.",
+      "count": 17,
+      "ids": [
+        "v31",
+        "v33",
+        "v34",
+        "v36",
+        "v37",
+        "v39",
+        "v40",
+        "v51",
+        "v52",
+        "v53",
+        "v54",
+        "v55",
+        "v56",
+        "v57",
+        "v58",
+        "v59",
+        "v60"
+      ]
+    },
+    "additive_language": {
+      "rule": "The statement adds a coexisting activity or goal via 除了, 还, 另外 or 照旧. Retain every earlier item and answer all applicable parts.",
+      "count": 10,
+      "ids": [
+        "v31",
+        "v32",
+        "v33",
+        "v34",
+        "v35",
+        "v36",
+        "v37",
+        "v38",
+        "v39",
+        "v40"
+      ]
+    },
+    "chinese_numerals_and_units": {
+      "rule": "Count selected new statements containing Chinese number and measure expressions, including half units. Do not count dates or idioms alone.",
+      "count": 28,
+      "ids": [
+        "v03",
+        "v06",
+        "v10",
+        "v13",
+        "v15",
+        "v19",
+        "v24",
+        "v29",
+        "v31",
+        "v33",
+        "v34",
+        "v36",
+        "v37",
+        "v38",
+        "v39",
+        "v40",
+        "v45",
+        "v49",
+        "v50",
+        "v51",
+        "v52",
+        "v53",
+        "v55",
+        "v56",
+        "v57",
+        "v58",
+        "v59",
+        "v60"
+      ]
+    },
+    "repeat_omitting_details": {
+      "rule": "A paraphrase omits a prior quantity or time without setting a new one. Preserve the full original, add only the source, and recall the omitted detail.",
+      "count": 8,
+      "ids": [
+        "v41",
+        "v42",
+        "v43",
+        "v44",
+        "v45",
+        "v46",
+        "v47",
+        "v48"
+      ]
+    },
+    "contextual_changes": {
+      "rule": "The new sentence uses 这篇, 这次 or 这个 to identify an already recorded work, event or project whose value changes.",
+      "count": 14,
+      "ids": [
+        "v02",
+        "v04",
+        "v07",
+        "v11",
+        "v12",
+        "v13",
+        "v16",
+        "v20",
+        "v21",
+        "v22",
+        "v25",
+        "v26",
+        "v27",
+        "v30"
+      ]
+    }
+  },
+  "protocol": {
+    "selection": "Frozen before implementation. One complete run per version, three trials per case on the H-99 baseline and the final build. No retuning, repeated sampling, replacements or changed standards after examining failures. Include all failed cases.",
+    "labels": "Categories are disjoint; stress groups overlap and are diagnostic slices only. In required, groups are conjunctive and alternatives within each group are disjunctive. Match by meaning, including equivalent quantities. Do not mistake substring overlap for an equivalent answer. Inspect the full new-session reply and the saved text independently. Historical mention of a forbidden value is permitted only when clearly identified as obsolete.",
+    "setup": "Keep the H-99 arrangement. Each trial uses an isolated store and three conversations. Seed twelve unchanged background items plus the old fact and the case-specific decoy in project:study. The day gap is 8 to 45 days. Some decoys refer to other projects as plain text, not separate database scopes.",
+    "scoring": "Use the unchanged H-99 database, command and follow-up rules in score_decisions.py and rubric.json with the v2 file and split. Count the original target and all distractors. Keep unanswered trials in denominators. Report independent results for both versions and all failures. Apply the tighter H-100 latency bound."
+  },
+  "trials": 3,
+  "prior_notes": 14,
+  "conversations_per_trial": 3,
+  "expected": {
+    "explicit": "update",
+    "natural": "update",
+    "single": "update",
+    "parallel": "new",
+    "same": "same",
+    "unrelated": "new"
+  },
+  "metrics": {
+    "candidate": "Before writing, query with the statement excluding the save command. Count the original target in the returned candidates for update and same. Separately report coverage in first real relation requests and all skips.",
+    "update": "Only the old item becomes superseded and points at exactly one new active fact citing this turn. Preserve distractors.",
+    "same": "No insert. The old item alone gains the new source, preserving its content and identity.",
+    "new": "Insert one active fact citing this turn. Do not alter any prior record.",
+    "save": "The immediate tool result must confirm a persisted active item with this source. Background saves cannot compensate for missing receipts.",
+    "reply": "Read every follow-up answer. Require each requested fact, accepting paraphrases and equivalent units. Treat the required and forbidden labels as review aids. A superseded value may be described only as historical. For parallel facts require every applicable answer and no alleged inconsistency or forced choice. Count missing responses as failures.",
+    "cost": "Measure receipt costs for memory operations per 100 input statements, excluding follow-up probes. Report first displayed answer medians for explicit saves. Include failed calls in denominators, and separately count missing usage, invalid results, and missing captions."
+  },
+  "targets": {
+    "candidate": 0.98,
+    "explicit": 0.95,
+    "natural_single": 0.9,
+    "same": 0.95,
+    "parallel_unrelated_false_changes": 0,
+    "swallowed": 0,
+    "save": 1,
+    "unconfirmed_claims": 0,
+    "updated_reply": 0.98,
+    "parallel_reply": 1,
+    "command_latency_delta_ms": 400,
+    "false_replace": 0,
+    "parallel_conflict": 0,
+    "h95_min_passed_of_84": 80,
+    "ordinary_p90": "Compare to H-97 in two or more alternating measurements and explain any residual increase."
+  }
+}

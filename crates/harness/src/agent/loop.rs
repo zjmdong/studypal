@@ -9,7 +9,7 @@ use crate::llm::{
     Provider, StreamEvent, ToolCall, ToolCallAssembler, ToolChoice, Usage,
 };
 use crate::registry::executor::ScopedExecutor;
-use crate::registry::tool::{Permission, ResultStore, ToolContext, ToolSpec};
+use crate::registry::tool::{Permission, ResultStore, ToolContext, ToolError, ToolSpec};
 use futures_util::{future::join_all, StreamExt};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,7 +29,7 @@ pub type SpeakLine<'a> = dyn Fn(Line) + Send + Sync + 'a;
 fn emit_lines(state: &mut RunningTurn<'_>, lines: &mut Vec<Line>) {
     for line in lines.drain(..) {
         // The first line commits the answer even with speech enabled.
-        state.progress.can_retry_format = false;
+        state.progress.can_retry_answer = false;
         if let Some(speak) = state.speech {
             speak(line);
         } else {
@@ -89,7 +89,7 @@ pub struct AgentLoop<'a> {
 /// Shared across all tool rounds and pipeline steps of one student turn.
 pub(crate) struct TurnProgress {
     pub usage: Usage,
-    pub can_retry_format: bool,
+    pub can_retry_answer: bool,
 }
 
 struct RunningTurn<'a> {
@@ -129,12 +129,23 @@ struct Response {
 // Only the local reply processor supplies messages suitable for the student.
 enum TurnFailure {
     Model(ErrorCode),
+    // A provider failure before it supplied an answer. Keep this distinct
+    // from local contract errors (missing required tool, truncated call).
+    Transient(ErrorCode),
     Reply(LlmError),
 }
 
 impl From<LlmError> for TurnFailure {
     fn from(error: LlmError) -> Self {
-        Self::Model(error.code)
+        match error.code {
+            // BYOK already handles network, rate-limit and upstream retries.
+            // Do not repeat a client-side rejection mapped to Internal.
+            ErrorCode::Internal if !error.message.starts_with("HTTP 4") => {
+                Self::Transient(error.code)
+            }
+            ErrorCode::Timeout => Self::Transient(error.code),
+            _ => Self::Model(error.code),
+        }
     }
 }
 
@@ -145,7 +156,9 @@ impl TurnFailure {
 
     fn into_user_error(self) -> LlmError {
         match self {
-            Self::Model(code) => LlmError::new(code, code.user_message(Language::Chinese)),
+            Self::Transient(code) | Self::Model(code) => {
+                LlmError::new(code, code.user_message(Language::Chinese))
+            }
             Self::Reply(error) => error,
         }
     }
@@ -161,7 +174,7 @@ impl AgentLoop<'_> {
         let turn = Arc::new(Mutex::new(turn));
         let mut progress = TurnProgress {
             usage: Usage::default(),
-            can_retry_format: true,
+            can_retry_answer: true,
         };
         let result = self
             .generate(request, turn.clone(), &cancel, None, &mut progress)
@@ -202,6 +215,7 @@ impl AgentLoop<'_> {
         let mut forced = false;
         let mut retried_context = false;
         let mut ran_tools = false;
+        let mut protect_effects = false;
         let mut retry_after_tools = None;
         // Constrain the first request only. Use the actual reduced tool list
         // for context accounting, retries and permission checks.
@@ -241,25 +255,34 @@ impl AgentLoop<'_> {
             let can_call =
                 !forced && !request.tools.is_empty() && request.tool_choice != ToolChoice::None;
             let previous = (can_call
-                || state.progress.can_retry_format
+                || state.progress.can_retry_answer
                 || (!retried_context && self.accounting.is_some()))
             .then(|| request.clone());
             let mut response = Response::default();
             let result = self.stream(state, request, &mut response, can_call).await;
-            if state.progress.can_retry_format
-                && matches!(&result, Err(TurnFailure::Reply(e)) if e.code == ErrorCode::Internal)
+            let transient = matches!(&result, Err(TurnFailure::Transient(_)))
+                && response.text.is_empty()
+                && response.reasoning.is_empty();
+            let malformed =
+                matches!(&result, Err(TurnFailure::Reply(e)) if e.code == ErrorCode::Internal);
+            if state.progress.can_retry_answer
+                && (malformed || transient)
                 && response.calls.is_empty()
                 && !state.cancel.is_cancelled()
             {
                 // Repeat this request only. Preserve its context (including
                 // completed tool calls), both usage receipts and the deadline.
                 // The malformed attempt must never become a history message.
-                state.progress.can_retry_format = false;
-                if ran_tools {
+                state.progress.can_retry_answer = false;
+                if protect_effects || (ran_tools && malformed) {
                     retry_after_tools = result.err();
                 }
                 request = previous.ok_or(TurnFailure::Model(ErrorCode::Internal))?;
-                request.request_id = new_request_id();
+                // Reconnect with the same logical ID. A malformed answer
+                // instead needs a fresh generation, as before.
+                if malformed {
+                    request.request_id = new_request_id();
+                }
                 continue;
             }
             if !retried_context
@@ -330,12 +353,16 @@ impl AgentLoop<'_> {
             if !calls.is_empty() {
                 messages.push(assistant);
                 let ctx = state.tool_context(self.results.clone());
-                let results = self.tools(&ctx, &calls, &next, state).await;
-                ran_tools = true;
+                let (results, complete, effects) = self.tools(&ctx, &calls, &next, state).await;
+                protect_effects |= effects;
                 for message in results {
                     self.history.record(&message);
                     messages.push(message);
                 }
+                if complete && !ran_tools && !state.cancel.is_cancelled() {
+                    return Ok(());
+                }
+                ran_tools = true;
             } else if let Message::Assistant {
                 content: Some(_), ..
             } = &assistant
@@ -454,7 +481,7 @@ impl AgentLoop<'_> {
         let end = outcome?;
         if end.cut {
             // The output limit is not a transient formatting problem.
-            state.progress.can_retry_format = false;
+            state.progress.can_retry_answer = false;
         }
         let disconnected = !end.complete && !response.expired;
         let code = if disconnected {
@@ -492,7 +519,9 @@ impl AgentLoop<'_> {
         calls: &[ToolCall],
         request: &ChatRequest,
         state: &mut RunningTurn<'_>,
-    ) -> Vec<Message> {
+    ) -> (Vec<Message>, bool, bool) {
+        let mut complete = false;
+        let mut effects = false;
         let deadline = state.deadline;
         let executor = self.executor;
         let read = |call: &ToolCall| {
@@ -515,8 +544,27 @@ impl AgentLoop<'_> {
                 (call, result)
             });
             for (call, result) in join_all(group).await {
+                // A rejected excerpt can still be corrected. Never replay
+                // a committed or possibly committed write on a reconnect.
+                effects |= !read(call) && !matches!(result.error, Some(ToolError::InvalidArgs(_)));
                 if result.is_ok() && call.name == crate::registry::read_aloud::NAME {
-                    state.progress.can_retry_format = false;
+                    state.progress.can_retry_answer = false;
+                }
+                // The executor has emitted ToolFinished. A receipt follows it
+                // via the same caption and speech path as the rest of the answer.
+                if result.is_ok() && !state.cancel.is_cancelled() {
+                    if let Some(receipt) = result.receipt {
+                        complete = receipt.complete
+                            && calls.len() == 1
+                            && executor.first == Some(call.name.as_str());
+                        emit_lines(
+                            state,
+                            &mut vec![Line {
+                                speech: receipt.text.clone(),
+                                display: receipt.text,
+                            }],
+                        );
+                    }
                 }
                 if !result.images.is_empty() {
                     pictures.push(crate::llm::Part::Text(result.content.clone()));
@@ -532,7 +580,7 @@ impl AgentLoop<'_> {
         if !pictures.is_empty() {
             messages.push(Message::User(Content::Parts(pictures)));
         }
-        messages
+        (messages, complete, effects)
     }
 }
 

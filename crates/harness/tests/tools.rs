@@ -373,6 +373,7 @@ impl Tool for Notes {
         notes.push(Some(args["text"].as_str().unwrap().to_owned()));
         ToolResult {
             content: "已记下".into(),
+            receipt: None,
             images: vec![],
             card: Some(Card {
                 kind: "note".into(),
