@@ -124,6 +124,8 @@ The source registry is `src/update_sources.json`. To reproduce manifest generati
 
 Builds on `main` warm the shared Rust cache. If `OPENCV_SDK_SHA256` is set in `release.yml`, the workflow downloads and verifies the SDK attached to `deps-opencv-4.12.0`. With an empty hash it compiles OpenCV from source. After changing OpenCV or its build flags, refresh the SDK and pin the checksum from the [OpenCV SDK workflow](../.github/workflows/opencv-sdk.yml).
 
+To check OpenCode Go models against the live service, set `OPENCODE_GO_KEY` and `STUDYPAL_GO_MODELS=kimi-k3,glm-5.3` (the models to check, or `all`), then run `cargo test every_opencode_go_model -- --ignored --nocapture`. It uses synthetic data and an isolated database, and covers plain answers, memory tools, pictures, each thinking level, PDF reading and chat summaries. It spends your subscription: about 20 requests for each model, and some models have a small quota. Check only the models you need, such as new ones. What each model accepts is kept in `crates/harness/src/llm/opencode.rs`; the list used offline is `opencode-models.json` beside it.
+
 For the dual-source smoke test, use a debug 0.1.10 client built with a disposable public key and a matching signed 0.1.11-test NSIS installer. Generate the two packages in a throwaway checkout so production configuration stays intact. Set `STUDYPAL_TEST_EXE` to the debug client and `STUDYPAL_TEST_INSTALLER` to the test installer, generate the normal replay fixtures, then run `node tests/smoke.mjs updates`. It starts both HTTP mirrors on loopback and exercises the real WebView, download verification and install confirmation. The test stops before Windows requests elevation. Delete the disposable key after the run.
 
 ## Code style

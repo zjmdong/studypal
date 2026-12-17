@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 // Drive real Material controls and Rust commands. Only the vendor endpoints are fixtures.
-export async function providerChecks(evaluate, until) {
+export async function providerChecks(evaluate, until, screenshot) {
   const wait = (expr) => until(() => evaluate(expr), 9000, expr);
   const select = (id, value) => evaluate(`id('${id}').value='${value}';id('${id}').onchange()`);
   const paths = {
@@ -44,6 +44,98 @@ export async function providerChecks(evaluate, until) {
   }
   const options = (config, service) => ({apis:{[service]:{...config,url,key:"fixture-only"}}});
   const call = (command, args) => evaluate(`invoke(${JSON.stringify(command)},${JSON.stringify(args)}).catch(e => { throw new Error(String(e)) })`);
+  // OpenCode Go: the list fills the model menu, and a question carries the session header.
+  async function openCodeChecks() {
+    const base = new URL("/inference/go", url).href;
+    const chat = (id, name, input, effort) => ({ id, name, type: "chat", modalities: { input },
+      capabilities: { reasoning: { supported: true, effort } }, limit: { context: 1000000, output: 131072 } });
+    let down = false;
+    const sessions = [];
+    respond = (req, res, body) => {
+      if (req.method === "GET") {
+        assert.equal(req.url, "/inference/go/v1/models");
+        assert.equal(req.headers.authorization, undefined);
+        if (down) return res.writeHead(503).end();
+        return res.end(JSON.stringify({ data: [
+          chat("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ["text", "image/png"], ["low", "high", "max"]),
+          chat("kimi-k3", "Kimi K3", ["text", "image/png"], ["max"]),
+          chat("glm-5.3", "GLM-5.3", ["text"], ["low", "high", "max"]),
+          { id: "vectors", type: "embedding" },
+        ] }));
+      }
+      assert.equal(req.url, "/inference/go/openai/v1/chat/completions");
+      assert.equal(req.headers.authorization, "Bearer fixture-only");
+      assert.match(req.headers["user-agent"], /^StudyPal\//);
+      assert.match(req.headers["x-opencode-session"], /^[\da-f]{32}$/);
+      sessions.push(req.headers["x-opencode-session"]);
+      const input = JSON.parse(body);
+      assert.equal(input.model, "kimi-k3");
+      assert.equal(input.reasoning_effort, "none");
+      const reply = JSON.stringify({ sentences: [{ display: "收到。", speech: "收到。" }] });
+      return fragments(res, "text/event-stream", "data: " + JSON.stringify({ choices: [{ delta: { content: reply }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 9, completion_tokens: 3 } }) + "\n\ndata: [DONE]\n\n");
+    };
+    await evaluate("settings.open('api')");
+    await wait("id('settings').open");
+    assert.equal(await evaluate("id('chat-provider').value"), "deepseek");
+    assert.equal(await evaluate("id('go-model-field').hidden && !id('api-model-field').hidden"), true);
+    await evaluate(`id('api-url').value=${JSON.stringify(base)};id('api-url').oninput()`);
+    assert.equal(await evaluate("id('chat-provider').value"), "opencode");
+    await wait("id('go-model-note').textContent===tr('已获取 {n} 个可用模型。',{n:3})");
+    assert.equal(await evaluate("id('api-model-field').hidden && !id('go-model-field').hidden"), true);
+    // The DeepSeek model does not exist here: the default takes its place.
+    assert.equal(await evaluate("id('go-model').value"), "deepseek-v4.1-flash");
+    const options = await evaluate("[...id('go-model').options].map(o=>[o.value,o.displayText])");
+    assert.ok(options.some(([value, label]) => value === "glm-5.3" && label.includes("只能看文字")), JSON.stringify(options));
+    assert.ok(!options.some(([value]) => value === "vectors"));
+    await select("go-model", "kimi-k3");
+    await evaluate("id('api-key').value='fixture-only';id('api-key').oninput()");
+    await screenshot("opencode-light");
+    await evaluate("document.documentElement.dataset.theme='dark'");
+    await delay(200);
+    await screenshot("opencode-dark");
+    await evaluate("id('go-model').show?.();document.documentElement.dataset.theme='light'");
+    await delay(400);
+    await screenshot("opencode-menu");
+    await evaluate("id('go-model').close?.()");
+    await evaluate("id('check-api').click()");
+    await wait("id('api-feedback').textContent===tr('服务已响应，连接成功。')");
+    // The list may be unavailable: the last one stays, and it says so.
+    down = true;
+    await evaluate("id('refresh-models').click()");
+    await wait("id('go-model-note').textContent===tr('暂时获取不到最新列表，可以先用这里列出的模型。')");
+    assert.equal(await evaluate("id('go-model').value"), "kimi-k3");
+    down = false;
+    await evaluate("settings.save()");
+    await wait("id('save-note').textContent===tr('设置已保存')");
+    await evaluate("id('close-settings').click()");
+    await wait("!id('settings').open && models.model?.id==='kimi-k3'");
+    assert.deepEqual(await evaluate("models.models.map(m=>m.id)"), ["kimi-k3", "deepseek-v4.1-flash", "glm-5.3"]);
+    assert.equal(await evaluate("id('model-pick').textContent.trim()"), "Kimi K3思考关闭");
+    await evaluate("models.open()");
+    assert.deepEqual(await evaluate("[id('effort-range').max, id('effort-range').disabled, document.querySelectorAll('.slide s').length]"), ["1", false, 2]);
+    await delay(300);
+    await screenshot("opencode-picker");
+    await evaluate("id('picker').hidePopover()");
+    // Two questions of one chat share a session; another chat has its own.
+    sessions.length = 0;
+    for (const text of ["第一问", "第二问"]) {
+      const before = sessions.length;
+      await evaluate(`id('prompt').value='${text}';submitChat()`);
+      await until(() => sessions.length > before, 9000, "The question was not sent");
+      await wait("!pending && !textJob");
+    }
+    assert.equal(new Set(sessions).size, 1);
+    // A picture is not sent to a model that cannot see it.
+    await evaluate("models.setModel(models.models.find(m=>m.id==='glm-5.3'))");
+    const sent = sessions.length;
+    await evaluate("draftFiles.push({id:makeId(),name:'a.png',images:['data:image/png;base64,AA=='],text:''});id('prompt').value='看图';submitChat()");
+    await delay(300);
+    assert.equal(sessions.length, sent);
+    assert.equal(await evaluate("id('prompt').value"), "看图");
+    await evaluate("draftFiles.length=0;id('picker').hidePopover();id('prompt').value=''");
+    console.log("OpenCode Go: provider, fetched model list, offline note, session header, thinking levels and text-only models passed.");
+  }
   try {
     await evaluate("localStorage.clear();storeLocal('prefs',{apis:{asr:{url:'https://previous.invalid/v1',model:'previous'}}});location.reload()");
     await wait("Boolean(document.getElementById('profile')?.onclick)");
@@ -153,6 +245,7 @@ export async function providerChecks(evaluate, until) {
     assert.equal(saved.voice, "Serena");
     assert.equal(saved.apis.chat.model, "deepseek-flash");
     console.log("Six ASR and TTS protocols, credentials, split streams, error responses, migration and independent saved providers passed.");
+    await openCodeChecks();
     if (process.env.STUDYPAL_TEST_LOCAL_SPEECH_URL) {
       const base = new URL(process.env.STUDYPAL_TEST_LOCAL_SPEECH_URL);
       assert.equal(base.hostname, "127.0.0.1");

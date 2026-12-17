@@ -37,6 +37,7 @@ pub struct ScopedExecutor<'a> {
     tools: BTreeMap<&'static str, Entry<'a>>,
     external_allowed: HashSet<String>,
     pub(crate) first: Option<&'static str>,
+    pub(crate) first_while_thinking: bool,
 }
 
 impl<'a> ScopedExecutor<'a> {
@@ -48,6 +49,12 @@ impl<'a> ScopedExecutor<'a> {
     /// runner still checks model support and the capability's allowed tools.
     pub fn require_first(&mut self, name: &'static str) {
         self.first = Some(name);
+    }
+
+    /// The same while the model thinks, for services that accept it.
+    pub fn require_first_always(&mut self, name: &'static str) {
+        self.first = Some(name);
+        self.first_while_thinking = true;
     }
 
     /// Adds a tool, checking its spec. Fails on a duplicate name or a bad spec.

@@ -13,9 +13,10 @@
 //! prices.
 
 use super::error::{ErrorCode, LlmError};
+use super::opencode;
 use super::types::{
-    Catalog, InputKind, ModelInfo, ModelStatus, Purpose, Reasoning, ReasoningField,
-    ReasoningSupport, ToolChoice, Wire,
+    Catalog, Effort, InputKind, JsonRule, ModelInfo, ModelStatus, Purpose, Reasoning,
+    ReasoningField, ReasoningSupport, RequiredCall, ToolChoice, Wire,
 };
 use std::collections::HashMap;
 
@@ -40,15 +41,18 @@ pub enum ProviderId {
     SiliconFlow,
     Bailian,
     Doubao,
+    /// One subscription with many models; see [`opencode`].
+    OpenCodeGo,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 5] = [
+    pub const ALL: [ProviderId; 6] = [
         ProviderId::DeepSeek,
         ProviderId::Zhipu,
         ProviderId::SiliconFlow,
         ProviderId::Bailian,
         ProviderId::Doubao,
+        ProviderId::OpenCodeGo,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -58,6 +62,7 @@ impl ProviderId {
             ProviderId::SiliconFlow => "siliconflow",
             ProviderId::Bailian => "bailian",
             ProviderId::Doubao => "doubao",
+            ProviderId::OpenCodeGo => "opencode-go",
         }
     }
 }
@@ -108,6 +113,18 @@ pub struct Selection {
     pub tools_with_json: bool,
     /// The `tool_choice` values the service accepts.
     pub tool_choices: &'static [ToolChoice],
+    /// The thinking levels the student can choose for this model, besides "off".
+    pub efforts: &'static [Effort],
+}
+
+impl Selection {
+    /// The `max_tokens` for an answer that needs `ordinary` without thinking.
+    pub fn output(&self, ordinary: u32) -> u32 {
+        match self.model.max_output {
+            0 => self.reasoning.output(ordinary),
+            limit => self.reasoning.output(ordinary).min(limit),
+        }
+    }
 }
 
 /// The host of an address, lower-cased, with its scheme and port.
@@ -142,10 +159,31 @@ pub fn is_official(url: &str) -> bool {
     )
 }
 
+/// Whether the address belongs to OpenCode Go. This computer may stand in for the
+/// service, as its chat addresses may use HTTP.
+fn is_opencode_go(url: &str) -> bool {
+    let Some((name, scheme, port)) = host(url) else {
+        return false;
+    };
+    let local = matches!(name.as_str(), "127.0.0.1" | "localhost" | "::1");
+    let service = name == "opencode.ai"
+        && scheme.eq_ignore_ascii_case("https")
+        && matches!(port, None | Some("443"));
+    let path = url
+        .trim()
+        .split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|at| &rest[at..]))
+        .unwrap_or_default();
+    (local || service) && opencode::is_path(path)
+}
+
 /// The built-in provider at this chat address, if any.
 pub fn provider_for(url: &str) -> Option<ProviderId> {
     if is_official(url) {
         return Some(ProviderId::DeepSeek);
+    }
+    if is_opencode_go(url) {
+        return Some(ProviderId::OpenCodeGo);
     }
     let (name, _, _) = host(url)?;
     let under = |domain: &str| name == domain || name.ends_with(&format!(".{domain}"));
@@ -167,10 +205,14 @@ use ToolChoice::{Auto, None as NoTools, Required};
 const ANY_CHOICE: &[ToolChoice] = &[Auto, NoTools, Required];
 
 const fn wire(reasoning: ReasoningField) -> Wire {
-    // include_usage stays off everywhere: 0.2.0 never sent stream_options.
+    // include_usage stays off for the services of 0.2.0: it never sent stream_options.
     Wire {
         reasoning,
         include_usage: false,
+        json: JsonRule::Always,
+        required: RequiredCall::Choice,
+        text_only: false,
+        call_tools: false,
     }
 }
 
@@ -251,6 +293,25 @@ pub fn preset(id: ProviderId) -> Preset {
             json_with_tools: false,
             tool_choices: ANY_CHOICE,
         },
+        // https://opencode.ai/docs/go. These are the common parts; [`opencode::profile`]
+        // has each model's own. Measured for every listed model: they all take tools
+        // and answer in the tutor's JSON.
+        ProviderId::OpenCodeGo => Preset {
+            id,
+            base_url: opencode::BASE_URL,
+            wire: Wire {
+                include_usage: true,
+                ..wire(ReasoningField::OpenCode(opencode::Levels {
+                    off: opencode::Think::Nothing,
+                    low: opencode::Think::Nothing,
+                    high: opencode::Think::Nothing,
+                    max: opencode::Think::Nothing,
+                }))
+            },
+            reasoning: Reasoning::Off,
+            json_with_tools: true,
+            tool_choices: &[Auto],
+        },
     }
 }
 
@@ -275,7 +336,8 @@ fn chat_model(settings: &ChatSettings) -> &str {
 
 /// The model for `purpose` under the existing settings. In 0.3.0 every purpose uses
 /// the chat model the student set (or [`DEFAULT_MODEL`]). A model that cannot meet
-/// `need` is an error, never silently swapped.
+/// `need` is an error, never silently swapped. OpenCode Go's text-only models are
+/// allowed: the request tells them that there was a picture ([`Wire::text_only`]).
 pub fn select_for_settings(
     settings: &ChatSettings,
     _purpose: Purpose,
@@ -289,6 +351,9 @@ pub fn select_for_settings(
         model.context_window = 1_000_000;
         model.reasoning = ReasoningSupport::Optional;
     }
+    if provider == Some(ProviderId::OpenCodeGo) {
+        return opencode_selection(model, need);
+    }
     if let Some(reason) = shortfall(&model, need) {
         return Err(unsupported(&model.id, reason));
     }
@@ -301,6 +366,7 @@ pub fn select_for_settings(
             reasoning: p.reasoning,
             tools_with_json: p.json_with_tools,
             tool_choices: p.tool_choices,
+            efforts: if flash { EVERY_EFFORT } else { &[] },
         },
         None => Selection {
             provider: None,
@@ -309,7 +375,51 @@ pub fn select_for_settings(
             reasoning: Reasoning::Default,
             tools_with_json: false,
             tool_choices: &[Auto],
+            efforts: &[],
         },
+    })
+}
+
+const EVERY_EFFORT: &[Effort] = &[Effort::Low, Effort::High, Effort::Max];
+
+fn opencode_selection(mut model: ModelInfo, need: ModelNeed) -> Result<Selection, LlmError> {
+    let preset = preset(ProviderId::OpenCodeGo);
+    let list = opencode::models();
+    let listed = list.iter().find(|m| m.id == model.id);
+    let profile = opencode::profile(&model.id, listed);
+    if let Some(known) = listed {
+        model.display_name.clone_from(&known.name);
+        model.context_window = known.context;
+        model.max_output = known.output;
+        if !known.image {
+            model.input = vec![InputKind::Text];
+        }
+    }
+    model.reasoning = profile.reasoning;
+    let need = ModelNeed {
+        vision: false,
+        ..need
+    };
+    if let Some(reason) = shortfall(&model, need) {
+        return Err(unsupported(&model.id, reason));
+    }
+    let wire = Wire {
+        reasoning: ReasoningField::OpenCode(profile.levels),
+        json: profile.json,
+        required: profile.required,
+        text_only: !model.input.contains(&InputKind::Image),
+        // The app's own prompt is enough for DeepSeek, and stays byte for byte the same.
+        call_tools: !model.id.starts_with("deepseek-"),
+        ..preset.wire
+    };
+    Ok(Selection {
+        provider: Some(preset.id),
+        model,
+        wire,
+        reasoning: preset.reasoning,
+        tools_with_json: preset.json_with_tools,
+        tool_choices: profile.tool_choices,
+        efforts: profile.efforts,
     })
 }
 
@@ -471,6 +581,26 @@ mod tests {
                 Some(ProviderId::Doubao),
             ),
             ("https://voice.cn-beijing.volces.com", None),
+            (
+                "https://opencode.ai/inference/go",
+                Some(ProviderId::OpenCodeGo),
+            ),
+            (
+                "https://opencode.ai/inference/go/openai/v1/chat/completions",
+                Some(ProviderId::OpenCodeGo),
+            ),
+            (
+                "https://OpenCode.ai/zen/go/v1/",
+                Some(ProviderId::OpenCodeGo),
+            ),
+            (
+                "http://127.0.0.1:8000/inference/go",
+                Some(ProviderId::OpenCodeGo),
+            ),
+            ("https://opencode.ai/inference/openai/v1", None),
+            ("https://opencode.ai/inference/google", None),
+            ("http://opencode.ai/inference/go", None),
+            ("https://opencode.ai.example.com/inference/go", None),
             ("https://llm.example.com/v1", None),
             ("http://127.0.0.1:8000/v1", None),
             ("not a url", None),
@@ -487,7 +617,8 @@ mod tests {
             assert_eq!(p.id, id);
             assert_eq!(provider_for(p.base_url), Some(id), "{}", p.base_url);
             assert!(p.base_url.starts_with("https://"));
-            assert!(!p.wire.include_usage, "0.2.0 never sent stream_options");
+            let go = id == ProviderId::OpenCodeGo;
+            assert_eq!(p.wire.include_usage, go, "0.2.0 never sent stream_options");
             assert_ne!(p.wire.reasoning, ReasoningField::StudyPal);
             assert_ne!(
                 p.wire.reasoning,
@@ -497,7 +628,11 @@ mod tests {
             assert!(p.tool_choices.contains(&Auto));
             assert_ne!(p.reasoning, Reasoning::On, "never turn thinking on");
             // Only measured providers may mix JSON mode and tools.
-            assert_eq!(p.json_with_tools, id == ProviderId::DeepSeek, "{id:?}");
+            assert_eq!(
+                p.json_with_tools,
+                go || id == ProviderId::DeepSeek,
+                "{id:?}"
+            );
         }
     }
 }

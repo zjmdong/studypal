@@ -113,7 +113,7 @@ pub fn request_from_body(body: &Value) -> (ChatRequest, Wire) {
         } else {
             ReasoningField::None
         },
-        include_usage: false,
+        ..Default::default()
     };
     (request, wire)
 }

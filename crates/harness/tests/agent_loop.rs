@@ -266,6 +266,44 @@ async fn only_a_complete_first_receipt_can_finish_a_turn() {
 }
 
 #[tokio::test]
+async fn a_required_call_is_asked_for_again_when_the_model_only_talks() {
+    let talk = || Script::answer(r#"{"sentences":[{"display":"记住了","speech":"记住了"}]}"#);
+    let receipt = || Script::call("a", "write", r#"{"op":"receipt"}"#);
+    for (scripts, reasoning, status, calls) in [
+        (
+            vec![talk(), receipt()],
+            Reasoning::Off,
+            TurnStatus::Completed,
+            2,
+        ),
+        (
+            vec![receipt()],
+            Reasoning::Effort(Effort::High),
+            TurnStatus::Completed,
+            1,
+        ),
+        (vec![talk(), talk()], Reasoning::Off, TurnStatus::Failed, 2),
+    ] {
+        let mut c = Case::new(scripts);
+        c.sentences = true;
+        c.request.reasoning = reasoning;
+        c.choices = &[ToolChoice::Auto, ToolChoice::Required];
+        c.executor.require_first_always("write");
+        c.run(status).await;
+        assert_eq!(c.fake.calls(), calls);
+        let requests = c.fake.requests();
+        assert!(requests
+            .iter()
+            .all(|r| r.tool_choice == ToolChoice::Required));
+        // A promise without the call never reaches the student.
+        let events = c.events.0.lock().unwrap();
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Sentence { display, .. } if display == "记住了")));
+    }
+}
+
+#[tokio::test]
 async fn a_corrected_first_receipt_can_finish_only_after_argument_rejections() {
     let call = |id, name, op| Script::call(id, name, &json!({"op":op}).to_string());
     let pair = Script::new()
@@ -411,6 +449,12 @@ async fn malformed_followup_retries_only_the_answer_without_replaying_the_write(
     assert_eq!(requests.len(), 3);
     assert_ne!(requests[1].request_id, requests[2].request_id);
     requests[2].request_id = requests[1].request_id;
+    // A model that skipped JSON mode for its tools must use it now.
+    assert_eq!(
+        requests[2].response_format,
+        Some(ResponseFormat::JsonStrict)
+    );
+    requests[2].response_format = requests[1].response_format;
     assert_eq!(requests[1], requests[2]);
     assert_eq!(requests[2].tool_choice, ToolChoice::None);
     assert!(
@@ -751,7 +795,7 @@ async fn private_reasoning_survives_tool_rounds_but_never_becomes_a_caption() {
             c.run(TurnStatus::Completed).await;
             let wire = Wire {
                 reasoning: ReasoningField::Thinking,
-                include_usage: false,
+                ..Default::default()
             };
             let mut sent = c.fake.requests().pop().unwrap();
             let body = sent.body(&wire);

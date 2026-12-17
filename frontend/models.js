@@ -37,6 +37,10 @@ class ModelPicker {
   get effort() {
     return this.model?.thinking.includes(this.saved.effort) ? this.saved.effort : "none";
   }
+  // The levels on the slider. Some models offer fewer than others.
+  get levels() {
+    return this.adjustable ? this.model.thinking : effortLevels;
+  }
   get thinking() {
     return this.effort !== "none";
   }
@@ -45,7 +49,7 @@ class ModelPicker {
     return ["DeepSeek", ...model.name.split("-").slice(1).map((w) => w.charAt(0).toUpperCase() + w.slice(1))].join(" ");
   }
   levelName(level) {
-    return level === "none" ? tr("思考关闭") : tr("思考强度 {level}", { level: tr(effortText[level][0]) });
+    return level === "none" ? tr(this.model?.always ? "思考最少" : "思考关闭") : tr("思考强度 {level}", { level: tr(effortText[level][0]) });
   }
   // Read the models of the configured service and this chat's choice.
   async load() {
@@ -101,12 +105,11 @@ class ModelPicker {
     this.name = el("button", { type: "button", id: "picker-model", "aria-haspopup": "menu", "aria-expanded": "false", onclick: () => this.toggleList() });
     this.range = el("input", { type: "range", min: "0", max: "3", step: "1", id: "effort-range", autofocus: "" });
     // Dragging only repaints; the choice is saved once the slider is released.
-    this.range.oninput = () => this.paintPanel(effortLevels[+this.range.value]);
-    this.range.onchange = () => this.save({ effort: effortLevels[+this.range.value] });
+    this.range.oninput = () => this.paintPanel(this.levels[+this.range.value]);
+    this.range.onchange = () => this.save({ effort: this.levels[+this.range.value] });
     const sparks = [[9, 30], [19, 66], [27, 44], [38, 22], [47, 70], [58, 40], [67, 62], [78, 28], [88, 55]];
     this.slide = el("div", { class: "slide" },
       el("span", { class: "slide-fill" }, sparks.map(([x, y], i) => el("i", { style: `left:${x}%;top:${y}%;animation-delay:${-i * 0.43}s` }))),
-      effortLevels.map((_, i) => el("s", { style: `--at:${i / 3}` })),
       el("span", { class: "slide-thumb" }), this.range);
     this.panel.prepend(el("header", {}, this.level, this.reset), this.name, this.slide, this.hint);
   }
@@ -126,19 +129,26 @@ class ModelPicker {
     else if (!this.note.hidden) this.warn();
   }
   paintPanel(level = this.effort) {
-    const can = this.adjustable, at = effortLevels.indexOf(level);
+    const can = this.adjustable, levels = this.levels, at = levels.indexOf(level), last = levels.length - 1;
+    if (this.range.max !== String(last) || !this.slide.querySelector("s")) {
+      this.slide.querySelectorAll("s").forEach((dot) => dot.remove());
+      this.slide.querySelector(".slide-thumb").before(...levels.map((_, i) => el("s", { style: `--at:${i / last}` })));
+      this.range.max = String(last);
+    }
     this.panel.setAttribute("aria-label", tr("模型和思考强度"));
     this.panel.classList.toggle("locked", !can);
     this.slide.dataset.level = level;
-    this.slide.style.setProperty("--p", at / 3);
+    this.slide.style.setProperty("--p", at / last);
     this.level.textContent = can ? this.levelName(level) : tr("不能调节思考");
-    this.hint.textContent = tr(can ? effortText[level][1] : "这个模型会按它自己的方式回答");
+    const least = can && level === "none" && this.model.always;
+    this.hint.textContent = tr(least ? "这个模型总会先想一下，这里让它想得最少"
+      : can ? effortText[level][1] : "这个模型会按它自己的方式回答");
     this.range.disabled = !can;
     this.range.value = at;
     this.range.setAttribute("aria-label", tr("思考强度"));
     this.range.setAttribute("aria-valuetext", this.level.textContent);
     this.reset.hidden = !can || level === "none";
-    this.reset.title = tr("恢复默认：关闭");
+    this.reset.title = tr(this.model.always ? "恢复默认：最少" : "恢复默认：关闭");
     this.reset.setAttribute("aria-label", this.reset.title);
     this.name.replaceChildren(this.label(this.model), icon("chevron"));
   }

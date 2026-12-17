@@ -512,6 +512,11 @@ async fn run_inner(
             ))))
             .map_err(|e| e.to_string())?;
     }
+    // Some models say they will read or save and then don't: have them do it first.
+    let insist = selection.wire.call_tools;
+    if insist && pdf_tool && current {
+        executor.require_first_always(studypal_harness::pdf::NAME);
+    }
     let estimator = TokenEstimator::default();
     let mut capability = tutor::capability();
     let mut plan = None;
@@ -569,6 +574,15 @@ async fn run_inner(
                 && crate::conversations::recall::direct_request(input.question, &options.wake_words)
             {
                 executor.require_first("remember");
+            }
+            if insist
+                && scene.attachments.is_empty()
+                && crate::conversations::recall::starts_with_request(
+                    input.question,
+                    &options.wake_words,
+                )
+            {
+                executor.require_first_always("remember");
             }
             let comparison = crate::conversations::recall::Comparison {
                 provider: &recorded,

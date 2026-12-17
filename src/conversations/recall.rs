@@ -251,6 +251,32 @@ pub fn direct_request(question: &str, wake_words: &[String]) -> bool {
         .any(|s| body.to_ascii_lowercase().contains(s))
 }
 
+/// A save followed by something else: “请记住我喜欢图解。另外 5 的平方是多少？”.
+pub fn starts_with_request(question: &str, wake_words: &[String]) -> bool {
+    let end = question
+        .find(['。', '！', '；', ';', '!', '\n'])
+        .or_else(|| question.find(". "));
+    let first = &question[..end.unwrap_or(question.len())];
+    direct_request(first, wake_words)
+}
+
+#[test]
+fn a_save_before_a_question_is_recognised() {
+    let wake = ["小派".to_owned()];
+    assert!(starts_with_request(
+        "小派，请记住我喜欢用图解。另外 5 的平方是多少？",
+        &wake
+    ));
+    assert!(starts_with_request("请记住：下次先给提示。", &[]));
+    for q in [
+        "记住：上次怎么说的？",
+        "5 的平方是多少？请记住我喜欢图解。",
+        "请记住：不要记下这个。再讲一遍",
+    ] {
+        assert!(!starts_with_request(q, &[]));
+    }
+}
+
 #[test]
 fn only_direct_save_commands_request_a_first_tool() {
     assert!(direct_request("请记住：下次先给提示。", &[]));
