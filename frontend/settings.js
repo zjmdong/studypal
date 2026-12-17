@@ -668,6 +668,8 @@ class PreferencesPanel {
     if (run !== this.goRun) return;
     select.removeAttribute("aria-busy");
     if (found) this.goModels = found.models;
+    // A model left over from another provider is not in the list.
+    if (found?.live && !found.models.some((m) => m.id === id("api-model").value)) id("api-model").value = "";
     fill();
     note.textContent = found?.live ? tr("已获取 {n} 个可用模型。", { n: found.models.length })
       : tr("暂时获取不到最新列表，可以先用这里列出的模型。");

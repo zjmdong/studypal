@@ -83,6 +83,8 @@ export async function providerChecks(evaluate, until, screenshot) {
     assert.equal(await evaluate("id('chat-provider').value"), "opencode");
     await wait("id('go-model-note').textContent===tr('已获取 {n} 个可用模型。',{n:3})");
     assert.equal(await evaluate("id('api-model-field').hidden && !id('go-model-field').hidden"), true);
+    // The DeepSeek model does not exist here: the default takes its place.
+    assert.equal(await evaluate("id('go-model').value"), "deepseek-v4.1-flash");
     const options = await evaluate("[...id('go-model').options].map(o=>[o.value,o.displayText])");
     assert.ok(options.some(([value, label]) => value === "glm-5.3" && label.includes("只能看文字")), JSON.stringify(options));
     assert.ok(!options.some(([value]) => value === "vectors"));
