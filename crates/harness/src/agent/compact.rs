@@ -1,5 +1,6 @@
 //! Only source-labelled data, never reasoning or tool instructions, goes into a checkpoint.
 use super::context::AnsweredTurn;
+use crate::channels::output::json_object;
 use crate::llm::{tokens::TokenEstimator, *};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -49,6 +50,39 @@ pub fn validate(data: &Value, end: u64) -> bool {
                     .as_array()
                     .is_some_and(|a| a.len() <= 64 && a.iter().all(valid))
             })
+}
+
+/// Keep what is usable. Some models leave a field out, or write an item without a valid
+/// source: only that item is lost, not the whole summary.
+fn repair(mut data: Value, end: u64) -> Option<Value> {
+    // Some put it all under one name of their own.
+    if let Some(inner) = data.as_object_mut().filter(|o| o.len() == 1) {
+        if let Some(whole) = inner.values_mut().find(|v| v["goal"].is_object()) {
+            data = whole.take();
+        }
+    }
+    let item = |v: &Value| {
+        let seq = &v["seq"];
+        let seq = seq.as_u64().or_else(|| seq.as_str()?.trim().parse().ok());
+        let seq = seq.filter(|s| *s > 0 && *s <= end)?;
+        let text: String = v["text"].as_str()?.trim().chars().take(1024).collect();
+        (!text.is_empty()).then(|| json!({"seq": seq, "text": text}))
+    };
+    let mut kept = 0;
+    let mut out = serde_json::Map::new();
+    for key in ["goal", "student_state"] {
+        let found = item(&data[key]);
+        kept += usize::from(found.is_some());
+        let found = found.unwrap_or_else(|| json!({"seq": end, "text": "未提到"}));
+        out.insert(key.into(), found);
+    }
+    for key in ["resolved", "open", "attempts", "quotes", "refs"] {
+        let items = data[key].as_array().into_iter().flatten();
+        let items: Vec<_> = items.filter_map(item).take(64).collect();
+        kept += items.len();
+        out.insert(key.into(), items.into());
+    }
+    (kept > 0).then_some(Value::Object(out))
 }
 
 /// A provider can bill a request even if its JSON, checkpoint or later write fails.
@@ -142,7 +176,7 @@ pub(crate) async fn structured_with_timeout(
                     }
                     return match finish {
                         FinishReason::Stop => {
-                            serde_json::from_str(&body).map_err(|_| "invalid_json")
+                            serde_json::from_str(json_object(&body)).map_err(|_| "invalid_json")
                         }
                         FinishReason::Length => Err("output_limit"),
                         FinishReason::ContentFilter => Err("content_blocked"),
@@ -215,8 +249,8 @@ pub async fn summarize(
         result: call.result.and_then(|data| {
             turns
                 .last()
-                .filter(|last| validate(&data, last.seq))
-                .map(|_| data.to_string())
+                .and_then(|last| repair(data, last.seq))
+                .map(|data| data.to_string())
                 .ok_or("invalid_checkpoint")
         }),
     }
@@ -246,6 +280,23 @@ mod tests {
         .await;
         assert_eq!(call.result.unwrap_err(), "timeout");
         assert!(call.receipt.is_some());
+    }
+
+    #[test]
+    fn a_summary_loses_only_its_unusable_items() {
+        let made = repair(
+            json!({"goal":{"seq":1,"text":"解方程","note":"x"},"student_state":{"seq":null,"text":""},
+                "open":[{"seq":9,"text":"来源不存在"},{"seq":2,"text":"移项"},"x"],"quotes":null}),
+            2,
+        )
+        .unwrap();
+        assert!(validate(&made, 2));
+        assert_eq!(made["goal"], json!({"seq":1,"text":"解方程"}));
+        assert_eq!(made["open"], json!([{"seq":2,"text":"移项"}]));
+        let wrapped = repair(json!({"summary":{"goal":{"seq":"1","text":"解方程"}}}), 2).unwrap();
+        assert!(validate(&wrapped, 2) && wrapped["goal"]["seq"] == 1);
+        assert!(repair(json!({"answer":"好的"}), 2).is_none());
+        assert!(repair(json!([]), 2).is_none());
     }
 
     #[test]

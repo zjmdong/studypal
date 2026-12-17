@@ -1,10 +1,7 @@
 use super::*;
 use chrono::{DateTime, Datelike, Timelike};
 use serde_json::json;
-use studypal_harness::llm::{
-    catalog::{select_for_settings, ChatSettings, ModelNeed, ProviderId, DEFAULT_MODEL},
-    Purpose, Usage,
-};
+use studypal_harness::llm::Usage;
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "desktop/0004_usage",
@@ -271,31 +268,6 @@ pub async fn conversation_settings(db: State<'_, Database>, id: String) -> Cmd<t
         .await
 }
 
-#[tauri::command]
-pub fn chat_models(url: Option<String>, model: Option<String>) -> Cmd<Vec<Value>> {
-    let settings = ChatSettings {
-        url: url.unwrap_or_default(),
-        model: model.unwrap_or_default(),
-    };
-    let selection = select_for_settings(&settings, Purpose::Chat, ModelNeed::default())
-        .map_err(|_| "模型不可用")?;
-    let mut ids = vec![selection.model.id.as_str()];
-    if selection.provider == Some(ProviderId::DeepSeek) && ids[0] != DEFAULT_MODEL {
-        ids.push(DEFAULT_MODEL);
-    }
-    Ok(ids
-        .into_iter()
-        .map(|id| {
-            let flash = selection.provider == Some(ProviderId::DeepSeek) && id == DEFAULT_MODEL;
-            json!({
-                "id": id, "name": id,
-                "image": id != "deepseek-v4-pro",
-                "thinking": if flash { vec!["none","low","high","max"] } else { vec![] }
-            })
-        })
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,18 +296,5 @@ mod tests {
         let mut bill = Bill::default();
         assert!(bill.add(u, 0, false, false, "t").get("cost").is_none());
         assert_eq!(bill.add(u, 0, true, true, "t")["cost"]["currency"], "USD");
-        assert_eq!(
-            chat_models(None, None).unwrap()[0]["thinking"]
-                .as_array()
-                .unwrap()
-                .len(),
-            4
-        );
-        assert!(
-            chat_models(Some("https://example.invalid".into()), None).unwrap()[0]["thinking"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
     }
 }

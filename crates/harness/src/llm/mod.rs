@@ -5,13 +5,15 @@
 pub mod catalog;
 pub mod client;
 pub mod error;
+pub mod opencode;
 pub mod provider;
 pub mod stream;
 pub mod tokens;
 pub mod types;
 
 pub use client::{
-    ApiKey, ByokConfig, ByokProvider, ChatStream, ConfigError, RetryPolicy, Timing, TimingHandle,
+    ApiKey, ByokConfig, ByokProvider, ChatStream, ConfigError, Identity, RetryPolicy, Timing,
+    TimingHandle,
 };
 pub use error::{ErrorCode, Language, LlmError};
 pub use provider::{EventStream, Provider};

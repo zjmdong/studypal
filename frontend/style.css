@@ -1176,6 +1176,14 @@ md-filled-icon-button > svg {
   min-width: 0;
   width: 100%;
 }
+.go-model {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#go-model-note {
+  margin: 0;
+}
 md-outlined-select {
   --md-outlined-select-text-field-container-shape: 12px;
   --md-outlined-select-text-field-input-text-size: 14px;

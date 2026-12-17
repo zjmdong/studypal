@@ -6,7 +6,7 @@ use super::events::{Turn, TurnEvent, TurnStatus};
 use crate::channels::output::{Line, ReplyEnd, ReplyProcessor};
 use crate::llm::{
     new_request_id, ChatRequest, Content, ErrorCode, FinishReason, Language, LlmError, Message,
-    Provider, StreamEvent, ToolCall, ToolCallAssembler, ToolChoice, Usage,
+    Provider, ResponseFormat, StreamEvent, ToolCall, ToolCallAssembler, ToolChoice, Usage,
 };
 use crate::registry::executor::ScopedExecutor;
 use crate::registry::tool::{Permission, ResultStore, ToolContext, ToolError, ToolSpec};
@@ -132,6 +132,8 @@ enum TurnFailure {
     // A provider failure before it supplied an answer. Keep this distinct
     // from local contract errors (missing required tool, truncated call).
     Transient(ErrorCode),
+    // It answered instead of making the required call. Nothing was shown.
+    Uncalled,
     Reply(LlmError),
 }
 
@@ -165,6 +167,10 @@ impl TurnFailure {
 
     fn into_user_error(self) -> LlmError {
         match self {
+            Self::Uncalled => {
+                let code = ErrorCode::Internal;
+                LlmError::new(code, code.user_message(Language::Chinese))
+            }
             Self::Transient(code) | Self::Model(code) => {
                 LlmError::new(code, code.user_message(Language::Chinese))
             }
@@ -233,7 +239,7 @@ impl AgentLoop<'_> {
         if let Some(name) = self.executor.first {
             if request.tool_choice == ToolChoice::Auto
                 && self.tool_choices.contains(&ToolChoice::Required)
-                && !request.reasoning.enabled()
+                && (self.executor.first_while_thinking || !request.reasoning.enabled())
                 && request.tools.iter().any(|s| s.name == name)
             {
                 restore = Some(request.tools.clone());
@@ -273,10 +279,11 @@ impl AgentLoop<'_> {
             let transient = matches!(&result, Err(TurnFailure::Transient(_)))
                 && response.text.is_empty()
                 && response.reasoning.is_empty();
+            let uncalled = matches!(&result, Err(TurnFailure::Uncalled));
             let malformed =
                 matches!(&result, Err(TurnFailure::Reply(e)) if e.code == ErrorCode::Internal);
             if state.progress.can_retry_answer
-                && (malformed || transient)
+                && (malformed || transient || uncalled)
                 && response.calls.is_empty()
                 && !state.cancel.is_cancelled()
             {
@@ -291,6 +298,11 @@ impl AgentLoop<'_> {
                 // Reconnect with the same logical ID. A malformed answer
                 // instead needs a fresh generation, as before.
                 if malformed {
+                    request.request_id = new_request_id();
+                    request.response_format =
+                        request.response_format.map(|_| ResponseFormat::JsonStrict);
+                }
+                if uncalled {
                     request.request_id = new_request_id();
                 }
                 continue;
@@ -516,7 +528,7 @@ impl AgentLoop<'_> {
         );
         emit_lines(state, &mut lines);
         if require_call && final_answer && end.complete {
-            return Err(TurnFailure::Model(ErrorCode::Internal));
+            return Err(TurnFailure::Uncalled);
         }
         if final_answer {
             finished.map_err(|error| TurnFailure::reply(code, error))?;

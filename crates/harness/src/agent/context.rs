@@ -211,7 +211,7 @@ impl Context<'_> {
         output_tokens: u32,
         with_tools: bool,
     ) -> Result<Assembled, ContextError> {
-        let output_tokens = selection.reasoning.output(output_tokens);
+        let output_tokens = selection.output(output_tokens);
         let window_limit = match selection.model.context_window {
             0 => self.max_context,
             known => known.saturating_sub(output_tokens),

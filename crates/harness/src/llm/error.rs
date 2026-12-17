@@ -157,9 +157,8 @@ impl LlmError {
         let text = String::from_utf8_lossy(body);
         let parsed: Option<Value> = serde_json::from_slice(body).ok();
         let detail = parsed.as_ref().map(ErrorDetail::from_json);
-        let code = detail
-            .as_ref()
-            .and_then(|d| d.code())
+        let code = opencode_refusal(&text)
+            .or_else(|| detail.as_ref().and_then(|d| d.code()))
             .or_else(|| (status == 400).then(|| from_message(&text)).flatten())
             .unwrap_or_else(|| from_status(status));
         let message = detail
@@ -290,6 +289,22 @@ fn from_provider_code(code: &str) -> Option<ErrorCode> {
         }
         _ => return None,
     })
+}
+
+/// What OpenCode Go says when the subscription does not cover a request. Its codes do
+/// not tell these apart, and waiting does not help, so they come before the status.
+fn opencode_refusal(message: &str) -> Option<ErrorCode> {
+    let m = message.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    if has(&["included in opencode go", "trains on request data"]) {
+        Some(ErrorCode::ModelUnsupported)
+    } else if has(&["usage limit", "insufficient balance", "creditserror"]) {
+        Some(ErrorCode::InsufficientCredits)
+    } else if has(&["subscription required", "not available in your region"]) {
+        Some(ErrorCode::Forbidden)
+    } else {
+        None
+    }
 }
 
 /// A 400 without a known code: look at the message.

@@ -6,13 +6,17 @@
 //! model output and the whole request.
 //! It sends no `X-StudyPal-*` headers: those belong to StudyPal Cloud.
 
+use super::catalog::{provider_for, ProviderId};
 use super::error::{rejects_output_limit, ErrorCode, LlmError};
+use super::opencode;
 use super::provider::{EventStream, Provider};
 use super::stream::events;
-use super::types::{Catalog, ChatRequest, StreamEvent, Wire};
+use super::types::{
+    Catalog, ChatRequest, JsonRule, ReasoningField, RequiredCall, StreamEvent, ToolChoice, Wire,
+};
 use async_trait::async_trait;
 use futures_util::stream::{self, StreamExt};
-use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
 use reqwest::{Client, Url};
 use std::fmt;
 use std::future::Future;
@@ -25,6 +29,8 @@ use tokio_util::sync::CancellationToken;
 pub const DEFAULT_BASE: &str = "https://api.deepseek.com";
 /// A long streamed reply outlasts the usual timeouts; this bounds the whole request.
 pub const ANSWER_TIME: Duration = Duration::from_secs(300);
+/// The wait without output for a model that thinks without showing it.
+const HIDDEN_THINKING: Duration = Duration::from_secs(240);
 
 /// An API key. Its `Debug` output never shows the key.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -112,6 +118,11 @@ pub fn chat_url(base: &str) -> Result<Url, ConfigError> {
     {
         return Err(ConfigError::UrlExtras);
     }
+    // Go has one chat address, whichever of its addresses was entered.
+    if provider_for(url.as_str()) == Some(ProviderId::OpenCodeGo) {
+        let target = opencode::chat_url(&url.origin().ascii_serialization());
+        return Url::parse(&target).map_err(|_| ConfigError::InvalidUrl);
+    }
     let base = url.as_str().trim_end_matches('/');
     let target = if base.ends_with("/chat/completions") {
         base.to_owned()
@@ -149,6 +160,16 @@ impl Default for RetryPolicy {
     }
 }
 
+/// Who is asking, for services that want to know (OpenCode Go refuses requests without
+/// a session).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    /// The app's own name and version, such as `StudyPal/0.3.2`.
+    pub agent: String,
+    /// The same for every request of one conversation. Must not identify the student.
+    pub session: String,
+}
+
 /// What the caller decides: where to send, with which key, in which request format.
 #[derive(Clone, Debug)]
 pub struct ByokConfig {
@@ -157,6 +178,8 @@ pub struct ByokConfig {
     /// The key to send. The caller resolves fallbacks; empty sends no `Authorization`.
     pub key: ApiKey,
     pub wire: Wire,
+    /// Sent to OpenCode Go only.
+    pub identity: Option<Identity>,
     /// The whole request, from sending to the last event.
     pub timeout: Duration,
     /// From sending to the first content delta, then between content deltas.
@@ -172,6 +195,7 @@ impl ByokConfig {
             url: url.into(),
             key: key.into(),
             wire,
+            identity: None,
             timeout: ANSWER_TIME,
             progress_timeout: Duration::from_secs(45),
             retry: RetryPolicy::default(),
@@ -251,6 +275,16 @@ impl ByokProvider {
         } else {
             self.config.timeout
         };
+        // Some Go models think for minutes without streaming their thoughts.
+        let progress_timeout = match self.config.wire.reasoning {
+            ReasoningField::OpenCode(_) if request.reasoning.enabled() => {
+                self.config.progress_timeout.max(HIDDEN_THINKING)
+            }
+            _ => self.config.progress_timeout,
+        };
+        let identity = (provider_for(self.url.as_str()) == Some(ProviderId::OpenCodeGo))
+            .then(|| self.config.identity.clone())
+            .flatten();
         let mut session = Session {
             http: self.http.clone(),
             url: self.url.clone(),
@@ -261,7 +295,8 @@ impl ByokProvider {
             cancel,
             started_at: now,
             overall_deadline: now + timeout,
-            progress_timeout: self.config.progress_timeout,
+            progress_timeout,
+            identity,
             last_progress: None,
             timing: timing.clone(),
             retries: 0,
@@ -312,6 +347,7 @@ struct Session {
     started_at: Instant,
     overall_deadline: Instant,
     progress_timeout: Duration,
+    identity: Option<Identity>,
     last_progress: Option<Instant>,
     timing: TimingHandle,
     retries: u32,
@@ -403,7 +439,38 @@ impl Session {
         guard(&self.cancel, self.deadline(), tokio::time::sleep(delay)).await
     }
 
-    /// One HTTP request, plus the one resend without `max_tokens`.
+    /// OpenCode Go serves many models and may move one to another host: when a field is
+    /// refused, say it another way. Each field is changed once.
+    fn adapt(&mut self, status: u16, body: &str) -> bool {
+        if self.identity.is_none() || !matches!(status, 400 | 422) {
+            return false;
+        }
+        let calls = !self.request.tools.is_empty();
+        if body.contains("tool_choice") && calls {
+            if self.request.tool_choice == ToolChoice::None {
+                self.request.tools.clear();
+                return true;
+            }
+            if self.request.tool_choice == ToolChoice::Required
+                && self.wire.required == RequiredCall::Choice
+            {
+                self.wire.required = RequiredCall::Ask;
+                return true;
+            }
+        }
+        if body.contains("response_format") && self.wire.json != JsonRule::Never {
+            self.wire.json = JsonRule::Never;
+            return true;
+        }
+        let thinking = body.contains("reasoning") || body.contains("thinking");
+        if thinking && self.wire.reasoning != ReasoningField::None {
+            self.wire.reasoning = ReasoningField::None;
+            return true;
+        }
+        false
+    }
+
+    /// One HTTP request, plus the resends without what the service refuses.
     async fn connect(&mut self) -> Result<EventStream, LlmError> {
         loop {
             let mut request = self.request.clone();
@@ -425,6 +492,11 @@ impl Session {
                 .body(body);
             if !self.key.is_empty() {
                 http = http.bearer_auth(self.key.expose());
+            }
+            if let Some(identity) = &self.identity {
+                http = http
+                    .header(USER_AGENT, &identity.agent)
+                    .header("x-opencode-session", &identity.session);
             }
             self.timing.update(|t| t.attempts += 1);
             let response = guard(&self.cancel, self.deadline(), http.send())
@@ -449,6 +521,9 @@ impl Session {
             {
                 // A service with a lower output limit rejects the ceiling: use its default.
                 self.drop_limit = true;
+                continue;
+            }
+            if self.adapt(status.as_u16(), &text) {
                 continue;
             }
             return Err(LlmError::from_http(
@@ -543,6 +618,18 @@ mod tests {
             "https://llm.example.com/v1/chat/completions",
             "a full chat address is used as is"
         );
+        for base in [
+            "https://opencode.ai/inference/go",
+            "https://opencode.ai/inference/go/openai/v1/",
+            "https://opencode.ai/inference/go/openai/v1/chat/completions",
+            "https://opencode.ai/inference/go/v1",
+            "https://opencode.ai/zen/go/v1/chat/completions",
+        ] {
+            assert_eq!(
+                ok(base),
+                "https://opencode.ai/inference/go/openai/v1/chat/completions"
+            );
+        }
         assert_eq!(
             ok("http://localhost:5432/v1"),
             "http://localhost:5432/v1/chat/completions"

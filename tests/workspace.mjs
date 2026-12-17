@@ -228,7 +228,7 @@ export async function workspaceChecks(evaluate, until, screenshot, dropFile) {
     );
     assert.equal(last.model, "fixture-chat");
     assert.equal(await evaluate("[...document.querySelectorAll('.message.user')].at(-1).querySelectorAll('.katex').length"), 2);
-    assert.equal(last.messages[0].content, exactPrompt);
+    assert.ok(last.messages[0].content.startsWith(exactPrompt + "\n附件规则："));
     assert.equal(
       last.messages.at(-1).content.filter((p) => p.type === "image_url").length,
       2,

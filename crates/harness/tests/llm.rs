@@ -384,6 +384,7 @@ fn tools_tool_results_and_wire_options() {
     let body = request.body(&Wire {
         reasoning: ReasoningField::StudyPal,
         include_usage: true,
+        ..Default::default()
     });
     assert_eq!(
         body,
@@ -408,7 +409,7 @@ fn tools_tool_results_and_wire_options() {
     );
     let thinking = request.body(&Wire {
         reasoning: ReasoningField::Thinking,
-        include_usage: false,
+        ..Default::default()
     });
     assert_eq!(thinking["thinking"], json!({"type": "disabled"}));
     assert!(thinking.get("stream_options").is_none());
@@ -418,7 +419,7 @@ fn tools_tool_results_and_wire_options() {
     }
     .body(&Wire {
         reasoning: ReasoningField::Thinking,
-        include_usage: false,
+        ..Default::default()
     });
     assert!(plain.get("thinking").is_none(), "default sends no switch");
 }
