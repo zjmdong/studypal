@@ -71,17 +71,17 @@ fn document(target: usize, line: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-struct Case {
-    page: usize,
+pub(super) struct Case {
+    pub(super) page: usize,
     question: &'static str,
     old: &'static str,
     stale: &'static str,
     new: String,
     file: &'static str,
-    expected: String,
+    pub(super) expected: String,
 }
 
-fn cases() -> Vec<Case> {
+pub(super) fn cases() -> Vec<Case> {
     let mut cases: Vec<_> = [8426, 3952, 6143, 9085, 5271, 2368]
         .into_iter()
         .map(|code| Case {
@@ -166,7 +166,7 @@ fn settings() -> Options {
     }
 }
 
-async fn probe(
+pub(super) async fn probe(
     provider: &dyn Provider,
     selection: &Selection,
     case: &Case,

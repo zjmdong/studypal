@@ -12,6 +12,7 @@ mod options;
 mod pdf;
 // The harness reads scenes through it once the turn flow moves there (H-14).
 mod live_turn;
+mod models;
 #[cfg_attr(not(test), allow(dead_code))]
 mod scene_source;
 mod sensors;
@@ -145,7 +146,8 @@ fn main() {
             conversations::rename_conversation,
             conversations::delete_conversation,
             conversations::read_attachment,
-            conversations::stats::chat_models,
+            models::chat_models,
+            models::opencode_models,
             conversations::stats::conversation_context,
             conversations::stats::conversation_usage,
             conversations::stats::conversation_settings,

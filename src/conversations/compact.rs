@@ -295,7 +295,7 @@ impl Active {
         let limit = u64::from(match sel.model.context_window {
             0 => CONVERSATION_LIMIT,
             w => w
-                .saturating_sub(sel.reasoning.output(ANSWER_TOKENS))
+                .saturating_sub(sel.output(ANSWER_TOKENS))
                 .min(CONVERSATION_LIMIT),
         });
         let (mut end, mut prior) = self.checkpoint().await.unwrap_or_default();

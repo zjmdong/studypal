@@ -683,6 +683,106 @@ async fn the_key_never_leaks_into_errors() {
 }
 
 #[tokio::test]
+async fn opencode_go_gets_the_session_and_the_apps_name_and_others_do_not() {
+    use studypal_harness::llm::catalog::{select_for_settings, ChatSettings};
+    let server = Server::start(vec![Reply::stream(common::fixture("text.sse"))]).await;
+    let go = server.url.replace("/v1", "/inference/go");
+    let wire = select_for_settings(
+        &ChatSettings {
+            url: go.clone(),
+            model: "kimi-k3".into(),
+        },
+        Purpose::Chat,
+        Default::default(),
+    )
+    .unwrap()
+    .wire;
+    for url in [&go, &server.url] {
+        let mut config = ByokConfig::new(url.clone(), KEY, wire);
+        config.identity = Some(Identity {
+            agent: "StudyPal/1.2.3".into(),
+            session: "abc123".into(),
+        });
+        let stream = ByokProvider::new(config)
+            .unwrap()
+            .start(simple_request(), CancellationToken::new())
+            .await
+            .unwrap();
+        drain(stream).await;
+    }
+    let seen = server.seen();
+    assert_eq!(
+        seen[0].request_line,
+        "POST /inference/go/openai/v1/chat/completions HTTP/1.1"
+    );
+    assert_eq!(seen[0].header("x-opencode-session"), Some("abc123"));
+    assert_eq!(seen[0].header("user-agent"), Some("StudyPal/1.2.3"));
+    assert_eq!(seen[1].header("x-opencode-session"), None);
+    assert_eq!(seen[1].header("user-agent"), None);
+}
+
+#[tokio::test]
+async fn opencode_go_gets_a_refused_field_another_way() {
+    use studypal_harness::llm::catalog::{select_for_settings, ChatSettings};
+    let refuse = |field: &str| {
+        let text = format!(r#"{{"error":{{"message":"invalid value for '{field}'"}}}}"#);
+        Reply::error(400, &text)
+    };
+    let server = Server::start(vec![
+        refuse("tool_choice"),
+        refuse("response_format"),
+        refuse("reasoning_effort"),
+        Reply::stream(common::fixture("text.sse")),
+        refuse("tool_choice"),
+    ])
+    .await;
+    let go = server.url.replace("/v1", "/inference/go");
+    let settings = ChatSettings {
+        url: go.clone(),
+        model: "deepseek-v4.1-flash".into(),
+    };
+    let wire = select_for_settings(&settings, Purpose::Chat, Default::default())
+        .unwrap()
+        .wire;
+    let mut request = simple_request();
+    request.tools = vec![ToolSchema {
+        name: "remember".into(),
+        description: "save".into(),
+        parameters: serde_json::json!({"type": "object"}),
+    }];
+    request.tool_choice = ToolChoice::Required;
+    request.response_format = Some(ResponseFormat::JsonObject);
+    request.reasoning = Reasoning::Off;
+    let mut config = ByokConfig::new(go, KEY, wire);
+    config.identity = Some(Identity {
+        agent: "StudyPal/1.2.3".into(),
+        session: "abc123".into(),
+    });
+    let stream = ByokProvider::new(config)
+        .unwrap()
+        .start(request.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    drain(stream).await;
+    let seen = server.seen();
+    let body = |i: usize| serde_json::from_slice::<serde_json::Value>(&seen[i].body).unwrap();
+    assert_eq!(body(0)["tool_choice"], "required");
+    assert_eq!(body(1)["tool_choice"], "auto");
+    assert!(body(1).get("response_format").is_some());
+    assert!(body(2).get("response_format").is_none());
+    assert!(body(2).get("reasoning_effort").is_some());
+    assert!(body(3).get("reasoning_effort").is_none());
+
+    // Any other service keeps the plain error.
+    let error = ByokProvider::new(ByokConfig::new(server.url.clone(), KEY, wire))
+        .unwrap()
+        .start(request, CancellationToken::new())
+        .await;
+    assert!(error.is_err());
+    assert_eq!(server.seen().len(), 5);
+}
+
+#[tokio::test]
 async fn an_empty_key_sends_no_authorization() {
     let server = Server::start(vec![Reply::stream(common::fixture("text.sse"))]).await;
     let client =

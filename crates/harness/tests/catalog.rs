@@ -211,6 +211,91 @@ fn custom_services_get_conservative_defaults() {
     assert!(!m.tools);
     assert_eq!((m.context_window, m.max_output), (0, 0), "limits unknown");
 }
+
+#[test]
+fn opencode_go_requests_fit_each_model() {
+    let pick = |model: &str| {
+        select_for_settings(
+            &settings("https://opencode.ai/inference/go", model),
+            Purpose::Chat,
+            VISION,
+        )
+        .unwrap()
+    };
+    let mut request = common::baselines().remove(0).request;
+    request.messages = vec![
+        Message::System("规则".into()),
+        Message::User(Content::Parts(vec![
+            Part::Text("看图".into()),
+            Part::Image("data:image/png;base64,AA==".into()),
+        ])),
+    ];
+    request.tools = vec![ToolSchema {
+        name: "remember".into(),
+        description: "save".into(),
+        parameters: serde_json::json!({"type": "object"}),
+    }];
+    request.tool_choice = ToolChoice::Required;
+    request.response_format = Some(ResponseFormat::JsonObject);
+    request.reasoning = Reasoning::Off;
+
+    let flash = pick("deepseek-v4.1-flash");
+    assert_eq!(flash.provider, Some(ProviderId::OpenCodeGo));
+    assert!(flash.tools_with_json);
+    assert_eq!(flash.model.context_window, 1_000_000);
+    let body = request.body(&flash.wire);
+    assert_eq!(body["reasoning_effort"], "none");
+    assert_eq!(body["response_format"]["type"], "json_object");
+    assert_eq!(body["tool_choice"], "required");
+    assert_eq!(body["messages"][0]["content"], "规则");
+    assert_eq!(body["stream_options"]["include_usage"], true);
+    assert_eq!(body["messages"][1]["content"][1]["type"], "image_url");
+    assert!(body.get("thinking").is_none());
+
+    // JSON mode would keep Kimi from calling the tool, and it ignores "required".
+    let kimi = pick("kimi-k3").wire;
+    let body = request.body(&kimi);
+    assert!(body.get("response_format").is_none());
+    assert_eq!(body["tool_choice"], "auto");
+    assert!(body["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("JSON"));
+    assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    let rules = body["messages"][0]["content"].as_str().unwrap();
+    assert!(rules.contains("没有调用工具，就不能说"));
+    request.tool_choice = ToolChoice::Auto;
+    let mut strict = request.clone();
+    strict.response_format = Some(ResponseFormat::JsonStrict);
+    assert_eq!(strict.body(&kimi)["response_format"]["type"], "json_object");
+    assert_eq!(strict.body(&flash.wire), request.body(&flash.wire));
+
+    // A text-only model is told about the picture instead of failing.
+    let glm = pick("glm-5.3");
+    assert_eq!(glm.model.input, [InputKind::Text]);
+    let body = request.body(&glm.wire);
+    assert_eq!(body["messages"][1]["content"][1]["type"], "text");
+    assert!(!body.to_string().contains("base64"));
+
+    request.reasoning = Reasoning::Effort(Effort::Max);
+    request.tool_choice = ToolChoice::Required;
+    let body = request.body(&pick("grok-4.7").wire);
+    assert_eq!(body["tool_choice"], "auto");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 3);
+    request.tool_choice = ToolChoice::Auto;
+    let qwen = pick("qwen3.7-plus");
+    assert_eq!(request.body(&qwen.wire)["thinking"]["type"], "enabled");
+    assert_eq!(qwen.output(8192), 8192);
+    let deep = Selection {
+        reasoning: Reasoning::Effort(Effort::Max),
+        ..qwen
+    };
+    assert_eq!(deep.output(8192), 65_536, "the model's own limit");
+    let body = request.body(&pick("minimax-m3").wire);
+    assert_eq!(body["thinking"]["type"], "adaptive");
+    assert_eq!(body["reasoning_split"], true);
+}
+
 // ---- the general rules, on hand-made catalogs ----
 
 fn info(id: &str, vision: bool, tools: bool, context: u32) -> ModelInfo {
@@ -332,7 +417,7 @@ fn enable_thinking_goes_where_bailian_and_siliconflow_read_it() {
     let mut request = common::baselines().remove(0).request;
     let wire = Wire {
         reasoning: ReasoningField::EnableThinking,
-        include_usage: false,
+        ..Default::default()
     };
     request.reasoning = Reasoning::Off;
     assert_eq!(request.body(&wire)["enable_thinking"], false);

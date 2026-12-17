@@ -1,9 +1,6 @@
 use super::*;
 use studypal_harness::agent::events::TurnStatus;
-use studypal_harness::llm::{
-    catalog::{ProviderId, Selection, DEFAULT_MODEL},
-    Effort, Message, Reasoning,
-};
+use studypal_harness::llm::{catalog::Selection, Effort, Message, Reasoning};
 use studypal_harness::runtime::turn::TurnReport;
 
 pub(super) const MIGRATION: Migration = Migration {
@@ -113,8 +110,9 @@ pub struct Visible {
 
 impl Active {
     pub fn apply(&self, selection: &mut Selection) {
-        if selection.provider == Some(ProviderId::DeepSeek) && selection.model.id == DEFAULT_MODEL {
-            if let Some(effort) = self.settings.effort {
+        // A level kept from another model may not exist for this one.
+        if let Some(effort) = self.settings.effort {
+            if selection.efforts.contains(&effort) {
                 selection.reasoning = Reasoning::Effort(effort);
             }
         }
@@ -338,8 +336,8 @@ pub async fn set_conversation_settings(
     }
     let data = db.db().await?;
     let key = id.clone();
-    let enabled =
-        settings.effort.is_some() && (settings.model.is_empty() || settings.model == DEFAULT_MODEL);
+    let enabled = settings.effort.is_some()
+        && (settings.model.is_empty() || crate::models::adjustable(&settings.model));
     let value = serde_json::to_string(&settings).map_err(|_| STORAGE_ERROR.to_string())?;
     let changed = data
         .store

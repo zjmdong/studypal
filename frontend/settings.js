@@ -9,6 +9,21 @@ const officialPaths = {
   asr: "/v1/tools/asr",
   tts: "/v1/tools/tts",
 };
+// The chat provider follows from the address, so it is not stored.
+const chatProviders = {
+  deepseek: [official + officialPaths.chat, "deepseek-flash"],
+  opencode: ["https://opencode.ai/inference/go", "deepseek-v4.1-flash"],
+  compatible: ["http://127.0.0.1:8000/v1", ""],
+};
+function chatProvider(value) {
+  if (isOfficial(value)) return "deepseek";
+  try {
+    const url = new URL(value);
+    const known = url.origin === "https://opencode.ai" || ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    if (known && /^\/(inference|zen)\/go(\/|$)/.test(url.pathname)) return "opencode";
+  } catch {}
+  return "compatible";
+}
 // Each service keeps its own provider. These are mainland endpoints.
 const speechProviders = {
   deepseek: {
@@ -338,6 +353,17 @@ class PreferencesPanel {
       this.api = id("api-service").value;
       this.showApi();
     };
+    id("chat-provider").onchange = () => {
+      const [url, model] = chatProviders[id("chat-provider").value];
+      this.draftApis.chat = { url, model };
+      this.draftKeys.chat = "";
+      this.editedKeys.delete("chat");
+      this.request++;
+      this.showApi();
+    };
+    // The text field keeps the model's id, whichever of the two controls is shown.
+    id("go-model").onchange = () => (id("api-model").value = id("go-model").value);
+    id("refresh-models").onclick = () => this.loadGoModels(true);
     id("speech-provider").onchange = () => {
       const provider = id("speech-provider").value;
       const [url, model] = speechProviders[provider][this.api];
@@ -627,7 +653,34 @@ class PreferencesPanel {
       if (tag === this.request) feedback.textContent = uiError(err);
     }
   }
+  // OpenCode Go publishes its models, so they are chosen from a list.
+  async loadGoModels(force = false) {
+    const run = (this.goRun = (this.goRun || 0) + 1), select = id("go-model"), note = id("go-model-note");
+    const fill = () => {
+      const model = (id("api-model").value ||= chatProviders.opencode[1]);
+      this.fillOptions(select, (this.goModels || []).map((m) =>
+        [m.id, m.image ? m.name : m.name + " · " + tr("只能看文字")]), model);
+    };
+    fill();
+    select.setAttribute("aria-busy", "true");
+    note.textContent = tr("正在获取模型列表…");
+    const found = await invoke("opencode_models", { url: id("api-url").value.trim(), force }).catch(() => null);
+    if (run !== this.goRun) return;
+    select.removeAttribute("aria-busy");
+    if (found) this.goModels = found.models;
+    // A model left over from another provider is not in the list.
+    if (found?.live && !found.models.some((m) => m.id === id("api-model").value)) id("api-model").value = "";
+    fill();
+    note.textContent = found?.live ? tr("已获取 {n} 个可用模型。", { n: found.models.length })
+      : tr("暂时获取不到最新列表，可以先用这里列出的模型。");
+  }
   modelMode() {
+    const chat = this.api === "chat" && chatProvider(id("api-url").value.trim()), go = chat === "opencode";
+    id("go-model-field").hidden = !go;
+    id("api-model-field").hidden = go;
+    if (chat) id("chat-provider").value = chat;
+    if (go) this.loadGoModels();
+    else this.goRun = (this.goRun || 0) + 1;
     const provider = this.draftApis[this.api].provider;
     const native = provider === "deepseek";
     const label = tr(this.api === "asr" && provider === "doubao" ? "资源 ID" : "模型名称");
@@ -709,6 +762,7 @@ class PreferencesPanel {
   }
   showApi() {
     const api = this.draftApis[this.api];
+    id("chat-provider-field").hidden = this.api !== "chat";
     id("speech-provider-field").hidden = this.api === "chat";
     if (api.provider) id("speech-provider").value = api.provider;
     id("api-url").value = api.url;
@@ -767,7 +821,7 @@ class PreferencesPanel {
     ];
     for (const type of apiTypes) {
       const api = p.apis[type];
-      lines.push(`${type}: ${isOfficial(api.url) ? "official" : api.provider || "compatible"}, model ${api.model || "default"}`);
+      lines.push(`${type}: ${isOfficial(api.url) ? "official" : api.provider || chatProvider(api.url)}, model ${api.model || "default"}`);
     }
     return lines.join("\n");
   }

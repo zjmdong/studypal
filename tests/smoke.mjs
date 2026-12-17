@@ -179,6 +179,10 @@ try {
     8000,
     "Desktop UI did not initialize",
   );
+  const screenshot = async (name) => {
+    const shot = await cdp("Page.captureScreenshot", { format: "png" });
+    await writeFile(resolve(dir, lang + "-" + name + ".png"), Buffer.from(shot.data, "base64"));
+  };
   if (lang === "lab") {
     const captures = env.STUDYPAL_TEST_CAPTURES;
     for (const mode of [0,1,2,3]) {
@@ -207,10 +211,6 @@ try {
   } else if (lang === "history") {
     await historyChecks(evaluate, until);
   } else if (["steps", "thinking", "usage", "boards"].includes(lang)) {
-    const screenshot = async (name) => {
-      const shot = await cdp("Page.captureScreenshot", { format: "png" });
-      await writeFile(resolve(dir, lang + "-" + name + ".png"), Buffer.from(shot.data, "base64"));
-    };
     if (lang === "steps") await stepChecks(evaluate, until, cdp, screenshot);
     else if (lang === "boards") await boardChecks(evaluate, until, cdp, screenshot);
     else if (lang === "usage") await usageChecks(evaluate, until, cdp, screenshot);
@@ -218,7 +218,7 @@ try {
   } else if (lang === "settings") {
     await settingsChecks(evaluate, until, cdp);
   } else if (lang === "providers") {
-    await providerChecks(evaluate, until);
+    await providerChecks(evaluate, until, screenshot);
   } else if (lang === "fps") {
     // The preview is a canvas: count the frames drawn on it. getContext returns the
     // page's own context, so wrapping its drawImage sees every frame.

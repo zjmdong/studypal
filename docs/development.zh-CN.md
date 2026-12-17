@@ -124,6 +124,8 @@ R2 清单上传成功后，标签发布流程按主、次、补丁版本号保�
 
 `main` 构建会更新共享的 Rust 缓存。`release.yml` 中的 `OPENCV_SDK_SHA256` 有值时，工作流下载并校验 `deps-opencv-4.12.0` 上的 SDK；留空时从源码编译 OpenCV。更改 OpenCV 版本或编译参数后，通过 [OpenCV SDK 工作流](../.github/workflows/opencv-sdk.yml) 刷新 SDK，并在配置中填入摘要里的 SHA-256。
 
+要用真实服务检查 OpenCode Go 模型，请设置 `OPENCODE_GO_KEY` 和 `STUDYPAL_GO_MODELS=kimi-k3,glm-5.3`（要检查的模型，或 `all`），然后运行 `cargo test every_opencode_go_model -- --ignored --nocapture`。测试使用合成数据和隔离的数据库，覆盖普通问答、记忆工具、图片、各思考档位、PDF 阅读和对话整理。测试会消耗订阅额度：每个模型约 20 次请求，有些模型额度很少。请只检查需要的模型，例如新增的模型。各模型接受的参数写在 `crates/harness/src/llm/opencode.rs`，离线时使用的列表是同目录的 `opencode-models.json`。
+
 双源端到端测试使用内置一次性公钥的 0.1.10 debug 客户端和与其匹配签名的 0.1.11-test NSIS 安装包。请在临时工作区构建这两个版本，将 `STUDYPAL_TEST_EXE` 指向 debug 客户端，`STUDYPAL_TEST_INSTALLER` 指向测试安装包。生成常规回放样本后运行 `node tests/smoke.mjs updates`，脚本会启动两个回环 HTTP 服务，通过真实 WebView 验证下载、签名和安装确认，在 Windows 请求提权前结束。测试后删除一次性密钥。
 
 ## 代码风格

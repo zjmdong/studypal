@@ -1,6 +1,7 @@
 //! Requests, messages and stream events, and how a request becomes the JSON body of
 //! an OpenAI-compatible `POST /chat/completions`.
 
+use super::opencode::{Levels, Think};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -99,6 +100,9 @@ pub enum ToolChoice {
 pub enum ResponseFormat {
     /// `{"type":"json_object"}`: the reply is one JSON object.
     JsonObject,
+    /// The same, after a reply that was not JSON: JSON mode even where it keeps the model
+    /// from calling tools ([`JsonRule::WithoutTools`]).
+    JsonStrict,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +160,40 @@ pub struct Wire {
     /// The protocol asks for it, but 0.2.0 never sent it: turning it on changes the
     /// request body.
     pub include_usage: bool,
+    pub json: JsonRule,
+    pub required: RequiredCall,
+    /// Remind the model to call a tool rather than say it will.
+    pub call_tools: bool,
+    /// The model reads text only: pictures are replaced by a note saying so.
+    pub text_only: bool,
 }
+
+/// When JSON mode may be asked for. The prompt always describes the JSON as well.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JsonRule {
+    #[default]
+    Always,
+    /// Only when no tools are offered: with both, the model never calls one.
+    WithoutTools,
+    Never,
+}
+
+/// How to make the model call a tool ([`ToolChoice::Required`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RequiredCall {
+    /// `tool_choice: "required"`.
+    #[default]
+    Choice,
+    /// The service refuses or ignores that value: ask in words.
+    Ask,
+}
+
+const JSON_ONLY: &str =
+    "\n输出格式：只输出一个 JSON 对象本身，不要加代码块标记或其他文字。需要用工具时，直接调用工具。";
+const CALL_TOOLS: &str = "\n工具规则：需要保存记忆、查找资料或读取附件时，这一步就直接调用工具，不要先说“我先读取”“我来记下”。没有调用工具，就不能说已经记住或已经读过。";
+const CALL_NOW: &str = "这一步必须先调用提供的工具，不要写回答。";
+const NO_PICTURE: &str =
+    "（这里有一张图片，但你看不了图。需要看图才能回答时，请告诉学生换一个能看图的模型。）";
 
 /// Where a service reads the thinking switch from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,6 +207,8 @@ pub enum ReasoningField {
     EnableThinking,
     /// `x_studypal: {"reasoning": "off" | "on"}`, the protocol's extension field.
     StudyPal,
+    /// OpenCode Go: each model has its own way.
+    OpenCode(Levels),
 }
 
 impl ToolSchema {
@@ -191,16 +230,23 @@ impl ChatRequest {
                     .iter()
                     .map(|message| {
                         let mut value = message.to_json();
-                        if self.reasoning.enabled()
-                            && !self.tools.is_empty()
-                            && wire.reasoning == ReasoningField::Thinking
-                        {
+                        if self.reasoning.enabled() && !self.tools.is_empty() {
                             if let Message::Assistant {
                                 reasoning_content, ..
                             } = message
                             {
-                                value["reasoning_content"] = json!(reasoning_content);
+                                let replay = match wire.reasoning {
+                                    ReasoningField::Thinking => true,
+                                    ReasoningField::OpenCode(_) => !reasoning_content.is_empty(),
+                                    _ => false,
+                                };
+                                if replay {
+                                    value["reasoning_content"] = json!(reasoning_content);
+                                }
                             }
+                        }
+                        if wire.text_only {
+                            hide_pictures(&mut value);
                         }
                         value
                     })
@@ -208,8 +254,25 @@ impl ChatRequest {
             ),
         );
         body.insert("stream".into(), json!(true));
-        if let Some(ResponseFormat::JsonObject) = self.response_format {
+        let json_mode = match (self.response_format, wire.json) {
+            (None, _) | (_, JsonRule::Never) => false,
+            (Some(ResponseFormat::JsonObject), JsonRule::WithoutTools) => self.tools.is_empty(),
+            _ => true,
+        };
+        if json_mode {
             body.insert("response_format".into(), json!({"type": "json_object"}));
+        } else if self.response_format.is_some() {
+            // The first message stays the same all through a conversation, for the cache.
+            let first = &mut body["messages"][0];
+            if let (true, Some(text)) = (first["role"] == "system", first["content"].as_str()) {
+                first["content"] = json!(format!("{text}{JSON_ONLY}"));
+            }
+        }
+        if wire.call_tools && !self.tools.is_empty() {
+            let first = &mut body["messages"][0];
+            if let (true, Some(text)) = (first["role"] == "system", first["content"].as_str()) {
+                first["content"] = json!(format!("{text}{CALL_TOOLS}"));
+            }
         }
         if let Some(max) = self.max_output {
             body.insert("max_tokens".into(), json!(max));
@@ -220,7 +283,16 @@ impl ChatRequest {
             let choice = match self.tool_choice {
                 ToolChoice::Auto => "auto",
                 ToolChoice::None => "none",
-                ToolChoice::Required if self.reasoning.enabled() => "auto",
+                ToolChoice::Required if self.reasoning.enabled() && !wire.call_tools => "auto",
+                // Asking in words works while thinking too; the parameter often does not.
+                ToolChoice::Required
+                    if wire.required == RequiredCall::Ask || self.reasoning.enabled() =>
+                {
+                    if let Some(messages) = body["messages"].as_array_mut() {
+                        messages.push(json!({"role": "system", "content": CALL_NOW}));
+                    }
+                    "auto"
+                }
                 ToolChoice::Required => "required",
             };
             body.insert("tool_choice".into(), json!(choice));
@@ -234,6 +306,27 @@ impl ChatRequest {
             Reasoning::Default => None,
         };
         match (wire.reasoning, switch) {
+            (ReasoningField::OpenCode(levels), Some(_)) => {
+                let think = match self.reasoning {
+                    Reasoning::Off | Reasoning::Default => levels.off,
+                    Reasoning::Effort(Effort::Low) => levels.low,
+                    Reasoning::On | Reasoning::Effort(Effort::High) => levels.high,
+                    Reasoning::Effort(Effort::Max) => levels.max,
+                };
+                match think {
+                    Think::Nothing => {}
+                    Think::Effort(level) => {
+                        body.insert("reasoning_effort".into(), json!(level));
+                    }
+                    Think::Type(kind) => {
+                        body.insert("thinking".into(), json!({"type": kind}));
+                    }
+                    Think::Split => {
+                        body.insert("thinking".into(), json!({"type": "adaptive"}));
+                        body.insert("reasoning_split".into(), json!(true));
+                    }
+                }
+            }
             (ReasoningField::Thinking, Some(on)) => {
                 if let Reasoning::Effort(level) = self.reasoning {
                     body.insert("reasoning_effort".into(), json!(level));
@@ -251,6 +344,14 @@ impl ChatRequest {
             _ => {}
         }
         Value::Object(body)
+    }
+}
+
+fn hide_pictures(message: &mut Value) {
+    for part in message["content"].as_array_mut().into_iter().flatten() {
+        if part["type"] == "image_url" {
+            *part = json!({"type": "text", "text": NO_PICTURE});
+        }
     }
 }
 

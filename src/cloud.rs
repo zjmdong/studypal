@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use studypal_harness::channels::endpoint as harness_endpoint;
 use studypal_harness::channels::listen::Transcriber;
 use studypal_harness::channels::speech::{SpeechQueue, Synthesizer};
-use studypal_harness::llm::{ByokConfig, ByokProvider, ConfigError, Wire};
+use studypal_harness::llm::{ByokConfig, ByokProvider, ConfigError, Identity, Wire};
 use studypal_harness::registry::capability::Kind;
 use tokio_util::sync::CancellationToken;
 
@@ -102,6 +102,17 @@ fn development_key(root: &std::path::Path) -> Option<String> {
         })
 }
 
+/// A stable id for a conversation, for services that route by it. It is derived, so the
+/// app's own id does not leave the computer. A check has no conversation: a new one.
+fn session_id(chat: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let Some(chat) = chat else {
+        return uuid::Uuid::new_v4().simple().to_string();
+    };
+    let hash = Sha256::digest(format!("StudyPal conversation {chat}"));
+    hash[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl Cloud {
     pub fn new(mut options: Options) -> Result<Self> {
         for (name, ep) in [
@@ -156,7 +167,12 @@ impl Cloud {
         } else {
             &ep.key
         };
-        ByokProvider::new(ByokConfig::new(ep.url.clone(), key.as_str(), wire))
+        let mut config = ByokConfig::new(ep.url.clone(), key.as_str(), wire);
+        config.identity = Some(Identity {
+            agent: crate::models::AGENT.into(),
+            session: session_id(self.options.turn.as_ref().map(|t| t.chat.as_str())),
+        });
+        ByokProvider::new(config)
     }
 
     /// Every key these settings use, for the developer panel to redact.
@@ -204,6 +220,15 @@ impl Cloud {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_conversation_keeps_its_session_id() {
+        let id = session_id(Some("old/对话"));
+        assert_eq!(id, session_id(Some("old/对话")));
+        assert_ne!(id, session_id(Some("another")));
+        assert!(id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(session_id(None), session_id(None));
+    }
+
     #[test]
     fn the_project_key_only_goes_to_deepseek_speech() {
         use harness_endpoint::Provider;

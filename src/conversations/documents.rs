@@ -521,3 +521,5 @@ mod tests {
 
 #[cfg(test)]
 mod attachment_eval;
+#[cfg(test)]
+mod opencode_eval;

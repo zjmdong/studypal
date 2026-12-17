@@ -893,6 +893,11 @@ async function submitChat(event) {
     files = draftFiles.slice();
   const question = input || (files.length ? tr("请看一下我上传的材料。") : "");
   if (!question || pending || importing) return;
+  if (models.model && !models.model.image && files.some((f) => f.images.length && !f.text)) {
+    toast("这个模型看不了图，请先换一个再发送图片。");
+    models.open();
+    return;
+  }
   const attachments = files.map(({ name, images, text }) => ({
     name,
     images,

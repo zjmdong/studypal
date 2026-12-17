@@ -743,6 +743,14 @@
                 </md-select-option>
               </md-outlined-select>
             </label>
+            <label class="setting" id="chat-provider-field">
+              <span>模型服务提供商</span>
+              <md-outlined-select id="chat-provider" aria-label="模型服务提供商" menu-positioning="popover">
+                <md-select-option value="deepseek"><span slot="headline">DeepSeek</span></md-select-option>
+                <md-select-option value="opencode"><span slot="headline">OpenCode Go</span></md-select-option>
+                <md-select-option value="compatible"><span slot="headline">自定义（OpenAI 兼容）</span></md-select-option>
+              </md-outlined-select>
+            </label>
             <label class="setting" id="speech-provider-field" hidden>
               <span>语音服务提供商</span>
               <md-outlined-select id="speech-provider" aria-label="语音服务提供商" menu-positioning="popover">
@@ -764,7 +772,17 @@
                 type="url"
               ></md-outlined-text-field>
             </label>
-            <label class="stack">
+            <div class="stack" id="go-model-field" hidden>
+              <span>模型</span>
+              <div class="go-model">
+                <md-outlined-select id="go-model" aria-label="模型" menu-positioning="popover"></md-outlined-select>
+                <md-icon-button aria-label="刷新模型列表" class="icon-btn" id="refresh-models" type="button">
+                  <i data-icon="refresh"></i>
+                </md-icon-button>
+              </div>
+              <p class="field-note" id="go-model-note" role="status"></p>
+            </div>
+            <label class="stack" id="api-model-field">
               <span id="api-model-label">模型名称</span>
               <md-outlined-text-field
                 aria-label="模型名称"

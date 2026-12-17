@@ -134,7 +134,7 @@ impl ReplyProcessor for Sentences {
 
     fn finish(&mut self, end: ReplyEnd, out: &mut Vec<Line>) -> Result<()> {
         ensure!(end.complete, "回答连接提前结束，请重试");
-        let parsed = serde_json::from_str::<Answer>(&repair(&self.pending));
+        let parsed = serde_json::from_str::<Answer>(json_object(&repair(&self.pending)));
         if end.cut && parsed.is_err() {
             // Cut off mid-sentence: keep what was shown and say so.
             self.cut_off = true;
@@ -162,6 +162,15 @@ impl ReplyProcessor for Sentences {
             self.count += 1;
         }
         Ok(())
+    }
+}
+
+/// The JSON object in a reply. Without JSON mode some models put it in a Markdown code
+/// block or add a word before it.
+pub(crate) fn json_object(reply: &str) -> &str {
+    match (reply.find('{'), reply.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &reply[start..=end],
+        _ => reply,
     }
 }
 
@@ -293,6 +302,26 @@ mod tests {
             2
         );
         assert!(complete_sentences(r#"{"sentences":[{"display":"a"}]}"#).is_empty());
+    }
+
+    #[test]
+    fn a_fenced_reply_is_read_like_a_bare_one() {
+        let bare = r#"{"sentences":[{"display":"好。","speech":"好。"}]}"#;
+        for reply in [
+            bare.to_owned(),
+            format!("```json\n{bare}\n```"),
+            format!("\n{bare}\n"),
+        ] {
+            let (mut parser, mut lines) = (Sentences::new(true), Vec::new());
+            parser.push(&reply, &mut lines).unwrap();
+            let end = ReplyEnd {
+                complete: true,
+                cut: false,
+            };
+            parser.finish(end, &mut lines).unwrap();
+            assert_eq!(lines.len(), 1, "{reply}");
+        }
+        assert_eq!(json_object("没有 JSON"), "没有 JSON");
     }
 
     #[test]

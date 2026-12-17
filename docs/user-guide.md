@@ -24,7 +24,7 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.3.1_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.3.2_x64-setup.exe -Algorithm SHA256
    ```
 3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
 
@@ -61,6 +61,18 @@ StudyPal uses three cloud services you control:
 ### Use DeepSeek (quickest)
 
 Open **Settings → API**, paste your key into **API Key** for the chat model and click **Save**. Alternatively set a Windows *user* environment variable named `DEEPSEEK_API_KEY` and restart StudyPal.
+
+### Use an OpenCode Go subscription
+
+[OpenCode Go](https://opencode.ai/docs/go/) is one subscription covering many models. To use it for chat:
+
+1. Open **Settings → API**, choose **Chat model** as the service and **OpenCode Go** as the **Model provider**.
+2. Choose a model from the **Model** menu. The list is fetched from OpenCode; the button beside it refreshes it. Models marked *Text only* can't see images, so they can't be used in a live session.
+3. Enter your OpenCode API key, click **Test connection**, then **Save**.
+
+You can also switch models under the message box. Models differ in their thinking levels, so the slider shows only the ones a model supports. A few always think a little; their lowest level reads *Minimal thinking*.
+
+OpenCode Go has no speech recognition or speech synthesis, so keep another provider for those. Models that train on your chats are left out of the list.
 
 ### Choose speech providers
 
@@ -184,7 +196,7 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
 
 **Reading aloud.** Answers are spoken while they are still being written. Fractions, roots, powers and subscripts, derivatives, integrals, vectors, units and chemical equations in maths, physics and chemistry are read the way a teacher would say them, in Chinese or English. Voice wake pauses while StudyPal speaks, so its own voice can't wake it; to interrupt, click the stop button.
 
-**Ask for a reading or dictation.** Ask StudyPal to read something to you, e.g. *“Read this sentence, then explain the grammar”* or *“Dictate these words”*. It reads the text, then goes on to speak the explanation. Speech must be on (the speaker button in a live session, or **Read text replies aloud** for typed questions). This currently needs a DeepSeek chat model, and reading slowly works only with SiliconFlow or a custom OpenAI-compatible speech service.
+**Ask for a reading or dictation.** Ask StudyPal to read something to you, e.g. *“Read this sentence, then explain the grammar”* or *“Dictate these words”*. It reads the text, then goes on to speak the explanation. Speech must be on (the speaker button in a live session, or **Read text replies aloud** for typed questions). This currently needs a chat model from DeepSeek or OpenCode Go, and reading slowly works only with SiliconFlow or a custom OpenAI-compatible speech service.
 
 **Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
 
@@ -236,7 +248,7 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | Paper isn't detected | Keep most of the sheet in view and avoid strong glare. With several sheets, point at the one you mean. Otherwise choose **Settings → General → Camera view → Whole picture** |
 | Fingertip ring doesn't appear | Make sure the gesture button isn't slashed; point with one finger and keep it still |
 | Earlier conversations are missing after upgrading to 0.3.0 | Quit and reopen StudyPal to import them again. If they are still missing, do not delete app data; export the diagnostic log and open an issue |
-| StudyPal doesn't read a passage when asked | Turn speech on, and use a DeepSeek chat model |
+| StudyPal doesn't read a passage when asked | Turn speech on, and use a chat model from DeepSeek or OpenCode Go |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
 | No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
 | Small writing is blurry in the page picture | Move the camera closer or pick a higher mode in **Settings → General → Resolution**, and set **Page image** to *Enhanced* |
