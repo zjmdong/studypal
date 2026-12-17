@@ -4,6 +4,23 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-17
+
+### Added
+
+- OpenCode Go as a chat provider. Choose it in **Settings → API**, pick a model from a list fetched from OpenCode, and use the same features as with DeepSeek: thinking levels, pictures, whole PDFs, memory and long chats. Requests are adjusted to what each model accepts.
+- A chat provider menu in **Settings → API** with DeepSeek, OpenCode Go and custom OpenAI-compatible services.
+
+### Changed
+
+- The thinking slider shows only the levels the chosen model supports.
+- Sending a picture to a text-only model asks you to choose another model first, instead of failing.
+- Errors about a missing subscription, a used-up quota or an unavailable model say what is wrong.
+
+### Fixed
+
+- A long chat's summary is kept when the model leaves out one of its fields, instead of being discarded.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added
@@ -170,7 +187,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/zjmdong/studypal/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/zjmdong/studypal/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zjmdong/studypal/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/zjmdong/studypal/compare/v0.1.13...v0.2.0
