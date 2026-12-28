@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Builds the native macOS app. Everything it generates goes to one cache folder.
+#   build.sh [debug|release]   build the app and print its path
+#   build.sh test              backend tests for the native host, then the Swift tests
+#   build.sh clean             delete the cache folder
+# Xcode calls "backend" and "resources" itself while it builds the project.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+export STUDYPAL_BUILD_CACHE=${STUDYPAL_BUILD_CACHE:-$HOME/Library/Caches/StudyPal-build}
+native=$root/local-data/native-build
+models=$root/local-data/models
+sherpa=$native/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib
+kws=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
+
+rust() {
+  export PATH=$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  export MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_TARGET_DIR=$STUDYPAL_BUILD_CACHE/cargo CARGO_INCREMENTAL=0
+  export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+  export SHERPA_ONNX_LIB_DIR=$sherpa OPENCV_LINK_LIBS=opencv_world
+  export OPENCV_INCLUDE_PATHS=$native/opencv-arm64/include/opencv4 OPENCV_LINK_PATHS=$native/opencv-arm64/lib
+  export DYLD_LIBRARY_PATH=$native/opencv-arm64/lib:$sherpa ORT_DYLIB_PATH=$sherpa/libonnxruntime.dylib
+  LIBCLANG_PATH=$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib
+  export LIBCLANG_PATH
+  # Xcode's own variables confuse the build scripts of some crates.
+  unset SDKROOT LIBRARY_PATH CPATH || true
+  cargo "$@" --manifest-path "$root/Cargo.toml"
+}
+
+check_native() {
+  [[ -e $native/frameworks/libonnxruntime.dylib && -e $models/studypal_page_v1.onnx ]] || {
+    echo 'error: native libraries or models are missing. Run: bash setup.sh' >&2
+    exit 1
+  }
+}
+
+case "${1:-debug}" in
+backend)
+  check_native
+  lib=$STUDYPAL_BUILD_CACHE/cargo/$([[ $CONFIGURATION == Release ]] && echo release || echo debug)/libstudypal_mac.a
+  [[ $PRODUCT_BUNDLE_IDENTIFIER == com.studypal.tutor ]] || export STUDYPAL_KEYCHAIN='StudyPal Development'
+  if [[ $CONFIGURATION == Release ]]; then rust build --locked -p studypal-mac --release; else rust build --locked -p studypal-mac; fi
+  # The linker does not notice a new library by itself.
+  program=$TARGET_BUILD_DIR/$EXECUTABLE_PATH
+  for built in "$program" "$program.debug.dylib"; do
+    if [[ -e $built && $lib -nt $built ]]; then rm -f "$built"; fi
+  done
+  ;;
+resources)
+  contents=$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH
+  mkdir -p "$contents/Frameworks" "$contents/Resources/models/$kws" "$contents/Resources/web/fonts" "$contents/Resources/brand"
+  for lib in "$native/frameworks/"*.dylib; do
+    copy=$contents/Frameworks/$(basename "$lib")
+    if [[ ! -e $copy || $lib -nt $copy ]]; then
+      cp -X "$lib" "$copy"
+      codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$copy"
+    fi
+  done
+  rsync -a --delete --exclude '*.tar.bz2' --exclude '*.part' --include '*.onnx' --exclude '*' "$models/" "$contents/Resources/models/"
+  for f in tokens.txt en.phone {encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx; do cp -X "$models/$kws/$f" "$contents/Resources/models/$kws/"; done
+  cp -X "$root/frontend/vendor/reader."{js,css} "$here/web/"* "$contents/Resources/web/"
+  cp -X "$root/frontend/vendor/fonts/"* "$contents/Resources/web/fonts/"
+  cp -X "$root/frontend/assets/"{mark.svg,logo-primary.svg,logo-reverse.svg,ink-loop.webp} "$contents/Resources/brand/"
+  rm -rf "$contents/Resources/licenses"
+  cp -RX "$root/licenses" "$contents/Resources/"
+  for language in en zh-Hans; do
+    mkdir -p "$contents/Resources/$language.lproj"
+    cp -X "$root/macos/$language.lproj/InfoPlist.strings" "$contents/Resources/$language.lproj/"
+  done
+  icons=$DERIVED_FILE_DIR/AppIcon.iconset
+  rm -rf "$icons" && mkdir -p "$icons" && cp -X "$root/icons/macos/"*.png "$icons/"
+  iconutil -c icns -o "$contents/Resources/AppIcon.icns" "$icons"
+  chmod -R u=rwX,go=rX "$contents/Resources"
+  xattr -cr "$contents"
+  ;;
+debug | release)
+  configuration=$([[ ${1:-debug} == release ]] && echo Release || echo Debug)
+  xcodebuild -project "$here/StudyPal.xcodeproj" -scheme StudyPal -configuration "$configuration" \
+    -derivedDataPath "$STUDYPAL_BUILD_CACHE/xcode" -destination 'platform=macOS,arch=arm64' -quiet build
+  echo "$STUDYPAL_BUILD_CACHE/xcode/Build/Products/$configuration/StudyPal.app"
+  ;;
+test)
+  check_native
+  rust test --locked -p studypal-mac
+  xcodebuild -project "$here/StudyPal.xcodeproj" -scheme StudyPal -configuration Debug \
+    -derivedDataPath "$STUDYPAL_BUILD_CACHE/xcode" -destination 'platform=macOS,arch=arm64' -quiet test
+  ;;
+clean) rm -rf "$STUDYPAL_BUILD_CACHE" ;;
+*)
+  sed -n '2,7p' "$0"
+  exit 2
+  ;;
+esac

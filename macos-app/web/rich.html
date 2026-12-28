@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src studypal:; style-src studypal: 'unsafe-inline'; font-src studypal:" />
+<link rel="stylesheet" href="reader.css" />
+<style>
+  html, body { margin: 0; background: transparent; color: #000; }
+  /* Twice the size on screen, so formulas stay sharp when they are scaled. */
+  #sheet { font-size: 32px; line-height: 1.2; white-space: nowrap; position: relative; }
+  .slot { position: absolute; left: 8px; }
+  .slot .katex-display { margin: 0; }
+  .slot .katex-display > .katex { text-align: left; }
+  .base { display: inline-block; width: 0; height: 0; }
+</style>
+<div id="sheet"></div>
+<script src="reader.js"></script>
+<script src="rich.js"></script>

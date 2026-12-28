@@ -4972,6 +4972,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "studypal-host"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "studypal-host-macros",
+ "tokio",
+]
+
+[[package]]
+name = "studypal-host-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "studypal-mac"
+version = "0.3.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "cc",
+ "chrono",
+ "cpal",
+ "eventsource-stream",
+ "futures-util",
+ "hound",
+ "image",
+ "open",
+ "opencv",
+ "ort",
+ "pinyin",
+ "png",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sherpa-onnx",
+ "studypal-harness",
+ "studypal-host",
+ "sysinfo",
+ "tempfile",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "webrtc-vad",
+ "zip",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

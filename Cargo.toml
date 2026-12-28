@@ -12,7 +12,7 @@ default-run = "studypal"
 # dependencies, so its tests run on any machine. Commands run here still build
 # only the app unless they name a package (-p) or pass --workspace.
 [workspace]
-members = [".", "crates/harness"]
+members = [".", "crates/harness", "crates/host", "crates/host-macros", "crates/mac"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

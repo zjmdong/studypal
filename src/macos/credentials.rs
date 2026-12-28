@@ -12,7 +12,11 @@ use std::{
 // All keys live in one keychain item. An ad-hoc signed app is a new app to the
 // keychain after every update, and macOS asks once per item, so one item means
 // one prompt. The item is read once at launch and kept in memory.
-const SERVICE: &str = "StudyPal";
+// Development builds of the native app set another name, so they never touch saved keys.
+const SERVICE: &str = match option_env!("STUDYPAL_KEYCHAIN") {
+    Some(name) => name,
+    None => "StudyPal",
+};
 const ITEM: &str = "service-keys";
 const NOT_FOUND: i32 = -25300; // errSecItemNotFound
 
