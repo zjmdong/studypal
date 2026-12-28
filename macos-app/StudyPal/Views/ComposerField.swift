@@ -6,6 +6,8 @@ struct ComposerField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let send: () -> Void
+    /// Files or a picture that were pasted.
+    let paste: ([Draft.Source]) -> Void
     static let limit = 5000
     private static let font = NSFont.systemFont(ofSize: 16)
 
@@ -33,6 +35,14 @@ struct ComposerField: NSViewRepresentable {
     }
     final class Field: NSTextView {
         var placeholder = ""
+        var takeFiles: ([Draft.Source]) -> Void = { _ in }
+        // Files dropped here belong to the composer around it.
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+        override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { super.readablePasteboardTypes + [.fileURL, .png, .tiff] }
+        override func paste(_ sender: Any?) {
+            let sources = Draft.sources(on: .general)
+            if sources.isEmpty { pasteAsPlainText(sender) } else { takeFiles(sources) }
+        }
         override func draw(_ rect: NSRect) {
             super.draw(rect)
             guard string.isEmpty else { return }
@@ -72,6 +82,8 @@ struct ComposerField: NSViewRepresentable {
         context.coordinator.parent = self
         guard let field = scroll.documentView as? Field else { return }
         field.placeholder = placeholder
+        field.takeFiles = paste
+        field.setAccessibilityLabel(tr("给小派发消息"))
         if field.string != text, !field.hasMarkedText() { field.string = text }
         field.needsDisplay = true
     }

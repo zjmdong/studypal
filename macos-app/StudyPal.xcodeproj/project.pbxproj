@@ -1,34 +1,424 @@
 // !$*UTF8*$!
-{archiveVersion = 1; classes = {}; objectVersion = 77; objects = {
-5D00000000000000000000A1 = {isa = PBXGroup; name = "Rust backend"; children = (5D00000000000000000000A2, 5D00000000000000000000A3, 5D00000000000000000000A4); sourceTree = "<group>"; };
-5D00000000000000000000A2 = {isa = PBXFileReference; lastKnownFileType = folder; name = src; path = ../src; sourceTree = "<group>"; };
-5D00000000000000000000A3 = {isa = PBXFileReference; lastKnownFileType = folder; name = crates; path = ../crates; sourceTree = "<group>"; };
-5D00000000000000000000A4 = {isa = PBXFileReference; lastKnownFileType = text; name = Cargo.toml; path = ../Cargo.toml; sourceTree = "<group>"; };
-5D0000000000000000000002 = {isa = PBXGroup; children = (5D0000000000000000000004, 5D0000000000000000000005, 5D00000000000000000000A1, 5D0000000000000000000003); sourceTree = "<group>"; };
-5D0000000000000000000003 = {isa = PBXGroup; name = Products; children = (5D0000000000000000000006, 5D0000000000000000000007); sourceTree = "<group>"; };
-5D0000000000000000000004 = {isa = PBXFileSystemSynchronizedRootGroup; path = StudyPal; sourceTree = "<group>"; };
-5D0000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = StudyPalTests; sourceTree = "<group>"; };
-5D0000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = StudyPal.app; sourceTree = BUILT_PRODUCTS_DIR; };
-5D0000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StudyPalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-5D000000000000000000000E = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (); name = "Build the Rust backend"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "exec \"$SRCROOT/build.sh\" backend\n"; };
-5D000000000000000000000F = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); outputPaths = (); name = "Copy libraries, models and shared assets"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "exec \"$SRCROOT/build.sh\" resources\n"; };
-5D000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-5D000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-5D000000000000000000000C = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-5D000000000000000000000D = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-5D0000000000000000000099 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-5D0000000000000000000008 = {isa = PBXNativeTarget; name = StudyPal; productName = StudyPal; productType = "com.apple.product-type.application"; productReference = 5D0000000000000000000006; buildConfigurationList = 5D0000000000000000000013; buildPhases = (5D000000000000000000000E, 5D000000000000000000000A, 5D000000000000000000000B, 5D0000000000000000000099, 5D000000000000000000000F); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (5D0000000000000000000004); };
-5D0000000000000000000009 = {isa = PBXNativeTarget; name = StudyPalTests; productName = StudyPalTests; productType = "com.apple.product-type.bundle.unit-test"; productReference = 5D0000000000000000000007; buildConfigurationList = 5D0000000000000000000014; buildPhases = (5D000000000000000000000C, 5D000000000000000000000D); buildRules = (); dependencies = (5D0000000000000000000010); fileSystemSynchronizedGroups = (5D0000000000000000000005); };
-5D0000000000000000000010 = {isa = PBXTargetDependency; target = 5D0000000000000000000008; targetProxy = 5D0000000000000000000011; };
-5D0000000000000000000011 = {isa = PBXContainerItemProxy; containerPortal = 5D0000000000000000000001; proxyType = 1; remoteGlobalIDString = 5D0000000000000000000008; remoteInfo = StudyPal; };
-5D0000000000000000000015 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; ARCHS = arm64; SDKROOT = macosx; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual; ENABLE_HARDENED_RUNTIME = NO; MARKETING_VERSION = 0.3.2; STUDYPAL_BUILD_CACHE = "$(HOME)/Library/Caches/StudyPal-build"; STUDYPAL_NATIVE = "$(SRCROOT)/../local-data/native-build";ONLY_ACTIVE_ARCH = YES; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; DEBUG_INFORMATION_FORMAT = dwarf; }; };
-5D0000000000000000000016 = {isa = XCBuildConfiguration; name = Release; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; ARCHS = arm64; SDKROOT = macosx; SWIFT_VERSION = 5.0; ENABLE_USER_SCRIPT_SANDBOXING = NO; CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual; ENABLE_HARDENED_RUNTIME = NO; MARKETING_VERSION = 0.3.2; STUDYPAL_BUILD_CACHE = "$(HOME)/Library/Caches/StudyPal-build"; STUDYPAL_NATIVE = "$(SRCROOT)/../local-data/native-build";SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; DEBUG_INFORMATION_FORMAT = dwarf; }; };
-5D0000000000000000000017 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = StudyPal; EXECUTABLE_NAME = studypal; PRODUCT_MODULE_NAME = StudyPal; PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac; INFOPLIST_FILE = Info.plist; GENERATE_INFOPLIST_FILE = NO; SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h; ENABLE_PREVIEWS = YES; COMBINE_HIDPI_IMAGES = YES; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks"; LIBRARY_SEARCH_PATHS = ("$(STUDYPAL_NATIVE)/opencv-arm64/lib", "$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib"); OTHER_LDFLAGS = ("$(STUDYPAL_BUILD_CACHE)/cargo/debug/libstudypal_mac.a", "-lsherpa-onnx-c-api", "-lonnxruntime", "-lopencv_world", "-lc++", "-liconv", "-framework", AppKit, "-framework", AVFoundation, "-framework", AudioUnit, "-framework", CoreAudio, "-framework", CoreMedia, "-framework", CoreVideo, "-framework", IOKit, "-framework", PDFKit, "-framework", Security);}; };
-5D0000000000000000000018 = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_NAME = StudyPal; EXECUTABLE_NAME = studypal; PRODUCT_MODULE_NAME = StudyPal; PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac; INFOPLIST_FILE = Info.plist; GENERATE_INFOPLIST_FILE = NO; SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h; ENABLE_PREVIEWS = YES; COMBINE_HIDPI_IMAGES = YES; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks"; LIBRARY_SEARCH_PATHS = ("$(STUDYPAL_NATIVE)/opencv-arm64/lib", "$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib"); OTHER_LDFLAGS = ("$(STUDYPAL_BUILD_CACHE)/cargo/release/libstudypal_mac.a", "-lsherpa-onnx-c-api", "-lonnxruntime", "-lopencv_world", "-lc++", "-liconv", "-framework", AppKit, "-framework", AVFoundation, "-framework", AudioUnit, "-framework", CoreAudio, "-framework", CoreMedia, "-framework", CoreVideo, "-framework", IOKit, "-framework", PDFKit, "-framework", Security);}; };
-5D0000000000000000000019 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = StudyPalTests; PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac.tests; GENERATE_INFOPLIST_FILE = YES; BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StudyPal.app/Contents/MacOS/studypal"; LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";}; };
-5D000000000000000000001A = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_NAME = StudyPalTests; PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac.tests; GENERATE_INFOPLIST_FILE = YES; BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StudyPal.app/Contents/MacOS/studypal"; LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";}; };
-5D0000000000000000000012 = {isa = XCConfigurationList; buildConfigurations = (5D0000000000000000000015, 5D0000000000000000000016); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-5D0000000000000000000013 = {isa = XCConfigurationList; buildConfigurations = (5D0000000000000000000017, 5D0000000000000000000018); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-5D0000000000000000000014 = {isa = XCConfigurationList; buildConfigurations = (5D0000000000000000000019, 5D000000000000000000001A); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-5D0000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2730; TargetAttributes = {5D0000000000000000000009 = {TestTargetID = 5D0000000000000000000008; }; }; }; buildConfigurationList = 5D0000000000000000000012; compatibilityVersion = "Xcode 16.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = (en, "zh-Hans", Base); mainGroup = 5D0000000000000000000002; productRefGroup = 5D0000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (5D0000000000000000000008, 5D0000000000000000000009); };
-}; rootObject = 5D0000000000000000000001; }
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 71;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		5D0000000000000000000011 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5D0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5D0000000000000000000008;
+			remoteInfo = StudyPal;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		5D0000000000000000000006 /* StudyPal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = StudyPal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5D0000000000000000000007 /* StudyPalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StudyPalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5D00000000000000000000A2 /* src */ = {isa = PBXFileReference; lastKnownFileType = folder; name = src; path = ../src; sourceTree = "<group>"; };
+		5D00000000000000000000A3 /* crates */ = {isa = PBXFileReference; lastKnownFileType = folder; name = crates; path = ../crates; sourceTree = "<group>"; };
+		5D00000000000000000000A4 /* Cargo.toml */ = {isa = PBXFileReference; lastKnownFileType = text; name = Cargo.toml; path = ../Cargo.toml; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		5D0000000000000000000004 /* StudyPal */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = StudyPal; sourceTree = "<group>"; };
+		5D0000000000000000000005 /* StudyPalTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = StudyPalTests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5D000000000000000000000B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5D000000000000000000000D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		5D0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				5D0000000000000000000004 /* StudyPal */,
+				5D0000000000000000000005 /* StudyPalTests */,
+				5D00000000000000000000A1 /* Rust backend */,
+				5D0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5D0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5D0000000000000000000006 /* StudyPal.app */,
+				5D0000000000000000000007 /* StudyPalTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		5D00000000000000000000A1 /* Rust backend */ = {
+			isa = PBXGroup;
+			children = (
+				5D00000000000000000000A2 /* src */,
+				5D00000000000000000000A3 /* crates */,
+				5D00000000000000000000A4 /* Cargo.toml */,
+			);
+			name = "Rust backend";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5D0000000000000000000008 /* StudyPal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D0000000000000000000013 /* Build configuration list for PBXNativeTarget "StudyPal" */;
+			buildPhases = (
+				5D000000000000000000000E /* Build the Rust backend */,
+				5D000000000000000000000A /* Sources */,
+				5D000000000000000000000B /* Frameworks */,
+				5D0000000000000000000099 /* Resources */,
+				5D000000000000000000000F /* Copy libraries, models and shared assets */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5D0000000000000000000004 /* StudyPal */,
+			);
+			name = StudyPal;
+			productName = StudyPal;
+			productReference = 5D0000000000000000000006 /* StudyPal.app */;
+			productType = "com.apple.product-type.application";
+		};
+		5D0000000000000000000009 /* StudyPalTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D0000000000000000000014 /* Build configuration list for PBXNativeTarget "StudyPalTests" */;
+			buildPhases = (
+				5D000000000000000000000C /* Sources */,
+				5D000000000000000000000D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5D0000000000000000000010 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5D0000000000000000000005 /* StudyPalTests */,
+			);
+			name = StudyPalTests;
+			productName = StudyPalTests;
+			productReference = 5D0000000000000000000007 /* StudyPalTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		5D0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					5D0000000000000000000009 = {
+						TestTargetID = 5D0000000000000000000008;
+					};
+				};
+			};
+			buildConfigurationList = 5D0000000000000000000012 /* Build configuration list for PBXProject "StudyPal" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = 5D0000000000000000000002;
+			productRefGroup = 5D0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5D0000000000000000000008 /* StudyPal */,
+				5D0000000000000000000009 /* StudyPalTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5D0000000000000000000099 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		5D000000000000000000000E /* Build the Rust backend */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build the Rust backend";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec \"$SRCROOT/build.sh\" backend\n";
+		};
+		5D000000000000000000000F /* Copy libraries, models and shared assets */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Copy libraries, models and shared assets";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec \"$SRCROOT/build.sh\" resources\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5D000000000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5D000000000000000000000C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5D0000000000000000000010 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5D0000000000000000000008 /* StudyPal */;
+			targetProxy = 5D0000000000000000000011 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		5D0000000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.3.2;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				STUDYPAL_BUILD_CACHE = "$(HOME)/Library/Caches/StudyPal-build";
+				STUDYPAL_NATIVE = "$(SRCROOT)/../local-data/native-build";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		5D0000000000000000000016 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.3.2;
+				SDKROOT = macosx;
+				STUDYPAL_BUILD_CACHE = "$(HOME)/Library/Caches/StudyPal-build";
+				STUDYPAL_NATIVE = "$(SRCROOT)/../local-data/native-build";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		5D0000000000000000000017 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_PREVIEWS = YES;
+				EXECUTABLE_NAME = studypal;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(STUDYPAL_NATIVE)/opencv-arm64/lib",
+					"$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib",
+				);
+				OTHER_LDFLAGS = (
+					"$(STUDYPAL_BUILD_CACHE)/cargo/debug/libstudypal_mac.a",
+					"-lsherpa-onnx-c-api",
+					"-lonnxruntime",
+					"-lopencv_world",
+					"-lc++",
+					"-liconv",
+					"-framework",
+					AppKit,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					AudioUnit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					IOKit,
+					"-framework",
+					PDFKit,
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac;
+				PRODUCT_MODULE_NAME = StudyPal;
+				PRODUCT_NAME = StudyPal;
+				SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h;
+			};
+			name = Debug;
+		};
+		5D0000000000000000000018 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_PREVIEWS = YES;
+				EXECUTABLE_NAME = studypal;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				LIBRARY_SEARCH_PATHS = (
+					"$(STUDYPAL_NATIVE)/opencv-arm64/lib",
+					"$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib",
+				);
+				OTHER_LDFLAGS = (
+					"$(STUDYPAL_BUILD_CACHE)/cargo/release/libstudypal_mac.a",
+					"-lsherpa-onnx-c-api",
+					"-lonnxruntime",
+					"-lopencv_world",
+					"-lc++",
+					"-liconv",
+					"-framework",
+					AppKit,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					AudioUnit,
+					"-framework",
+					CoreAudio,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					IOKit,
+					"-framework",
+					PDFKit,
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac;
+				PRODUCT_MODULE_NAME = StudyPal;
+				PRODUCT_NAME = StudyPal;
+				SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h;
+			};
+			name = Release;
+		};
+		5D0000000000000000000019 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac.tests;
+				PRODUCT_NAME = StudyPalTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StudyPal.app/Contents/MacOS/studypal";
+			};
+			name = Debug;
+		};
+		5D000000000000000000001A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac.tests;
+				PRODUCT_NAME = StudyPalTests;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StudyPal.app/Contents/MacOS/studypal";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5D0000000000000000000012 /* Build configuration list for PBXProject "StudyPal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D0000000000000000000015 /* Debug */,
+				5D0000000000000000000016 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5D0000000000000000000013 /* Build configuration list for PBXNativeTarget "StudyPal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D0000000000000000000017 /* Debug */,
+				5D0000000000000000000018 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5D0000000000000000000014 /* Build configuration list for PBXNativeTarget "StudyPalTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D0000000000000000000019 /* Debug */,
+				5D000000000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 5D0000000000000000000001 /* Project object */;
+}

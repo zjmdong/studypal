@@ -48,7 +48,7 @@ backend)
   ;;
 resources)
   contents=$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH
-  mkdir -p "$contents/Frameworks" "$contents/Resources/models/$kws" "$contents/Resources/web/fonts" "$contents/Resources/brand"
+  mkdir -p "$contents/Frameworks" "$contents/Resources/models/$kws" "$contents/Resources/web/fonts" "$contents/Resources/brand/examples"
   for lib in "$native/frameworks/"*.dylib; do
     copy=$contents/Frameworks/$(basename "$lib")
     if [[ ! -e $copy || $lib -nt $copy ]]; then
@@ -61,6 +61,7 @@ resources)
   cp -X "$root/frontend/vendor/reader."{js,css} "$here/web/"* "$contents/Resources/web/"
   cp -X "$root/frontend/vendor/fonts/"* "$contents/Resources/web/fonts/"
   cp -X "$root/frontend/assets/"{mark.svg,logo-primary.svg,logo-reverse.svg,ink-loop.webp} "$contents/Resources/brand/"
+  cp -X "$root/frontend/assets/examples/"*.png "$contents/Resources/brand/examples/"
   rm -rf "$contents/Resources/licenses"
   cp -RX "$root/licenses" "$contents/Resources/"
   for language in en zh-Hans; do

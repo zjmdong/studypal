@@ -1530,6 +1530,17 @@
         }
       }
     },
+    "唤醒模型缺少 {name}": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The wake model is missing {name}"
+          }
+        }
+      }
+    },
     "唤醒模型词典中没有 {word}": {
       "extractionState": "manual",
       "localizations": {
@@ -2421,6 +2432,17 @@
         }
       }
     },
+    "已展开": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expanded"
+          }
+        }
+      }
+    },
     "已开启": {
       "extractionState": "manual",
       "localizations": {
@@ -2461,6 +2483,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thought for {n}s"
+          }
+        }
+      }
+    },
+    "已收起": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapsed"
           }
         }
       }
@@ -3114,6 +3147,17 @@
         }
       }
     },
+    "找到的对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching chats"
+          }
+        }
+      }
+    },
     "把你卡住的那一步告诉我…": {
       "extractionState": "manual",
       "localizations": {
@@ -3224,6 +3268,17 @@
         }
       }
     },
+    "搜索对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search chats"
+          }
+        }
+      }
+    },
     "搜索文件名": {
       "extractionState": "manual",
       "localizations": {
@@ -3297,6 +3352,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "The voice service returned incomplete audio."
+          }
+        }
+      }
+    },
+    "操作失败，请重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That didn’t work. Please try again."
           }
         }
       }
@@ -4892,6 +4958,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "No matching notes"
+          }
+        }
+      }
+    },
+    "没有找到相符的对话。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching chats."
           }
         }
       }

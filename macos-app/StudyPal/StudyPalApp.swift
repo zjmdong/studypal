@@ -29,13 +29,19 @@ import SwiftUI
     let settings = AppSettings()
     let library = Library()
     let tutor: Tutor
-    private init() { tutor = Tutor(library, settings) }
+    let dialog: SettingsDraft
+    private init() {
+        tutor = Tutor(library, settings)
+        dialog = SettingsDraft(settings, tutor.models)
+    }
 
     func start() {
         Backend.shared.start()
         library.load()
         Task {
             do { try await settings.load() } catch { library.say(tr("初始化失败，请重新打开 StudyPal。")) }
+            tutor.opened()
+            await tutor.space.load()
             await RichText.shared.prepare([" "])
         }
         guard Store.testFolder == nil else { return }
@@ -81,12 +87,11 @@ struct StudyPalApp: App {
         Window("StudyPal", id: "main") {
             MainView()
                 .modifier(Shared())
+                .modifier(Dialogs())
                 .frame(minWidth: 760, minHeight: 520)
         }
         .defaultSize(width: 1180, height: 780)
         .commands { MenuCommands(library: AppModel.shared.library, tutor: AppModel.shared.tutor, language: settings.preferences.language) }
-
-        Settings { SettingsView().modifier(Shared()) }
     }
 }
 
@@ -99,6 +104,10 @@ struct Shared: ViewModifier {
             .environmentObject(settings)
             .environmentObject(AppModel.shared.library)
             .environmentObject(AppModel.shared.tutor)
+            .environmentObject(AppModel.shared.tutor.draft)
+            .environmentObject(AppModel.shared.tutor.models)
+            .environmentObject(AppModel.shared.tutor.usage)
+            .environmentObject(AppModel.shared.dialog)
             .environment(\.locale, Locale(identifier: settings.preferences.language == "en" ? "en-GB" : "zh-CN"))
             .transaction { if settings.preferences.motion == "reduce" { $0.animation = nil } }
     }
@@ -109,9 +118,12 @@ struct MenuCommands: Commands {
     @ObservedObject var tutor: Tutor
     let language: String
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button(tr("设置") + "…") { AppModel.shared.dialog.open() }.keyboardShortcut(",")
+        }
         CommandGroup(replacing: .newItem) {
             Button(tr("新对话")) { library.newChat() }.keyboardShortcut("n")
-            Button(tr("停止回答")) { tutor.stop() }.keyboardShortcut(".").disabled(!tutor.pending)
+            Button(tr("停止回答")) { tutor.stop() }.keyboardShortcut(".").disabled(!tutor.pending && !tutor.speaking)
         }
         SidebarCommands()
     }

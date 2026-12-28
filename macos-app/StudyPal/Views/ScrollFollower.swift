@@ -33,9 +33,12 @@ import SwiftUI
         following = true
         settle()
     }
+    /// Something earlier was opened to be read, so it stays where it is.
+    func pause() { following = false }
     private var distance: CGFloat {
         guard let scroll, let document = scroll.documentView else { return 0 }
-        return document.frame.height - scroll.contentView.bounds.maxY
+        // The composer floats over the end of the content.
+        return document.frame.height + scroll.contentView.contentInsets.bottom - scroll.contentView.bounds.maxY
     }
     private func scrolled() {
         // Only the person's own scrolling changes whether the end is followed.
@@ -44,9 +47,9 @@ import SwiftUI
         }
     }
     private func settle() {
-        guard following, let scroll, let document = scroll.documentView, distance > 0.5 else { return }
+        guard following, let scroll, distance > 0.5 else { return }
         moving = true
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height)))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + distance))
         scroll.reflectScrolledClipView(scroll.contentView)
         moving = false
     }

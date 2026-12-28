@@ -26,6 +26,11 @@ struct FileData: Codable, Hashable, Identifiable {
     var images: [String] = []
     var text = ""
     var camera: Bool? = false
+    /// A PDF that is ready but not sent yet.
+    var pending_pdf: Bool?
+    /// Which page of a PDF `images` shows.
+    var preview: PagePreview?
+    struct PagePreview: Codable, Hashable { var page: Int, total: Int }
 }
 struct ModelProgress: Codable, Equatable {
     var state: String

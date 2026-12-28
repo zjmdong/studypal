@@ -7,18 +7,36 @@ struct RichTextView: View {
     var secondary = false
     /// Only as wide as the text, for a question's bubble.
     var hugging = false
-    @State private var shown: [RichBlock]?
+    @StateObject private var renderer = Renderer()
     @EnvironmentObject private var library: Library
+
+    /// Follows text that grows: while one version is parsed, only the newest of the next ones waits.
+    @MainActor private final class Renderer: ObservableObject {
+        @Published private(set) var shown: [RichBlock]?
+        private var wanted: String?
+        private var busy = false
+        func show(_ text: String) {
+            wanted = text
+            guard !busy else { return }
+            busy = true
+            Task {
+                while let next = wanted {
+                    wanted = nil
+                    await RichText.shared.prepare([next])
+                    shown = RichText.shared.blocks(next)
+                }
+                busy = false
+            }
+        }
+    }
 
     var body: some View {
         // Until a new version is parsed the previous one stays, so streaming does not flicker.
-        NativeText(blocks: RichText.shared.blocks(text) ?? shown ?? [], size: size, secondary: secondary, hugging: hugging) { address in
+        NativeText(blocks: RichText.shared.blocks(text) ?? renderer.shown ?? [], size: size, secondary: secondary, hugging: hugging) { address in
             Task { do { try await Backend.shared.openLink(address) } catch { library.say(error) } }
         }
-        .task(id: text) {
-            await RichText.shared.prepare([text])
-            if !Task.isCancelled || shown == nil { shown = RichText.shared.blocks(text) }
-        }
+        .onAppear { if RichText.shared.blocks(text) == nil { renderer.show(text) } }
+        .onChange(of: text) { renderer.show($0) }
     }
 }
 

@@ -96,6 +96,10 @@ impl Paths<'_> {
     pub fn app_data_dir(&self) -> Result<PathBuf> {
         Ok(self.home("Library/Application Support")?.join(self.0))
     }
+    /// The same folder on macOS. Only release builds of the shared code ask for it.
+    pub fn app_local_data_dir(&self) -> Result<PathBuf> {
+        self.app_data_dir()
+    }
     pub fn app_log_dir(&self) -> Result<PathBuf> {
         Ok(self.home("Library/Logs")?.join(self.0))
     }

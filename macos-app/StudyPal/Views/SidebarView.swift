@@ -6,6 +6,7 @@ struct SidebarView: View {
     @State private var naming: Naming?
     @State private var moving: ChatSummary?
     @State private var archiveOpen = false
+    @State private var query = ""
 
     private var selection: Binding<Place?> {
         Binding { library.place } set: { place in
@@ -25,44 +26,11 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: selection) {
-            Section {
-                Label(tr("对话"), systemImage: "bubble.left").tag(Place.chat)
-                Label(tr("记忆"), systemImage: "bookmark").tag(Place.memory)
-                Label(tr("文件"), systemImage: "doc").tag(Place.files)
-            }
-            Section {
-                if library.loaded, library.chats.isEmpty, library.projects.count < 2 {
-                    Text(tr("开始对话后，会在这里找到记录。")).font(.callout).foregroundStyle(.secondary)
-                } else {
-                    ForEach(shown) { ProjectGroup(project: $0, naming: $naming, moving: $moving) }
-                }
-            } header: {
-                HStack {
-                    Text(tr("项目"))
-                    Spacer()
-                    Button { naming = .newProject(nil) } label: { Image(systemName: "plus") }
-                        .buttonStyle(.borderless)
-                        .help(tr("新建项目"))
-                        .accessibilityLabel(tr("新建项目"))
-                }
-                .padding(.trailing, 8)
-            }
-            if !archived.isEmpty {
-                DisclosureGroup(isExpanded: $archiveOpen) {
-                    ForEach(archived) { project in
-                        HStack {
-                            Text(project.name).lineLimit(1)
-                            Spacer()
-                            Button(tr("恢复")) { library.archive(project, false) }.buttonStyle(.borderless).tint(.brandBlue)
-                        }
-                    }
-                } label: {
-                    Label(tr("已归档的项目"), systemImage: "archivebox").badge(archived.count)
-                }
-            }
+            if query.trimmingCharacters(in: .whitespaces).isEmpty { places } else { found }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { ProfileRow() }
+        .searchable(text: $query, placement: .sidebar, prompt: Text(tr("搜索对话")))
+        .floatingBar { ProfileRow() }
         .toolbar {
             ToolbarItem {
                 Button { library.newChat() } label: { Label(tr("新对话"), systemImage: "square.and.pencil") }
@@ -72,23 +40,61 @@ struct SidebarView: View {
         .sheet(item: $naming) { NameSheet(naming: $0) }
         .sheet(item: $moving) { chat in MoveSheet(chat: chat) { naming = .newProject(chat.id) } }
     }
+    @ViewBuilder private var found: some View {
+        let chats = library.search(query)
+        Section(tr("找到的对话")) {
+            if chats.isEmpty { Text(tr("没有找到相符的对话。")).font(.callout).foregroundStyle(.secondary) }
+            ForEach(chats) { ChatRow(chat: $0, naming: $naming, moving: $moving, showsProject: true).tag(Place.conversation($0.id)) }
+        }
+    }
+    @ViewBuilder private var places: some View {
+        Section {
+            Label(tr("对话"), systemImage: "bubble.left").tag(Place.chat)
+            Label(tr("记忆"), systemImage: "bookmark").tag(Place.memory)
+            Label(tr("文件"), systemImage: "doc").tag(Place.files)
+        }
+        Section {
+            if library.loaded, library.chats.isEmpty, library.projects.count < 2 {
+                Text(tr("开始对话后，会在这里找到记录。")).font(.callout).foregroundStyle(.secondary)
+            } else {
+                ForEach(shown) { ProjectGroup(project: $0, naming: $naming, moving: $moving) }
+            }
+        } header: {
+            HStack {
+                Text(tr("项目"))
+                Spacer()
+                Button { naming = .newProject(nil) } label: { Image(systemName: "plus") }
+                    .buttonStyle(.borderless)
+                    .help(tr("新建项目"))
+                    .accessibilityLabel(tr("新建项目"))
+            }
+            .padding(.trailing, 8)
+        }
+        if !archived.isEmpty {
+            DisclosureGroup(isExpanded: $archiveOpen) {
+                ForEach(archived) { project in
+                    HStack {
+                        Text(project.name).lineLimit(1)
+                        Spacer()
+                        Button(tr("恢复")) { library.archive(project, false) }.buttonStyle(.borderless).tint(.brandBlue)
+                    }
+                }
+            } label: {
+                Label(tr("已归档的项目"), systemImage: "archivebox").badge(archived.count)
+            }
+        }
+    }
 }
 
 private struct ProfileRow: View {
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var dialog: SettingsDraft
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            Group {
-                if #available(macOS 14, *) {
-                    SettingsLink { row }
-                } else {
-                    Button { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) } label: { row }
-                }
-            }
+        Button { dialog.open() } label: { row }
             .buttonStyle(.plain)
+            .glass(in: Capsule(), interactive: true)
             .help(tr("设置"))
-        }
+            .padding(.horizontal, 10).padding(.vertical, 10)
     }
     private var row: some View {
         HStack(spacing: 10) {
@@ -101,8 +107,8 @@ private struct ProfileRow: View {
             Spacer()
             Image(systemName: "gearshape").foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .contentShape(Rectangle())
+        .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 6)
+        .contentShape(Capsule())
     }
 }
 
@@ -172,12 +178,18 @@ private struct ChatRow: View {
     let chat: ChatSummary
     @Binding var naming: Naming?
     @Binding var moving: ChatSummary?
+    var showsProject = false
     @EnvironmentObject private var library: Library
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(library.title(chat)).lineLimit(1).truncationMode(.tail).help(library.title(chat))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(library.title(chat)).lineLimit(1).truncationMode(.tail).help(library.title(chat))
+                if showsProject, let project = library.owner(of: chat) {
+                    Text(library.name(of: project)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
             Spacer(minLength: 4)
             ZStack(alignment: .trailing) {
                 Text(dayText(chat.updated)).font(.caption).foregroundStyle(.secondary).opacity(hovering ? 0 : 1)
@@ -242,8 +254,7 @@ private struct NameSheet: View {
         }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(tr(setup.title)).font(.headline)
+        DialogBox(title: tr(setup.title), width: 360) {
             TextField("", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
@@ -251,14 +262,11 @@ private struct NameSheet: View {
                 .onChange(of: name) { if $0.count > setup.limit { name = String($0.prefix(setup.limit)) } }
                 .accessibilityLabel(tr(setup.title))
             if !problem.isEmpty { Text(uiError(problem)).font(.callout).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(tr("保存"), action: save).keyboardShortcut(.defaultAction).disabled(busy)
-            }
+        } buttons: {
+            Spacer()
+            Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+            Button(tr("保存"), action: save).keyboardShortcut(.defaultAction).disabled(busy).glassButton(prominent: true)
         }
-        .padding(20)
-        .frame(width: 340)
         .onAppear {
             name = setup.initial
             focused = true
@@ -291,8 +299,7 @@ private struct MoveSheet: View {
 
     var body: some View {
         let from = library.owner(of: chat)?.id
-        VStack(alignment: .leading, spacing: 14) {
-            Text(tr("移到哪个项目？")).font(.headline)
+        DialogBox(title: tr("移到哪个项目？")) {
             ScrollView {
                 Picker("", selection: $target) {
                     ForEach(library.projects.filter { !$0.archived }) { project in
@@ -302,22 +309,20 @@ private struct MoveSheet: View {
                 .pickerStyle(.radioGroup).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button(tr("新建项目")) {
-                    dismiss()
-                    createProject()
-                }
-                Spacer()
-                Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(tr("移动")) {
-                    dismiss()
-                    library.move(chat.id, to: target)
-                }
-                .keyboardShortcut(.defaultAction)
+        } buttons: {
+            Button(tr("新建项目")) {
+                dismiss()
+                createProject()
             }
+            .glassButton()
+            Spacer()
+            Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+            Button(tr("移动")) {
+                dismiss()
+                library.move(chat.id, to: target)
+            }
+            .keyboardShortcut(.defaultAction).glassButton(prominent: true)
         }
-        .padding(20)
-        .frame(width: 380)
         .onAppear { target = from ?? "" }
     }
 }

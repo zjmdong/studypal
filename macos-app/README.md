@@ -13,6 +13,9 @@ macos-app/tour.sh <folder>   # walks through the debug app on test data, saves p
 macos-app/build.sh clean     # deletes ~/Library/Caches/StudyPal-build
 ```
 
+The tour stays in the background. `STUDYPAL_TOUR_FRONT=1` brings it to the front, which its pictures of
+popovers and active colours need.
+
 - `StudyPal/Backend`: calls into Rust. `StudyPal/Model`: state. `StudyPal/Views`: windows.
 - `StudyPal/RichText`, `web/`: Markdown and formulas. The web interface's parser runs in a hidden
   page; the result is shown as native text.

@@ -25,6 +25,7 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     var files: [String: FileData] = [:]
     /// Stops whatever runs for the open conversation before another one opens.
     var onLeave: () -> Void = {}
+    var onEnter: () -> Void = {}
     var onStorageFull: () -> Void = {}
     private let backend = Backend.shared
     private var visit = 0
@@ -39,6 +40,12 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     }
     func chats(in project: Project) -> [ChatSummary] {
         chats.values.filter { owner(of: $0)?.id == project.id }.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
+    }
+    /// Conversations whose title has every word of `query`, newest first.
+    func search(_ query: String) -> [ChatSummary] {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return chats.values.filter { chat in words.allSatisfy { title(chat).localizedStandardContains($0) } }
+            .sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
     }
     var place: Place { board ?? (chats[current.id] == nil ? .chat : .conversation(current.id)) }
 
@@ -63,10 +70,23 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     /// Saves the open conversation: only new messages and the reply that is still growing.
     func save(live: Bool = false) {
         let chat = current
+        guard !chat.isGone else { return }
         chat.updated = nowMS()
         chat.collect()
-        chats[chat.id] = chat.summary
+        // An answer is saved with every sentence. The sidebar only needs to know about real changes.
+        var known = chats[chat.id]
+        if let last = known?.updated, chat.updated - last < 60_000 { known?.updated = chat.updated }
+        if known != chat.summary { chats[chat.id] = chat.summary }
         work.add { try await self.write(chat, live: live) }.report(to: self)
+    }
+    /// Reads the open conversation again after files were deleted from it.
+    func reload(keeping reply: @escaping () -> ChatMessage?) {
+        let chat = current
+        guard chat.isSaved else { return }
+        work.add {
+            let rows = try await self.backend.conversation(chat.id)
+            chat.merge(rows, keeping: reply())
+        }.report(to: self)
     }
     private func write(_ chat: Chat, live: Bool) async throws {
         let rows = chat.changes
@@ -120,6 +140,7 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
         if finished.isSaved { work.add { try await self.backend.finishMemory(finished.id) } }
         current = chat
         board = nil
+        onEnter()
     }
 
     func rename(_ id: String, to title: String) async -> String? {
@@ -139,9 +160,11 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
         Task {
             do { try await work.add { try await self.backend.deleteConversation(id) }.value } catch { return say(tr("删除失败，请重试。")) }
             if current.id == id {
+                current.isGone = true
                 onLeave()
                 visit += 1
                 current = Chat(project: current.projectID)
+                onEnter()
             }
             chats[id] = nil
         }

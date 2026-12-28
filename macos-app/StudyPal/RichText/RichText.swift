@@ -93,7 +93,6 @@ extension NSColor {
             for text in missing where self.parsed[text] == nil { await self.parse(text) }
         }.value
     }
-    /// `streaming` text is replaced within moments, so it is not kept.
     private func parse(_ text: String) async {
         guard let page = await open(),
               let json = try? await page.callAsyncJavaScript("return parse(text)", arguments: ["text": text], contentWorld: .page) as? String,

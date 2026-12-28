@@ -17,6 +17,9 @@ func nowMS() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
         self.body = body
         self.saved = saved ? body : nil
     }
+    /// Thinking and tool calls of a reply, in the order they happened.
+    lazy var steps = (body["steps"].array ?? []).map { Step($0) }
+    var loadingSteps = false
     var role: String { body["role"].string ?? "" }
     var text: String {
         get { body["text"].string ?? "" }
@@ -38,6 +41,8 @@ func nowMS() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     var updated = nowMS()
     /// True once the conversation exists in the database.
     var isSaved = false
+    /// Deleted while it was open. Nothing may save it again.
+    var isGone = false
     fileprivate var counted = 0
     fileprivate var dirty: [String: MessageRow] = [:]
     fileprivate var order: [String] = []
@@ -81,6 +86,18 @@ func nowMS() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     func settle(_ rows: [MessageRow]) {
         for row in rows where dirty[row.id]?.message == row.message { dirty[row.id] = nil }
         order.removeAll { dirty[$0] == nil }
+    }
+    /// Takes over what the database has now, after files were deleted there. A reply that is still
+    /// growing and changes that are not saved yet stay.
+    func merge(_ rows: [MessageRow], keeping reply: ChatMessage?) {
+        var known = Dictionary(messages.map { ($0.id, $0) }) { a, _ in a }
+        messages = rows.map { row in
+            guard let mine = known.removeValue(forKey: row.id), mine === reply || dirty[row.id] != nil || mine.body == row.message else {
+                return ChatMessage(id: row.id, anchor: row.anchor, body: row.message, saved: true)
+            }
+            return mine
+        } + messages.filter { known[$0.id] != nil }
+        counted = messages.count
     }
     /// Takes files that could not be stored out of the messages.
     func leaveOut(_ files: Set<String>) {
