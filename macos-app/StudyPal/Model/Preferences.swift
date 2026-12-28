@@ -61,7 +61,9 @@ struct Preferences: Codable, Equatable {
         language = language == "en" ? "en" : "zh-CN"
         rate = min(1.6, max(0.6, stored["rate"].double ?? rate))
         volume = min(100, max(0, stored["volume"].double ?? volume))
-        wakeProfiles = stored["wakeProfiles"].array ?? []
+        wakeProfiles = (stored["wakeProfiles"].array ?? []).filter {
+            $0["phrase"].string != nil && $0["microphone"].string != nil && [0, 1, 2].contains($0["level"].double)
+        }
         resolutions = (stored["resolutions"].object ?? [:]).compactMapValues(\.string)
             .filter { $0.value.range(of: "^\\d{3,5}x\\d{3,5}$", options: .regularExpression) != nil }
         for service in Service.allCases {
@@ -154,6 +156,36 @@ struct Preferences: Codable, Equatable {
         ("轻松活泼", "用自然、轻快的课堂口语，必要时给一个具体类比。"),
         ("简洁直接", "开头直接说出要点，省去铺垫，用最短的表述说明理由。"),
     ]
+
+    /// What StudyPal listens for, in small letters.
+    var wakeWords: [String] { WakeTraining.words(zh: zh, en: en, custom: customWake).map { $0.lowercased() } }
+    /// The words in use that were trained, each once.
+    var trainedWords: [String] {
+        var seen = Set<String>()
+        return wakeProfiles.compactMap { $0["phrase"].string }.filter { wakeWords.contains($0.lowercased()) && seen.insert($0).inserted }
+    }
+
+    /// Settings that explain behaviour, never names, prompts, addresses or keys.
+    var diagnostics: String {
+        func or(_ text: String, _ other: String) -> String { text.isEmpty ? other : text }
+        let sizes = resolutions.sorted { $0.key < $1.key }.map { $0.key + " " + $0.value }.joined(separator: ", ")
+        var lines = [
+            "interface native, language \(language), theme \(theme), motion \(motion)",
+            "camera \(or(camera, "default")), view \(viewMode), turn \(viewTurn), image \(imageStyle), auto exposure \(autoExposure)",
+            "resolutions \(or(sizes, "default"))",
+            "microphone \(or(microphone, "default"))",
+            "speak \(speak), follow-up \(followUp), rate \(rate), volume \(volume)",
+            "custom wake word \(!customWake.isEmpty), trained wake profiles \(wakeProfiles.count)",
+            "tutor profiles \(configs.count)",
+            "updates automatic \(updateAutomatic), source \(updateSource)",
+        ]
+        for service in Service.allCases {
+            guard let api = apis[service.rawValue] else { continue }
+            let from = Self.isOfficial(api.url) ? "official" : api.provider ?? Providers.chatProvider(api.url)
+            lines.append("\(service.rawValue): \(from), model \(or(api.model, "default"))")
+        }
+        return lines.joined(separator: "\n")
+    }
 
     /// What the backend needs for a question. An empty key means the saved one.
     func options(keys: [Service: String] = [:]) -> JSON {

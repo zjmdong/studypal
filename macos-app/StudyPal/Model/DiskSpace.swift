@@ -91,6 +91,14 @@ func bytesText(_ n: Double) -> String {
         guard let limit = stats?.limit else { return }
         Task { await clean(limit: limit, needed: needed ?? full) }
     }
+    /// False when the person chose not to clean up for a limit that is too small.
+    func setLimit(_ limit: Double) async throws -> Bool {
+        guard let stats, limit != stats.limit else { return true }
+        if stats.used > limit, !(await clean(limit: limit, needed: full)) { return false }
+        try await Backend.shared.setStorageLimit(Int64(limit))
+        await load()
+        return true
+    }
     /// Shows what would go, for the current limit or a smaller one. True once cleaned.
     @discardableResult
     func clean(limit: Double, needed: Bool) async -> Bool {

@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import StudyPal
 
@@ -201,6 +202,126 @@ import XCTest
         }
         XCTAssertNotNil(problem("https://example.com", ""))
         XCTAssertNil(problem("", "", required: false))
+    }
+
+    /// The web interface's own code reads the same old settings, and both must agree.
+    func testOldSettingsAreReadAsTheWebInterfaceReadThem() async throws {
+        let web = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../frontend")
+        let source = try ["wake-training.js", "settings.js"].map { try String(contentsOf: web.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
+        let answer = try await Backend.shared.tutorProfiles()
+        let builtin: [TutorProfile] = try answer["profiles"].decoded(), legacy: [String] = try answer["legacy"].decoded()
+        let old = try XCTUnwrap(legacy.first)
+        // The old standard prompt, with an addition.
+        let extended = try JSONEncoder().encode(old + "\r\n再慢一点。")
+        // The stored text of "prefs".
+        let cases: [String?] = [
+            nil, "null", "{}",
+            #"""
+            {"zh": "小明", "customWake": "Hello Friend", "language": "en", "theme": "dark", "motion": "reduce", "camera": "HD Webcam", "viewMode": "whole",
+             "viewTurn": "270", "imageStyle": "mono", "autoExposure": false, "microphone": "USB", "nickname": "同学", "preferences": "先举例", "voice": "tide",
+             "emotion": "轻快", "rate": 1.3, "volume": 35, "speak": true, "followUp": true, "updateAutomatic": false, "updateSource": "github",
+             "tutorProfiles": 2, "configName": "我的", "configs": [{"name": "我的", "prompt": "只提问"}],
+             "resolutions": {"HD Webcam": "3840x2160", "坏": "4k", "数": 3},
+             "wakeProfiles": [{"phrase": "Hello Friend", "microphone": "USB", "level": 2}, {"phrase": "x", "microphone": "USB", "level": 3}, {"phrase": "y", "level": 1}, "z"],
+             "apis": {"chat": {"url": "https://opencode.ai/inference/go", "model": "m"}, "asr": {"url": "https://example.com/v1", "model": "a", "provider": "zhipu"},
+                      "tts": {"url": "https://example.com/v1", "model": "b", "provider": "unknown"}}}
+            """#,
+            // Values of the wrong type, and out of range.
+            #"{"zh": 3, "theme": null, "rate": 9, "volume": -4, "speak": "yes", "language": "fr", "resolutions": "x", "wakeProfiles": 1, "configs": "x", "nickname": ""}"#,
+            // Before profiles.
+            #"{"persona": "同桌学伴", "tone": "简洁直接", "systemPrompt": "多用图。"}"#,
+            #"{"persona": "自己的", "profiles": {"persona": {"自己的": "像朋友", "严谨教练": "改过"}, "tone": {"轻松活泼": "改过"}}}"#,
+            #"{"configs": [{"name": "小派老师", "prompt": "# + String(decoding: extended, as: UTF8.self)
+                + #"}, {"name": "我的", "prompt": "只提问"}, {"name": " ", "prompt": "x"}, {"name": "空", "prompt": " "}], "configName": "没有了"}"#,
+            #"{"apis": {"chat": {"url": "https://api.deepseek.com/v1"}, "asr": {"url": "https://api.deepseek.com/"}, "tts": {"url": "http://127.0.0.1:8000/v1", "model": "t"}}}"#,
+        ]
+        let view = WKWebView()
+        for (i, stored) in cases.enumerated() {
+            let items = stored.map { ["studypal.desktop.prefs": $0] } ?? [:]
+            let script = """
+            const page = {__TAURI__: {core: {}, event: {}}, builtinTutors: builtin, legacyTutorPrompts: legacy, defaultTutorPrompt: builtin[0].prompt};
+            const storage = {getItem: (key) => items[key] ?? null};
+            return JSON.stringify(new Function("window", "localStorage", "setTimeout", source + "; return readPrefs();")(page, storage, () => {}));
+            """
+            let text = try await view.callAsyncJavaScript(script, arguments: ["builtin": builtin.map { ["name": $0.name, "prompt": $0.prompt] }, "legacy": legacy, "items": items, "source": source],
+                                                          contentWorld: .page) as? String
+            let expected = try JSONDecoder().decode(JSON.self, from: Data(XCTUnwrap(text).utf8))
+            let carried = try OldWeb.values(items)["prefs"].map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) } ?? .null
+            let read = Preferences(stored: carried, builtin: builtin, legacyPrompts: legacy)
+            let actual = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(read))
+            let keys = Set((expected.object ?? [:]).keys).union((actual.object ?? [:]).keys)
+            for key in keys.sorted() { XCTAssertEqual(actual[key], expected[key], "case \(i), \(key)") }
+        }
+    }
+
+    func testOldStorageIsReadOnceAndLeftAlone() async throws {
+        let storage = WKWebsiteDataStore.nonPersistent(), old = try await OldWeb(storage)
+        _ = try await old.run("""
+        localStorage.setItem("zh", "小明");
+        localStorage.setItem("studypal.desktop.prefs", JSON.stringify({nickname: "同学", rate: 1.2}));
+        localStorage.setItem("studypal.desktop.foldedProjects", '["p1"]');
+        localStorage.setItem("studypal.desktop.broken", "{");
+        localStorage.setItem("studypal.desktop.history", JSON.stringify([{id: "old-1", title: "旧对话", updated: 1700000000000, messages: [
+          {role: "user", text: "怎么解？", attachments: [{id: "f1", name: "笔记.txt"}, {id: "gone", name: "x"}]}, {role: "assistant", text: "先看条件。", timing: {}}]}]));
+        const db = await new Promise((done, fail) => {
+          const open = indexedDB.open("studypal.files", 1);
+          open.onupgradeneeded = () => open.result.createObjectStore("files", {keyPath: "id"}).createIndex("chat", "chat");
+          open.onsuccess = () => done(open.result);
+          open.onerror = () => fail(open.error);
+        });
+        await new Promise((done, fail) => {
+          const change = db.transaction("files", "readwrite");
+          change.objectStore("files").put({id: "f1", chat: "old-1", name: "笔记.txt", text: "第一行", images: []});
+          change.oncomplete = done;
+          change.onerror = () => fail(change.error);
+        });
+        db.close();
+        """)
+        let names = ["prefs", "foldedProjects", "broken", "upgrade.settings", "upgrade.history"], defaults = Store.defaults
+        let before = names.map { defaults.object(forKey: $0) }
+        names.forEach { defaults.removeObject(forKey: $0) }
+        defer { for (name, value) in zip(names, before) { defaults.set(value, forKey: name) } }
+
+        let first = try await Upgrade.settings(from: storage)
+        let (web, items) = try XCTUnwrap(first)
+        XCTAssertEqual(Store.json("prefs")["nickname"], "同学")
+        XCTAssertEqual(Store.json("prefs")["zh"], "小明")
+        XCTAssertEqual(Store.value("foldedProjects", [String]()), ["p1"])
+        XCTAssertNil(defaults.object(forKey: "broken"))
+        try await Upgrade.history(web, items)
+        let rows = try await Backend.shared.conversation("old-1")
+        XCTAssertEqual(rows.map { $0.message["text"].string }, ["怎么解？", "先看条件。"], "also with one of its files gone")
+        let file = try await Backend.shared.attachment(chat: "old-1", id: "f1", thumbnail: false)
+        XCTAssertEqual(file?.text, "第一行")
+        let again = try await Upgrade.settings(from: storage)
+        XCTAssertNil(again, "done once")
+        let left = try await old.items()
+        XCTAssertEqual(left, items, "the old data stays")
+        try await Backend.shared.deleteConversation("old-1")
+    }
+
+    func testStorageWithoutAnEarlierVersion() async throws {
+        let web = try await OldWeb(.nonPersistent()), items = try await web.items()
+        XCTAssertTrue(items.isEmpty)
+        try await web.importHistory(items)
+    }
+
+    func testDiagnosticsNameNothingPrivate() {
+        let prefs = Preferences(stored: ["nickname": "王同学", "preferences": "秘密偏好", "customWake": "小星星", "configs": [["name": "私人老师", "prompt": "秘密提示"]],
+                                         "apis": ["chat": ["url": "https://private.example.com/v1", "model": "m"]]], builtin: [], legacyPrompts: [])
+        let text = prefs.diagnostics
+        for secret in ["王同学", "秘密", "小星星", "私人", "private.example.com"] { XCTAssertFalse(text.contains(secret), secret) }
+        XCTAssertTrue(text.contains("custom wake word true"))
+        XCTAssertTrue(text.contains("chat: compatible, model m"))
+    }
+
+    func testOnlyTrainingForWordsInUseCounts() {
+        var prefs = Preferences(stored: ["wakeProfiles": [["phrase": "小派", "microphone": "A", "level": 1], ["phrase": "小派", "microphone": "B", "level": 0], ["phrase": "hello friend", "microphone": "A", "level": 1]]],
+                                builtin: [], legacyPrompts: [])
+        XCTAssertEqual(prefs.trainedWords, ["小派"])
+        prefs.customWake = "Hello Friend"
+        XCTAssertEqual(prefs.wakeWords, ["hello friend"])
+        XCTAssertEqual(prefs.trainedWords, ["hello friend"])
     }
 
     // MARK: Speech

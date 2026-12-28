@@ -32,13 +32,22 @@ import SwiftUI
     let dialog: SettingsDraft
     private init() {
         tutor = Tutor(library, settings)
-        dialog = SettingsDraft(settings, tutor.models)
+        dialog = SettingsDraft(settings, tutor.models, tutor.space)
     }
 
     func start() {
         Backend.shared.start()
-        library.load()
         Task {
+            // A test run has no earlier version.
+            var old: (OldWeb, [String: String])?
+            if Store.testFolder == nil {
+                do { old = try await Upgrade.settings() } catch { library.say("没能读取旧版的设置，先用默认设置。旧数据还在，下次打开时会再试。") }
+            }
+            if let (web, items) = old {
+                library.folded = Set(Store.value("foldedProjects", [String]()))
+                library.work.add { try await Upgrade.history(web, items) }.report(to: library)
+            }
+            library.load()
             do { try await settings.load() } catch { library.say(tr("初始化失败，请重新打开 StudyPal。")) }
             tutor.opened()
             await tutor.space.load()
@@ -101,6 +110,7 @@ struct Shared: ViewModifier {
     func body(content: Content) -> some View {
         content
             .id(settings.preferences.language)
+            .background(QuitsWhileOpen())
             .environmentObject(settings)
             .environmentObject(AppModel.shared.library)
             .environmentObject(AppModel.shared.tutor)

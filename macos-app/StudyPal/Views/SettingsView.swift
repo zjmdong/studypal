@@ -3,11 +3,22 @@ import SwiftUI
 /// The settings dialog inside the main window. Nothing changes until it is saved.
 struct SettingsView: View {
     @EnvironmentObject private var draft: SettingsDraft
+    @ObservedObject private var space = AppModel.shared.tutor.space
     var body: some View {
+        Group {
+            if let training = draft.training { WakeTrainingView(training: training) } else { settings }
+        }
+        .alert(draft.choice?.title ?? "", isPresented: Binding { draft.choice != nil } set: { if !$0 { draft.choice = nil } }, presenting: draft.choice) { choice in
+            Button(choice.ok, role: choice.danger ? .destructive : nil, action: choice.action)
+            if let cancel = choice.cancel { Button(cancel, role: .cancel) {} }
+        } message: { Text($0.detail) }
+        .sheet(item: $space.question) { CleanDialog(question: $0).modifier(Shared()) }
+    }
+    private var settings: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("设置")).font(.title2.weight(.semibold)).padding(.horizontal, 10).padding(.bottom, 10)
-                ForEach(SettingsPage.allCases) { page in
+                ForEach(SettingsPage.allCases.filter { $0 != .storage || space.stats != nil }) { page in
                     Button { draft.page = page } label: {
                         Label { Text(page.title) } icon: { Image(systemName: page.symbol).frame(width: 18) }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,13 +67,16 @@ struct SettingsView: View {
         case .general: GeneralPage()
         case .voice: VoicePage()
         case .api: ServicePage()
-        case let page?: LaterView(title: page.title, symbol: page.symbol)
+        case .chat: TutorPage()
+        case .storage: StoragePage(space: space)
+        case .updates: UpdatePage()
+        case .about: AboutPage()
         case nil: Color.clear
         }
     }
 }
 
-private struct PageNote: View {
+struct PageNote: View {
     let text: String
     var body: some View { Text(tr(text)).font(.callout.weight(.regular)).foregroundStyle(.secondary) }
 }
@@ -71,31 +85,88 @@ private struct GeneralPage: View {
     @EnvironmentObject private var draft: SettingsDraft
     var body: some View {
         Form {
-            Picker(tr("界面语言"), selection: $draft.values.language) {
-                Text(verbatim: "简体中文").tag("zh-CN")
-                Text(verbatim: "English").tag("en")
+            Section {
+                Picker(tr("界面语言"), selection: $draft.values.language) {
+                    Text(verbatim: "简体中文").tag("zh-CN")
+                    Text(verbatim: "English").tag("en")
+                }
+                Picker(tr("外观"), selection: $draft.values.theme) {
+                    Text(tr("跟随系统")).tag("system")
+                    Text(tr("浅色")).tag("light")
+                    Text(tr("深色")).tag("dark")
+                }
+                Picker(tr("动态效果"), selection: $draft.values.motion) {
+                    Text(tr("跟随系统偏好")).tag("system")
+                    Text(tr("减少动效")).tag("reduce")
+                }
+                TextField(tr("本地昵称"), text: $draft.values.nickname, prompt: Text(tr("本地用户")))
+                    .onChange(of: draft.values.nickname) { if $0.count > 24 { draft.values.nickname = String($0.prefix(24)) } }
+            } header: { PageNote(text: "选择学习时使用的设备和界面外观。") }
+            Section(tr("学习设备")) {
+                device("默认摄像头", "camera", Binding { draft.values.camera } set: { draft.setCamera($0) }, "系统默认摄像头")
+                Picker(tr("分辨率"), selection: Binding { draft.resolution } set: { draft.setResolution($0) }) {
+                    let modes = draft.cameraModes
+                    if !modes.contains(where: { $0.size == draft.resolution }) {
+                        Text(verbatim: SettingsDraft.CameraMode(size: draft.resolution).label).tag(draft.resolution)
+                    }
+                    ForEach(modes, id: \.size) { Text(verbatim: $0.label).tag($0.size) }
+                }
+                Picker(tr("画面范围"), selection: $draft.values.viewMode) {
+                    Text(tr("自动识别纸张")).tag("page")
+                    Text(tr("整个画面")).tag("whole")
+                }
+                // Detected pages turn upright by themselves.
+                if draft.values.viewMode == "whole" {
+                    Picker(tr("画面旋转"), selection: $draft.values.viewTurn) {
+                        Text(tr("不旋转")).tag("0")
+                        Text(tr("顺时针 90°")).tag("90")
+                        Text(verbatim: "180°").tag("180")
+                        Text(tr("逆时针 90°")).tag("270")
+                    }
+                }
+                Picker(tr("图像处理"), selection: $draft.values.imageStyle) {
+                    Text(tr("原图")).tag("original")
+                    Text(tr("增强")).tag("enhanced")
+                    Text(tr("黑白")).tag("mono")
+                }
+                device("默认麦克风", "microphone", $draft.values.microphone, "系统默认麦克风")
             }
-            Picker(tr("外观"), selection: $draft.values.theme) {
-                Text(tr("跟随系统")).tag("system")
-                Text(tr("浅色")).tag("light")
-                Text(tr("深色")).tag("dark")
-            }
-            Picker(tr("动态效果"), selection: $draft.values.motion) {
-                Text(tr("跟随系统偏好")).tag("system")
-                Text(tr("减少动效")).tag("reduce")
-            }
-            TextField(tr("本地昵称"), text: $draft.values.nickname, prompt: Text(tr("本地用户")))
-                .onChange(of: draft.values.nickname) { if $0.count > 24 { draft.values.nickname = String($0.prefix(24)) } }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
+    }
+    private func device(_ title: String, _ kind: String, _ choice: Binding<String>, _ usual: String) -> some View {
+        let names = draft.devices[kind] ?? []
+        return Picker(tr(title), selection: choice) {
+            Text(tr(usual)).tag("")
+            ForEach(names, id: \.self) { Text(verbatim: $0).tag($0) }
+            if !choice.wrappedValue.isEmpty, !names.contains(choice.wrappedValue) {
+                Text(tr("{name}（已选）", ["name": choice.wrappedValue])).tag(choice.wrappedValue)
+            }
+        }
     }
 }
 
 private struct VoicePage: View {
     @EnvironmentObject private var draft: SettingsDraft
     var body: some View {
-        let voices = Providers.voices(draft.api(.tts))
+        let voices = Providers.voices(draft.api(.tts)), custom = !draft.values.customWake.trimmingCharacters(in: .whitespaces).isEmpty
         Form {
+            Section {
+                // A word of one's own replaces the standard ones, which stay visible for reference.
+                Group {
+                    LabeledContent(tr("中文唤醒词")) { Text(verbatim: draft.values.zh) }
+                    LabeledContent(tr("英文唤醒词")) { Text(verbatim: draft.values.en) }
+                }
+                .opacity(custom ? 0.45 : 1)
+                TextField(tr("自定义唤醒词"), text: Binding { draft.values.customWake } set: { draft.setCustomWake($0) }, prompt: Text(tr("可选，中文或英文")))
+                LabeledContent {
+                    Button(tr(draft.isTrained ? "重新训练唤醒词" : "开始训练")) { draft.askToTrain() }.glassButton()
+                } label: {
+                    Text(tr("训练唤醒词"))
+                    if !draft.wakeNote.isEmpty { Text(draft.wakeNote) }
+                }
+                Toggle(tr("回答后自动聆听追问"), isOn: $draft.values.followUp)
+            } header: { PageNote(text: "说出唤醒词就能提问。训练后更容易听出你的声音。") }
             Section {
                 Picker(tr("音色"), selection: Binding { draft.customVoice ? "custom" : draft.values.voice } set: { draft.setVoice($0) }) {
                     Text(tr("服务默认")).tag("")
@@ -182,53 +253,5 @@ private struct ServicePage: View {
         } else {
             TextField(tr(draft.service == .asr && api.provider == "doubao" ? "资源 ID" : "模型名称"), text: binding, prompt: Text(tr("服务的模型标识")))
         }
-    }
-}
-
-/// Lists what cleaning would delete, and asks.
-struct CleanDialog: View {
-    let question: DiskSpace.Question
-    @EnvironmentObject private var dialog: SettingsDraft
-    private static let names = ["camera": ("学习时拍的画面", "最早的 {n} 张"), "unused": ("7 天没用过的文件", "{n} 个，最久没用的先删")]
-    var body: some View {
-        let plan = question.plan
-        DialogBox(title: tr(question.smaller ? "新的上限放不下，要清理吗？" : question.needed ? "空间满了，要清理吗？" : "清理旧文件？"), width: 440) {
-            Group {
-                if !question.note.isEmpty { Text(tr(question.note)).foregroundStyle(.red) }
-                Text(tr(plan.bytes > 0 ? "会按下面的顺序删，腾出空间就停。" : "没有可以清理的旧文件。"))
-                ForEach(plan.groups.filter { $0.count > 0 }, id: \.reason) { group in
-                    let (name, note) = Self.names[group.reason] ?? (group.reason, "{n}")
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(tr(name)).fontWeight(.semibold)
-                            Text(tr(note, ["n": group.count.formatted()])).font(.callout).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Text(bytesText(group.bytes))
-                    }
-                }
-                if plan.bytes > 0 { Text(tr("你自己发的文件，最近 7 天用过的都会留下。对话文字和记忆也不会删。删掉的文件无法恢复。")).foregroundStyle(.secondary) }
-                if !plan.enough {
-                    Text(question.smaller ? tr("清理后还有 {size}，对这个上限来说还是太满。可以先自己删一些文件，或者选大一点的上限。", ["size": bytesText(plan.remaining)])
-                        : tr("清理后空间还是不够。可以自己再删一些文件，或者调大上限。"))
-                }
-                if !question.smaller, question.needed { Text(tr("不清理也不调大上限的话，就不能再添加附件。")) }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        } buttons: {
-            Spacer()
-            Button(tr("以后再说")) { question.answer(false) }.keyboardShortcut(.cancelAction).glassButton()
-            if question.bigger {
-                Button(tr("调大上限")) {
-                    question.answer(false)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dialog.open(.storage) }
-                }
-                .glassButton()
-            }
-            if plan.bytes > 0, plan.enough || !question.smaller {
-                Button(tr("清理 {size}", ["size": bytesText(plan.bytes)]), role: .destructive) { question.answer(true) }.glassButton()
-            }
-        }
-        .interactiveDismissDisabled()
     }
 }

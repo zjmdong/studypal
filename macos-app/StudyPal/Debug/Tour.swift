@@ -101,7 +101,7 @@ import SwiftUI
         await picture("1-home", folder)
         app.settings.preferences.theme = "light"
         await picture("1-home-light", folder)
-        for page in [SettingsPage.general, .voice, .api] {
+        for page in SettingsPage.allCases {
             app.dialog.open(page)
             await pause(0.5)
             await picture("settings-" + page.rawValue, folder)
@@ -112,6 +112,8 @@ import SwiftUI
         try await until("settings saved") { app.dialog.saved }
         try check(app.settings.preferences.nickname == "小明" && Store.json("prefs")["nickname"].string == "小明", "settings stored")
         app.dialog.close()
+        await pause(0.5)
+        try await settings(folder)
         app.settings.preferences.theme = "dark"
         await pause(0.5)
 
@@ -177,7 +179,81 @@ import SwiftUI
         try await features(folder)
         library.board = .memory
         await picture("6-later", folder)
+        // Quitting works with a dialog open.
+        app.dialog.open()
+        await pause(0.5)
         print("TOUR DONE")
+    }
+
+    /// Tutor profiles, wake words and their training, the storage limit and devices.
+    static func settings(_ folder: URL) async throws {
+        let app = AppModel.shared, dialog = app.dialog
+        dialog.open(.chat)
+        try await until("the full prompt is shown") { !dialog.fullPrompt.isEmpty }
+        let standard = dialog.prompt, count = dialog.values.configs.count
+        try check(dialog.addProfile(" ") != nil && dialog.addProfile(dialog.values.configName) != nil, "empty and double names refused")
+        try check(dialog.addProfile("我的老师") == nil && dialog.prompt == standard && dialog.values.configs.count == count + 1, "a new profile starts with the standard prompt")
+        dialog.prompt = " "
+        dialog.save()
+        try check(!dialog.saved && dialog.page == .chat && !dialog.note.isEmpty, "an empty prompt is refused")
+        dialog.prompt = "只用提问来引导。"
+        try await until("the full prompt follows") { dialog.fullPrompt.contains("只用提问来引导。") }
+        dialog.deleteProfile()
+        await picture("settings-delete", folder)
+        dialog.choice = nil
+        await pause(0.4)
+        dialog.values.camera = "某个摄像头"
+        dialog.setResolution("3840x2160")
+        dialog.values.viewMode = "whole"
+        dialog.values.viewTurn = "90"
+        dialog.limit = 5e9
+        dialog.save()
+        try await until("profile and limit saved") { dialog.saved }
+        let kept = Store.json("prefs")
+        try check(kept["configName"] == "我的老师" && kept["resolutions"]["某个摄像头"] == "3840x2160" && kept["viewTurn"] == "90", "profile, camera and view are stored")
+        let limit = try await Backend.shared.storageStats()["limit"].double
+        try check(limit == 5e9, "the storage limit is stored")
+        dialog.page = .general
+        await picture("settings-devices", folder)
+
+        dialog.page = .voice
+        dialog.setCustomWake("㐀㐁")
+        dialog.save()
+        try await until("an unknown word is refused") { !dialog.saving && !dialog.note.isEmpty }
+        try check(!dialog.saved && app.settings.preferences.customWake.isEmpty, "nothing was saved")
+        print("note", dialog.note)
+        dialog.setCustomWake("小星星")
+        dialog.save()
+        try await until("asks to train the new word") { dialog.choice != nil }
+        await picture("settings-ask-training", folder)
+        dialog.choice = nil
+        await pause(0.4)
+        dialog.setCustomWake("")
+        if ProcessInfo.processInfo.environment["STUDYPAL_TEST_WAV"] != nil {
+            dialog.train()
+            try check(dialog.training?.words == ["小派", "Hey Pal"], "both standard words can be trained")
+            // Changing the word starts again, once the microphone is free.
+            dialog.training?.start("Hey Pal")
+            dialog.training?.start("小派")
+            try await until("the second try") { (dialog.training?.step ?? 0) >= 2 }
+            await picture("settings-training", folder)
+            dialog.endTraining()
+            try check(dialog.values.wakeProfiles.isEmpty, "stopping early keeps nothing")
+            dialog.train()
+            var heard: [String] = []
+            for _ in 0..<700 where dialog.training != nil {
+                if let guide = dialog.training?.guide, heard.last != guide { heard.append(guide) }
+                await pause(0.05)
+            }
+            print("training said", heard)
+            try check(dialog.training == nil && dialog.values.wakeProfiles.count == 1 && dialog.isTrained, "the word is trained")
+            await picture("settings-trained", folder)
+        }
+        dialog.save()
+        try await until("wake words saved") { dialog.saved }
+        print("wake profiles", app.settings.preferences.wakeProfiles)
+        dialog.close()
+        await pause(0.4)
     }
 
     /// Attachments, thinking, tools, model and usage panels, search, and a long conversation.
@@ -260,7 +336,23 @@ import SwiftUI
         app.settings.preferences.theme = "dark"
         app.dialog.open(.api)
         await picture("settings-dark", folder)
+        app.dialog.page = .storage
+        await picture("settings-dark-storage", folder)
         app.dialog.close()
+        await pause(0.4)
+        app.settings.preferences.language = "en"
+        for page in [SettingsPage.voice, .chat, .storage, .about] {
+            app.dialog.open(page)
+            await picture("settings-english-" + page.rawValue, folder)
+        }
+        if let home = ProcessInfo.processInfo.environment["STUDYPAL_TOUR_DOWNLOADS"] {
+            app.dialog.exportDiagnostics()
+            try await until("diagnostics exported") { app.dialog.choice != nil }
+            print("exported", (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [])
+            await picture("settings-exported", folder)
+        }
+        app.dialog.close()
+        app.settings.preferences.language = "zh-CN"
         app.settings.preferences.theme = "light"
         await pause(0.4)
 

@@ -76,6 +76,18 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
+/// Lets the app quit while this dialog is open. macOS refuses that by default.
+struct QuitsWhileOpen: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.preventsApplicationTerminationWhenModal = false
+        }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
 /// The body of a small dialog: a title, what it asks, and buttons at the end.
 struct DialogBox<Content: View, Buttons: View>: View {
     let title: String
@@ -90,5 +102,6 @@ struct DialogBox<Content: View, Buttons: View>: View {
         }
         .padding(22)
         .frame(width: width)
+        .background(QuitsWhileOpen())
     }
 }

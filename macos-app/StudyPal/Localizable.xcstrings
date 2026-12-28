@@ -7755,6 +7755,50 @@
           }
         }
       }
+    },
+    "学习设备": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study devices"
+          }
+        }
+      }
+    },
+    "说出唤醒词就能提问。训练后更容易听出你的声音。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say a wake word to ask. Training helps StudyPal recognise your voice."
+          }
+        }
+      }
+    },
+    "诊断日志": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostic log"
+          }
+        }
+      }
+    },
+    "没能读取旧版的设置，先用默认设置。旧数据还在，下次打开时会再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings from the earlier version could not be read, so the defaults are used for now. The old data is still there, and StudyPal will try again next time."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

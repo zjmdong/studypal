@@ -14,7 +14,7 @@ macos-app/build.sh clean     # deletes ~/Library/Caches/StudyPal-build
 ```
 
 The tour stays in the background. `STUDYPAL_TOUR_FRONT=1` brings it to the front, which its pictures of
-popovers and active colours need.
+popovers and active colours need. A synthetic voice stands in for the microphone while a wake word is trained.
 
 - `StudyPal/Backend`: calls into Rust. `StudyPal/Model`: state. `StudyPal/Views`: windows.
 - `StudyPal/RichText`, `web/`: Markdown and formulas. The web interface's parser runs in a hidden
@@ -24,3 +24,7 @@ popovers and active colours need.
 
 Development builds use the identifier `com.studypal.mac` and their own keychain item, so they never
 touch the data of an installed StudyPal. Tests and previews use a temporary folder.
+
+The first launch after an update from the web interface reads its settings, and conversations from
+before 0.3.0, out of the old WebKit storage (`Model/OldWeb.swift`). Nothing there is changed or deleted.
+A test runs `frontend/settings.js` on the same old settings and compares every value.

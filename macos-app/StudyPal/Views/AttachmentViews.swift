@@ -131,9 +131,10 @@ struct FileSheet: View {
 
 struct CloseButton: View {
     var label = tr("关闭")
+    var symbol = "xmark"
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
             .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
             .keyboardShortcut(.cancelAction)

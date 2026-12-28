@@ -44,7 +44,8 @@ struct Dialogs: ViewModifier {
             .sheet(isPresented: Binding { settings.page != nil } set: { if !$0 { settings.close() } }) {
                 SettingsView().frame(width: min(820, room.width - 40), height: min(600, room.height - 24)).modifier(Shared())
             }
-            .sheet(item: $space.question) { CleanDialog(question: $0).modifier(Shared()) }
+            // The settings show it themselves while they are open.
+            .sheet(item: Binding { settings.page == nil ? space.question : nil } set: { space.question = $0 }) { CleanDialog(question: $0).modifier(Shared()) }
     }
 }
 
