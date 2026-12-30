@@ -19,7 +19,28 @@ public sealed class ChatMessage
         Anchor = anchor;
         Body = body;
         Saved = saved ? body.Copy() : null;
+        steps = [.. body.At("steps").Items().OfType<JsonObject>().Select(record => new Step(record.Copy()))];
     }
+    /// Thinking and tool calls of a reply, in the order they happened.
+    private readonly List<Step> steps;
+    public IReadOnlyList<Step> Steps => steps;
+    internal bool LoadingSteps { get; set; }
+    internal void AddStep(Step step)
+    {
+        steps.Add(step);
+        StoreSteps();
+    }
+    internal void StoreSteps() => Set("steps", Json.Array(steps.Select(step => step.Record.Copy())));
+    /// The turn ended. Whatever still runs was cut off, unless the answer already started.
+    internal void SettleSteps(StepState state = StepState.Stop)
+    {
+        var open = steps.Where(step => step.Runs).ToList();
+        if (open.Count == 0) return;
+        foreach (var step in open) step.End(state);
+        StoreSteps();
+    }
+    /// It is not the running reply any more.
+    internal void Refresh() => Changed?.Invoke();
     public string Role => Body.At("role").Text() ?? "";
     public string Text
     {

@@ -54,11 +54,13 @@ public static unsafe partial class RichText
         var fresh = texts.Distinct().Where(text => Blocks(text) is null).ToList();
         return fresh.Count == 0 ? Task.CompletedTask : Task.Run(() => fresh.ForEach(text => Parse(text)));
     }
-    public static List<RichBlock> Parse(string text)
+    /// Without `keep` for a text that is still growing, which nobody asks for again.
+    public static List<RichBlock> Parse(string text, bool keep = true)
     {
         if (Blocks(text) is { } known) return known;
         var blocks = Ask(text, (start, length) => richtext_markdown(start, length, &Take)).Deserialize(RichShapes.Default.ListRichBlock)!;
         foreach (var key in Keys(blocks)) Formula(key);
+        if (!keep) return blocks;
         lock (Gate)
         {
             if (Texts.Count >= Kept) Texts.Clear();
@@ -71,6 +73,14 @@ public static unsafe partial class RichText
         .Concat((block.R ?? []).Concat((block.Rows ?? []).SelectMany(row => row).SelectMany(cell => cell.R)).Select(run => run.F).OfType<string>())
         .Concat(Keys(block.B ?? []))
         .Concat((block.Items ?? []).SelectMany(Keys)));
+
+    /// Whether two blocks look the same.
+    public static bool Same(RichBlock a, RichBlock b)
+    {
+        static bool All<T>(List<T>? a, List<T>? b, Func<T, T, bool> same) => (a?.Count ?? -1) == (b?.Count ?? -1) && (a is null || a.Zip(b!).All(pair => same(pair.First, pair.Second)));
+        return (a.K, a.N, a.F, a.T) == (b.K, b.N, b.F, b.T) && All(a.R, b.R, (x, y) => x == y) && All(a.B, b.B, Same) && All(a.Items, b.Items, (x, y) => All(x, y, Same))
+            && All(a.Rows, b.Rows, (x, y) => All(x, y, (one, other) => (one.Head, one.Align) == (other.Head, other.Align) && All(one.R, other.R, (p, q) => p == q)));
+    }
 
     /// What copying a formula gives.
     public static string Source(string key) => key[0] == 'D' ? $"$${key[1..]}$$" : $"${key[1..]}$";

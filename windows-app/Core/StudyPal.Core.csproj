@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="StudyPal.Tests" />
+    <!-- The tour of the app. -->
+    <InternalsVisibleTo Include="studypal" />
     <EmbeddedResource Include="Strings/*.json" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

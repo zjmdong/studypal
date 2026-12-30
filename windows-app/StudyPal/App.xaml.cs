@@ -9,6 +9,7 @@ public partial class App : Application
     public static Store Store { get; } = new(Identity.DataFolder);
     public static Settings Settings { get; } = new(Store);
     public static Library Library { get; } = new(Backend, Store) { Prepare = RichText.Prepare };
+    public static Tutor Tutor { get; } = new(Library, Backend, Settings, new WaveSpeaker()) { Space = { Ask = Dialogs.Clean } };
     public static MainWindow Window { get; private set; } = null!;
 
     public App()
@@ -22,10 +23,14 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Palette.Register(Resources);
+        Draft.Picture = Pictures.Address;
         Window = new MainWindow();
         Window.Activate();
         Backend.Start(Identity.Id, Identity.Version);
         Library.Load();
+        Settings.Load(Backend);
+        Tutor.Opened();
+        _ = Tutor.Space.Load();
 #if TOUR
         Tour.RunIfAsked();
 #endif

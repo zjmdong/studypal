@@ -21,6 +21,7 @@ public sealed partial class RichTextView : Grid
     private const double LineOf16 = 26;
 
     private readonly double size;
+    private readonly bool quiet;
     private readonly RichTextBlock text = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     /// Behind the text: what stands for code, quotes and rules.
     private readonly Canvas under = new() { IsHitTestVisible = false };
@@ -30,14 +31,18 @@ public sealed partial class RichTextView : Grid
     private readonly List<(FrameworkElement Part, Action<double> Fit)> wide = [];
     private List<RichBlock> blocks = [];
     private double scale, room;
+    private string source;
+    /// How much there was of everything before each block, so that text which grows keeps its beginning.
+    private readonly List<(int Lines, int Frames, int Marked, int Reacting, int Wide)> starts = [];
 
-    public RichTextView(string source, double size = 16)
+    /// `quiet` text is in the second colour.
+    public RichTextView(string source, double size = 16, bool quiet = false)
     {
-        this.size = size;
+        (this.size, this.quiet, this.source) = (size, quiet, source);
         Children.Add(under);
         Children.Add(text);
         text.FontSize = size;
-        text.Foreground = Palette.Ink;
+        text.Foreground = quiet ? Palette.Secondary : Palette.Ink;
         text.LineHeight = LineOf16 / 16 * size;
         text.SelectionHighlightColor = new SolidColorBrush((Windows.UI.Color)Application.Current.Resources["SystemAccentColor"]);
         // The system's own copy command would leave the formulas out.
@@ -66,21 +71,27 @@ public sealed partial class RichTextView : Grid
         };
         Unloaded += (_, _) => { if (XamlRoot is { } root) root.Changed -= Rescaled; };
         scale = App.Window?.Content?.XamlRoot?.RasterizationScale ?? 1;
-        Show(source);
+        blocks = RichText.Parse(source);
+        Build(0);
     }
 
-    public void Show(string source)
+    /// Shows another text. What it has in common with the present one at its beginning stays as it is.
+    public void Show(string source, bool growing = false)
     {
-        blocks = RichText.Parse(source);
-        AutomationProperties.SetName(text, RichText.Plain(blocks));
-        Build();
+        if (source == this.source) return;
+        this.source = source;
+        var before = blocks;
+        blocks = RichText.Parse(source, !growing);
+        var same = 0;
+        while (same < before.Count && same < blocks.Count && RichText.Same(before[same], blocks[same])) same++;
+        Build(same);
     }
     /// Formulas are drawn for the pixels of one screen.
     private void Rescaled(XamlRoot root, XamlRootChangedEventArgs? _)
     {
         if (root.RasterizationScale == scale) return;
         scale = root.RasterizationScale;
-        Build();
+        Build(0);
     }
 
     // Building
@@ -93,24 +104,37 @@ public sealed partial class RichTextView : Grid
         public bool Tight, Quoted;
         public readonly Brush Ink => Quoted ? Palette.Secondary : Palette.Ink;
     }
-    private void Build()
+    /// Builds everything from one block on.
+    private void Build(int from)
     {
-        text.Blocks.Clear();
-        marked.Clear();
-        reacting.Clear();
-        under.Children.Clear();
-        frames.Clear();
-        sources.Clear();
-        wide.Clear();
-        room = 0;
-        Add(blocks, new Place());
+        if (from == 0) sources.Clear();
+        if (from < starts.Count)
+        {
+            var start = starts[from];
+            static void Cut<T>(List<T> list, int count) => list.RemoveRange(count, list.Count - count);
+            while (text.Blocks.Count > start.Lines) text.Blocks.RemoveAt(text.Blocks.Count - 1);
+            while (under.Children.Count > start.Frames) under.Children.RemoveAt(under.Children.Count - 1);
+            foreach (var (part, _) in reacting.Skip(start.Reacting)) chosen.Remove(part);
+            Cut(frames, start.Frames);
+            Cut(marked, start.Marked);
+            Cut(reacting, start.Reacting);
+            Cut(wide, start.Wide);
+            Cut(starts, from);
+        }
+        // Colours behind words come after the frames, and are drawn again.
+        while (under.Children.Count > frames.Count) under.Children.RemoveAt(under.Children.Count - 1);
+        var fitted = wide.Count;
+        Add(blocks, new Place { Quoted = quiet }, from, true);
+        if (room > 0) foreach (var (_, fit) in wide.Skip(fitted)) fit(room);
+        AutomationProperties.SetName(text, RichText.Plain(blocks));
         Fit();
         Selecting();
     }
-    private void Add(List<RichBlock> some, Place place)
+    private void Add(List<RichBlock> some, Place place, int from = 0, bool top = false)
     {
-        for (var i = 0; i < some.Count; i++)
+        for (var i = from; i < some.Count; i++)
         {
+            if (top) starts.Add((text.Blocks.Count, frames.Count, marked.Count, reacting.Count, wide.Count));
             var block = some[i];
             var gap = i > 0 ? size * 0.6 : place.Tight ? size * 0.25 : size * 0.6;
             switch (block.K)

@@ -22,6 +22,19 @@ static class Palette
     public static SolidColorBrush Target { get; } = new();
     public static SolidColorBrush Halo { get; } = new();
     public static SolidColorBrush Wrong { get; } = new();
+    /// The orange dot of the mark.
+    public static SolidColorBrush Point { get; } = new();
+    /// Around the field for a question.
+    public static SolidColorBrush Edge { get; } = new();
+    /// Behind that field: what passes below it does not mix with the text in it.
+    public static AcrylicBrush Glass { get; } = new() { TintOpacity = 0.6 };
+    /// The colours of the parts of the context.
+    private static readonly Dictionary<string, (uint Light, uint Dark, SolidColorBrush Brush)> parts = new()
+    {
+        ["history"] = (0x257DE0, 0x338CED, new()), ["summary"] = (0xF47230, 0xE76624, new()), ["memory"] = (0x00B894, 0x00A888, new()), ["scene"] = (0xF2A600, 0xD28E05, new()),
+        ["input"] = (0xEE7FAC, 0xE24D8B, new()), ["system"] = (0x008A17, 0x0AAC23, new()), ["tools"] = (0x6A4CE2, 0x9887EF, new()),
+    };
+    public static SolidColorBrush Part(string name) => parts[name].Brush;
 
     public static void Register(ResourceDictionary resources)
     {
@@ -43,12 +56,18 @@ static class Palette
         Target.Color = Brand.Color with { A = 56 };
         Halo.Color = Brand.Color with { A = 41 };
         Wrong.Color = Pair(0xC42B1C, 0xFF99A4);
+        Point.Color = Pair(0xFF873D, 0xFF9957);
+        Edge.Color = Pair(0xC9CCD1, 0x4A4A50);
+        (Glass.TintColor, Glass.FallbackColor, Glass.TintLuminosityOpacity) = (Pair(0xFFFFFF, 0x2A2A2E), Pair(0xFDFDFD, 0x2A2A2E), 0.9);
+        Glass.AlwaysUseFallback = contrast;
+        foreach (var (light, night, brush) in parts.Values) brush.Color = Pair(light, night);
         if (!contrast) return;
         // The person chose these colours. Nothing here is more important.
         var system = new UISettings();
         var (text, page) = (system.UIElementColor(UIElementType.WindowText), system.UIElementColor(UIElementType.Window));
         var high = system.UIElementColor(UIElementType.Highlight);
-        Ink.Color = Secondary.Color = Divider.Color = Wrong.Color = text;
+        Ink.Color = Secondary.Color = Divider.Color = Wrong.Color = Edge.Color = Point.Color = text;
+        Glass.FallbackColor = page;
         Bubble.Color = Tint.Color = Halo.Color = Marked.Color = page;
         Brand.Color = system.UIElementColor(UIElementType.Hotlight);
         Target.Color = high with { A = 90 };

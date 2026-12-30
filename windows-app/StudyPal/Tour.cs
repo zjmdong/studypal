@@ -140,7 +140,9 @@ static partial class Tour
         await Picture("17-settings-english");
         Dialogs.TourDialog!.Hide();
         await Task.Delay(400);
-        App.Settings.Theme = "light";
+        App.Settings.Language = "zh-CN";
+        await Task.Delay(300);
+        await Talk(root);
         Library.Open(extremes.Id);
         await Until(() => Library.Current.Id == extremes.Id, "it opens again");
         var scale = root.XamlRoot.RasterizationScale;
@@ -156,6 +158,154 @@ static partial class Tour
         Check(Palette.Ink.Color == Palette.Secondary.Color, "high contrast uses the colours of the system");
         Palette.Apply(false, false);
     }
+
+    /// Questions to a service on this computer.
+    private static async Task Talk(FrameworkElement root)
+    {
+        using var service = new FakeService();
+        var tutor = App.Tutor;
+        async Task Fold(Button button, string name)
+        {
+            button.Flyout.ShowAt(button);
+            await Task.Delay(500);
+            await Picture(name);
+        }
+        App.Settings.SetApi("chat", new(service.Origin + "/inference/go", "deepseek-v4.1-flash"));
+        App.Settings.Theme = "light";
+        Library.NewChat();
+        await Until(() => tutor.Models.Models.Count == 3 && All<ModelButton>(root).Any(), "the models are listed");
+        await Task.Delay(400);
+        var composer = Find<ChatView>(root).Field;
+        var choice = Find<ModelButton>(composer);
+        await Fold(choice.Button, "20-thinking");
+        var slider = All<LevelSlider>(choice.Opened.Content).First();
+        List<double> path = [];
+        slider.Knob.Value = slider.Knob.Maximum;
+        for (var i = 0; i < 40; i++)
+        {
+            path.Add(slider.Shown);
+            await Task.Delay(16);
+        }
+        Check(path.Distinct().Count() > 6 && path[^1] == slider.Knob.Maximum || Motion.Calm, $"the knob glides ({path.Distinct().Count()} places)");
+        await Until(() => tutor.Models.Effort == "max", "the level is chosen");
+        var choose = All<Button>(choice.Opened.Content).First(b => b.Flyout is not null);
+        await Fold(choose, "21-models");
+        choose.Flyout.Hide();
+        choice.Opened.Hide();
+        await Task.Delay(300);
+        await Fold(composer.Attach, "22-attach");
+        composer.Attach.Flyout.Hide();
+
+        await tutor.Draft.Add((List<DraftSource>)[new(await File.ReadAllBytesAsync(StudyExample.Algebra.Picture), "例题.png"), new("判别式大于零时有两个实数根。"u8.ToArray(), "笔记.txt")]);
+        composer.Field.Text = "认真想一想，$x^2=4$ 怎么解？\n第二行";
+        await Until(() => tutor.CanSend && tutor.Draft.Text.Contains('\n'), "a question of two lines can be sent");
+        await Task.Delay(300);
+        await Picture("23-draft");
+        tutor.Send();
+        await Until(() => tutor.Reply?.Steps.Count > 0, "thinking is shown");
+        await Task.Delay(500);
+        await Picture("24-thinking");
+        await Until(() => tutor.Reply?.Text.Length > 0 || !tutor.Pending, "the answer begins");
+        await Until(() => !tutor.Pending, "the answer is complete");
+        Check(!tutor.Failed && Library.Current.Messages[^1].Text.Contains("| $2$ |"), "with its table");
+        await Until(() => tutor.Usage is { All: not null, Context: not null }, "the usage is known");
+        await Task.Delay(400);
+        await Picture("25-answer");
+        foreach (var line in All<FoldLine>(Find<ChatView>(root)).ToList()) line.TourPress();
+        await Task.Delay(500);
+        foreach (var line in All<FoldLine>(Find<ChatView>(root)).Skip(1).ToList()) line.TourPress();
+        await Task.Delay(500);
+        await Picture("26-steps");
+        var meter = Find<MeterRow>(Find<ChatView>(root));
+        await Fold(meter.Total, "27-usage");
+        meter.Total.Flyout.Hide();
+        await Task.Delay(200);
+        await Fold(meter.Context, "28-context");
+        meter.Context.Flyout.Hide();
+
+        composer.Field.Text = "慢慢说";
+        await Until(() => tutor.CanSend, "the next question can be sent");
+        tutor.Send();
+        await Until(() => tutor.Reply?.Text.Length > 0, "a slow answer begins");
+        await Task.Delay(300);
+        await Picture("29-stop");
+        tutor.Stop();
+        var cut = Library.Current.Messages[^1].Text;
+        await Task.Delay(500);
+        Check(!tutor.Pending && cut == Library.Current.Messages[^1].Text && cut.Length > 0, "a stopped answer keeps what it said");
+        composer.Field.Text = "出错";
+        await Until(() => tutor.CanSend, "after stopping too");
+        tutor.Send();
+        await Until(() => tutor.Failed, "a failure is told");
+        await Task.Delay(300);
+        await Picture("30-failure");
+        App.Settings.Theme = "dark";
+        await Task.Delay(400);
+        await Picture("31-answers-dark");
+        await Fold(choice.Button, "32-thinking-dark");
+        choice.Opened.Hide();
+        App.Settings.Theme = "light";
+        async Task Ask(Task dialog, string name)
+        {
+            await Task.Delay(700);
+            await Picture(name);
+            Dialogs.TourDialog!.Hide();
+            await dialog;
+            await Task.Delay(300);
+        }
+        await Ask(Dialogs.Settings(), "33-settings");
+
+        // What the fake service does not do: tools, and a summary of older messages.
+        var chat = Library.Current;
+        System.Text.Json.Nodes.JsonNode Read(string json) => System.Text.Json.Nodes.JsonNode.Parse(json)!;
+        tutor.AddQuestion("看讲义第 3 页，再查一下以前学过的判别式。", []);
+        foreach (var (tool, i) in new[] { """{"name":"read_pdf","file":"讲义.pdf","args":{"pages":"3-4"},"call_id":"0"}""", """{"name":"search_memory","args":{"query":"判别式"},"call_id":"1"}""", """{"name":"read_turns","args":{},"call_id":"2"}""", """{"name":"read_pdf","file":"讲义.pdf","args":{"pages":"9"},"call_id":"3"}""" }.Select((tool, i) => (tool, i)))
+        {
+            tutor.Receive("tool_started", Read(tool));
+            if (i < 3) tutor.Receive("tool_finished", Read($$"""{"call_id":"{{i}}","ok":true,"ms":{{420 + i * 300}}}"""));
+        }
+        await Task.Delay(500);
+        await Picture("34-tools-running");
+        tutor.Receive("tool_finished", Read("""{"call_id":"3","ok":false,"ms":90,"error":{"code":"page_out_of_range","params":{"total":8,"page":9}}}"""));
+        tutor.Receive("answer", Read("""{"text":"讲义第 3 页讲的就是判别式 $\\Delta=b^2-4ac$。","ms":900}"""));
+        tutor.Receive("complete", null);
+        await Task.Delay(400);
+        tutor.Usage.Compacted(Read($$"""{"id":"c","conversation_id":"{{chat.Id}}","state":"done","trigger":"after_reply","before":180000,"after":42000,"turns":12}"""));
+        await Task.Delay(300);
+        var view = Find<ChatView>(root);
+        All<StepsView>(view).Last().TourOpen();
+        await Task.Delay(300);
+        All<StepView>(view).Last().TourOpen();
+        All<CompactionRow>(view).Last().TourOpen();
+        await Task.Delay(500);
+        Check(All<StepView>(All<StepsView>(view).Last()).Count() == 4, "all steps can be unfolded");
+        view.Scroll.ChangeView(null, view.Scroll.ScrollableHeight, null, true);
+        await Task.Delay(300);
+        await Picture("35-tools");
+
+        // Again from the database, with the pictures of its files.
+        await Library.Work.Idle();
+        Library.NewChat();
+        Library.Open(chat.Id);
+        await Until(() => Library.Current.Id == chat.Id && All<FileChip>(root).Count() == 2, "files are shown again");
+        view = Find<ChatView>(root);
+        view.Scroll.ChangeView(null, 0, null, true);
+        await Task.Delay(400);
+        await Picture("36-reopened");
+        var picture = Library.Current.Messages[0].Body.At("attachments").Items().First().At("id").Text()!;
+        await Ask(Dialogs.Show((await App.Backend.Attachment(chat.Id, picture, thumbnail: false))!), "37-file");
+        await Ask(Dialogs.Timing(Library.Current.Messages[1].Body.At("timing")), "38-timing");
+        await Ask(Dialogs.Clean(new((List<CleanGroup>)[new("camera", 1240, 5.2e8), new("unused", 6, 3.1e7)], 5.51e8, 1.5e9, true, false, true, true, "")), "39-clean");
+
+        Library.NewChat();
+        await Task.Delay(300);
+        All<Button>(Find<ChatView>(root)).First(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "看一道例题").TourPress();
+        await Until(() => Library.Current.Messages.Count > 1 && !tutor.Pending, "an example is asked and answered");
+        await Task.Delay(400);
+        await Picture("40-example");
+    }
+    private static void TourPress(this Button button) => new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+    private static void TourOpen(this DependencyObject part) => Find<FoldLine>(part).TourPress();
 
     private static async Task Drag(SidebarView side, ChatSummary chat)
     {

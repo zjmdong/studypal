@@ -19,6 +19,10 @@ public sealed partial class CoreTests
         Assert.AreEqual(text, Json.Write(json.Copy()));
         Assert.AreEqual(9_007_199_254_740_993, json["big"]!.GetValue<long>());
         Assert.IsNull(json["big"].Text());
+        json["small"] = 3;
+        json["long"] = 4L;
+        json["real"] = 0.5;
+        Assert.AreEqual((3.0, 4.0, 0.5, 9_007_199_254_740_992.0), (json["small"].Number(), json["long"].Number(), json["real"].Number(), json["big"].Number()));
         Assert.IsNull(json.At("list").At("nothing"));
     }
 

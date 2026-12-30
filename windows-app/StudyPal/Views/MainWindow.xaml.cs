@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
 
         Library.Changed += Show;
         Library.Toasted += ShowToast;
+        App.Tutor.Changed += ShowStatus;
         App.Settings.Changed += key =>
         {
             if (key == "theme") ApplyTheme();
@@ -65,9 +66,12 @@ public sealed partial class MainWindow : Window
 
     // What is shown
 
+    /// What StudyPal is doing. Failures are written in the conversation instead.
+    private void ShowStatus() => Bar.Subtitle = Library.Board == Board.Chat && !App.Tutor.Failed ? UiError(App.Tutor.Status) : "";
     private void Show()
     {
         var chat = Library.Current;
+        ShowStatus();
         Bar.Title = Library.Board switch
         {
             Board.Memory => Tr("记忆"),
@@ -129,7 +133,7 @@ public sealed partial class MainWindow : Window
     [
         new("新对话", "\uE70F", VirtualKey.N, Ctrl, "Ctrl+N", () => Library.NewChat()),
         new("开始学习", "\uE722", VirtualKey.None, 0, "", () => { }, NotYet),
-        new("停止回答", "\uE71A", (VirtualKey)190, Ctrl, "Ctrl+.", () => { }, NotYet),
+        new("停止回答", "\uE71A", (VirtualKey)190, Ctrl, "Ctrl+.", () => App.Tutor.Stop(), () => App.Tutor.Pending || App.Tutor.Speaking),
         null,
         new("当前对话", "\uE8BD", VirtualKey.Number1, Ctrl, "Ctrl+1", () => Library.Board = Board.Chat),
         new("记忆", "\uE8A4", VirtualKey.Number2, Ctrl, "Ctrl+2", () => Library.Board = Board.Memory),
@@ -224,6 +228,7 @@ public sealed partial class MainWindow : Window
             ["maximized"] = Presenter.State == OverlappedPresenterState.Maximized,
         };
         AppWindow.Hide();
+        App.Tutor.Cancel();
         await Library.Work.Idle();
         await App.Backend.Stop();
         Environment.Exit(0);

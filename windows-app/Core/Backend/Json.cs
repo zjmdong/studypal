@@ -11,7 +11,9 @@ public static class Json
     public static JsonNode? At(this JsonNode? node, string key) => node is JsonObject o && o.TryGetPropertyValue(key, out var value) ? value : null;
     public static string? Text(this JsonNode? node) => node is JsonValue v && v.TryGetValue(out string? text) ? text : null;
     public static bool? Flag(this JsonNode? node) => node is JsonValue v && v.TryGetValue(out bool flag) ? flag : null;
-    public static double? Number(this JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.Number ? v.GetValue<double>() : null;
+    /// A value made here knows only its own type, unlike one that was read.
+    public static double? Number(this JsonNode? node) => node is not JsonValue v || v.GetValueKind() != JsonValueKind.Number ? null
+        : v.TryGetValue(out double number) ? number : v.TryGetValue(out long whole) ? whole : v.TryGetValue(out int small) ? small : double.Parse(v.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture);
     public static IEnumerable<JsonNode?> Items(this JsonNode? node) => node as JsonArray ?? [];
     public static bool Same(JsonNode? a, JsonNode? b) => JsonNode.DeepEquals(a, b);
     public static JsonObject Copy(this JsonObject o) => (JsonObject)o.DeepClone();

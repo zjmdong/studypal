@@ -66,7 +66,7 @@ public sealed class Library
     /// A chat that is not saved yet belongs to the project it was started in.
     public Project? Owner(ChatSummary chat) => Project(chat.ProjectId) ?? DefaultProject;
     public string Name(Project project) => project.IsDefault ? Tr("默认项目") : project.Name;
-    public string Title(ChatSummary chat) => !chat.Named && !chat.HasUser && chat.Title is "新对话" or "纸上学习" ? Tr(chat.Title) : chat.Title;
+    public string Title(ChatSummary chat) => !chat.Named && !chat.HasUser && chat.Title is "新对话" or "纸上学习" ? Tr(chat.Title) : chat.Title.ReplaceLineEndings(" ");
     public IEnumerable<ChatSummary> ChatsIn(Project project) => Newest(chats.Values.Where(chat => Owner(chat)?.Id == project.Id));
     private static IEnumerable<ChatSummary> Newest(IEnumerable<ChatSummary> some) => some.OrderByDescending(c => c.Updated).ThenByDescending(c => c.Id, StringComparer.Ordinal);
     /// Conversations whose title has every word of `query`, newest first.
