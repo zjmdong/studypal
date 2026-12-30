@@ -59,9 +59,32 @@ public sealed class BackendTests
             Assert.IsEmpty(await backend.Conversations());
             Assert.IsTrue(await backend.MemoryEnabled());
             await Talk(backend, library);
+            await Import(backend, library);
         }
         finally { await backend.Stop(); }
     });
+
+    /// Conversations that the web interface kept in its browser.
+    private static async Task Import(Backend backend, Library library)
+    {
+        using var old = OldWebTests.Unpack("used");
+        using var data = new Folder();
+        for (var turn = 0; turn < 2; turn++)
+        {
+            // The second time as if StudyPal had ended before it could note that this is done.
+            Store store = new(data.Path);
+            store["upgrade.history"] = null;
+            await new Upgrade(store, old.Path).History(backend);
+            Assert.IsTrue(store["upgrade.history"].Flag());
+            Assert.HasCount(1, (await backend.Conversations()).Where(chat => chat.Id == "old-1"));
+        }
+        library.Load();
+        await library.Work.Idle();
+        library.Open("old-1");
+        await library.Work.Idle();
+        CollectionAssert.AreEqual(new[] { "怎么做？", "先看判别式。" }, library.Current.Messages.Select(message => message.Body["text"].Text()).ToArray());
+        Assert.IsTrue(library.Current.Messages[0].Body["attachments"].Items().Any(file => file.At("id").Text() == "f-text"));
+    }
 
     /// A page with a blue square. Windows wants the table at the end too.
     private static string OnePage()

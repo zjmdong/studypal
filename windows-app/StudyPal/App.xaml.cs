@@ -7,9 +7,12 @@ public partial class App : Application
     // Everything that lives as long as the app.
     public static Backend Backend { get; } = new(new NativeTransport());
     public static Store Store { get; } = new(Identity.DataFolder);
+    /// Before anything reads the settings, those of the web interface are taken over.
+    private static Upgrade Upgrade { get; } = new(Store, Identity.OldBrowser);
     public static Settings Settings { get; } = new(Store);
     public static Library Library { get; } = new(Backend, Store) { Prepare = RichText.Prepare };
     public static Tutor Tutor { get; } = new(Library, Backend, Settings, new WaveSpeaker()) { Space = { Ask = Dialogs.Clean } };
+    public static SettingsDraft Dialog { get; } = new(Settings, Backend, Tutor.Space, new WaveSpeaker()) { Ask = Dialogs.Ask };
     public static MainWindow Window { get; private set; } = null!;
 
     public App()
@@ -27,8 +30,13 @@ public partial class App : Application
         Window = new MainWindow();
         Window.Activate();
         Backend.Start(Identity.Id, Identity.Version);
+        if (Upgrade.Failed) Library.Say("没能读取旧版的设置，先用默认设置。旧数据还在，下次打开时会再试。");
+        Library.Report(Library.Work.Add(() => Upgrade.History(Backend)));
         Library.Load();
         Settings.Load(Backend);
+        Dialog.Unsaved += reason => Library.Say(Language.Tr("有一项设置没有保存：{reason}", ("reason", reason)));
+        // A new key may bring other models.
+        Dialog.Stored += (_, newKeys) => { if (newKeys) Tutor.Models.Load(); };
         Tutor.Opened();
         _ = Tutor.Space.Load();
 #if TOUR

@@ -32,6 +32,7 @@ public sealed partial class SidebarView : UserControl
         edge.Tick += (_, _) => ScrollAtEdge();
         List.ItemsSource = lines;
         Library.Changed += Later;
+        App.Settings.Changed += key => { if (key == "nickname") ShowName(); };
     }
     public void Translate()
     {
@@ -42,9 +43,13 @@ public sealed partial class SidebarView : UserControl
         AutomationProperties.SetName(List, Tr("对话"));
         AutomationProperties.SetName(Profile, Tr("设置"));
         ToolTipService.SetToolTip(Profile, Tr("设置"));
+        ShowName();
+        Refresh();
+    }
+    private void ShowName()
+    {
         Nickname.Text = App.Settings.Nickname;
         Initial.Text = System.Globalization.StringInfo.GetNextTextElement(App.Settings.Nickname);
-        Refresh();
     }
     public void FocusSearch() => Query.Focus(FocusState.Keyboard);
 

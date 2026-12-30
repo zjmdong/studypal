@@ -22,6 +22,11 @@ static class Palette
     public static SolidColorBrush Target { get; } = new();
     public static SolidColorBrush Halo { get; } = new();
     public static SolidColorBrush Wrong { get; } = new();
+    /// The settings: what is below them, the sheet itself, its list of pages, and a row.
+    public static SolidColorBrush Smoke { get; } = new();
+    public static SolidColorBrush Sheet { get; } = new();
+    public static SolidColorBrush Side { get; } = new();
+    public static SolidColorBrush Card { get; } = new();
     /// The orange dot of the mark.
     public static SolidColorBrush Point { get; } = new();
     /// Around the field for a question.
@@ -56,6 +61,8 @@ static class Palette
         Target.Color = Brand.Color with { A = 56 };
         Halo.Color = Brand.Color with { A = 41 };
         Wrong.Color = Pair(0xC42B1C, 0xFF99A4);
+        Smoke.Color = Rgb(0, (byte)(dark ? 110 : 77));
+        (Sheet.Color, Side.Color, Card.Color) = (Pair(0xF9F9F9, 0x262629), Pair(0xF1F2F4, 0x202023), Pair(0xFFFFFF, 0x2F2F33));
         Point.Color = Pair(0xFF873D, 0xFF9957);
         Edge.Color = Pair(0xC9CCD1, 0x4A4A50);
         (Glass.TintColor, Glass.FallbackColor, Glass.TintLuminosityOpacity) = (Pair(0xFFFFFF, 0x2A2A2E), Pair(0xFDFDFD, 0x2A2A2E), 0.9);
@@ -68,7 +75,7 @@ static class Palette
         var high = system.UIElementColor(UIElementType.Highlight);
         Ink.Color = Secondary.Color = Divider.Color = Wrong.Color = Edge.Color = Point.Color = text;
         Glass.FallbackColor = page;
-        Bubble.Color = Tint.Color = Halo.Color = Marked.Color = page;
+        Bubble.Color = Tint.Color = Halo.Color = Marked.Color = Sheet.Color = Side.Color = Card.Color = page;
         Brand.Color = system.UIElementColor(UIElementType.Hotlight);
         Target.Color = high with { A = 90 };
     }

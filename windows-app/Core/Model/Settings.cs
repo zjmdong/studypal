@@ -31,14 +31,24 @@ public sealed class Settings
         values = Preferences.Read(values, Builtin, [.. answer.At("legacy").Items().Select(text => text.Text()).OfType<string>()]);
         Changed?.Invoke("loaded");
     }
+    /// All of them, to look at. Change a copy and hand it to `Replace`.
+    public Prefs All => new(values);
+    /// New settings, saved together.
+    public void Replace(Prefs next)
+    {
+        var keys = next.Json.Select(p => p.Key).Union(values.Select(p => p.Key)).Where(key => !Json.Same(values.At(key), next.Json.At(key))).ToList();
+        if (keys.Count == 0) return;
+        values = next.Copy().Json;
+        store["prefs"] = values;
+        Current = Language;
+        foreach (var key in keys) Changed?.Invoke(key);
+    }
     private string Read(string key, string fallback) => values.At(key).Text() ?? fallback;
     private void Write(string key, JsonNode? value)
     {
-        if (Json.Same(values.At(key), value)) return;
-        values[key] = value;
-        store["prefs"] = values;
-        if (key == "language") Current = Language;
-        Changed?.Invoke(key);
+        var next = All.Copy();
+        next.Json[key] = value;
+        Replace(next);
     }
     public string Language { get => Read("language", "zh-CN") == "en" ? "en" : "zh-CN"; set => Write("language", value); }
     /// system, light or dark
@@ -53,31 +63,13 @@ public sealed class Settings
     public double Rate => values.At("rate").Number() ?? 1;
     public double Volume => values.At("volume").Number() ?? 80;
 
-    public ServiceEndpoint Api(string service) =>
-        values.At("apis").At(service) is { } api ? new(api.At("url").Text() ?? "", api.At("model").Text() ?? "", api.At("provider").Text()) : new("", "");
+    public ServiceEndpoint Api(string service) => All.Api(service);
     public void SetApi(string service, ServiceEndpoint api)
     {
-        var apis = (values.At("apis") as JsonObject)?.Copy() ?? [];
-        apis[service] = Preferences.Write(api);
-        Write("apis", apis);
+        var next = All.Copy();
+        next.SetApi(service, api);
+        Replace(next);
     }
-
     /// What the backend needs for a question. An empty key means the saved one.
-    public JsonObject Options(IReadOnlyDictionary<string, string>? keys = null)
-    {
-        JsonObject services = [];
-        foreach (var service in Preferences.Services)
-        {
-            var item = Preferences.Write(Api(service));
-            item["key"] = keys?.GetValueOrDefault(service) ?? "";
-            services[service] = item;
-        }
-        var profiles = values.At("configs").Items().ToList();
-        var profile = profiles.Find(p => p.At("name").Text() == Read("configName", "")) ?? profiles.FirstOrDefault();
-        return new()
-        {
-            ["systemPrompt"] = profile.At("prompt").Text() ?? "", ["preferences"] = Read("preferences", ""), ["voice"] = Read("voice", ""),
-            ["apis"] = services, ["language"] = Language,
-        };
-    }
+    public JsonObject Options(IReadOnlyDictionary<string, string>? keys = null) => All.Options(keys);
 }

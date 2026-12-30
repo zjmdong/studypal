@@ -28,5 +28,7 @@ public static class Identity
     public static string? TestFolder => null;
 #endif
     public static bool Throwaway => TestFolder is not null || Id == "com.studypal.tour";
+    /// Where the web interface of the same app kept its settings.
+    public static string OldBrowser => Path.Combine(TestFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Id), "EBWebView");
     public static string DataFolder => TestFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Id);
 }

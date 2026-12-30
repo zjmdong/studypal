@@ -101,7 +101,7 @@ public sealed partial class MainWindow : Window
         ToastText.Text = UiError(toast.Text);
         ToastButton.Content = Tr(toast.Label);
         ToastButton.Visibility = toast.Action is null ? Visibility.Collapsed : Visibility.Visible;
-        FrameworkElementAutomationPeer.CreatePeerForElement(ToastText).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        ToastText.Announce();
         toastTimer.Interval = TimeSpan.FromSeconds(toast.Action is null ? 2.6 : 6);
         toastTimer.Start();
     }
@@ -228,6 +228,9 @@ public sealed partial class MainWindow : Window
             ["maximized"] = Presenter.State == OverlappedPresenterState.Maximized,
         };
         AppWindow.Hide();
+        App.Dialog.Close();
+        await App.Dialog.Idle();
+        await WakeTraining.Idle();
         App.Tutor.Cancel();
         await Library.Work.Idle();
         await App.Backend.Stop();

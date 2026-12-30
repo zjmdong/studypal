@@ -23,6 +23,8 @@ static partial class Tour
         // Only on throwaway data.
         if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR") is not { Length: > 0 } asked || !Identity.Throwaway) return;
         folder = asked;
+        // A crash in the interface framework hides what went wrong.
+        AppDomain.CurrentDomain.FirstChanceException += (_, e) => { if (e.Exception is not (BackendException or OperationCanceledException or IOException or System.Net.Sockets.SocketException)) Console.Error.WriteLine(e.Exception.GetType() + " " + e.Exception.Message + "\n" + new System.Diagnostics.StackTrace(1)); };
         try { await Walk(); }
         catch (Exception error) { Check(false, error.ToString()); }
         File.WriteAllText(System.IO.Path.Combine(folder, "tour.txt"), log.ToString());
@@ -34,6 +36,8 @@ static partial class Tour
     {
         failed |= !ok;
         log.AppendLine((ok ? "ok      " : "FAILED  ") + what);
+        // Also what came before a crash.
+        Console.Error.WriteLine(what);
     }
     private static async Task Until(Func<bool> done, string what)
     {
@@ -52,10 +56,31 @@ static partial class Tour
     private static async Task Walk()
     {
         var root = (FrameworkElement)Window.Content;
+        // The folder has storage of the web interface in it.
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "import")
+        {
+            await Until(() => Library.Loaded && Library.Chats.ContainsKey("old-1"), "old conversations are taken over");
+            Check(App.Settings.Theme == "dark" && App.Settings.Nickname == "同学299", "old settings are taken over");
+            Library.Open("old-1");
+            await Until(() => Library.Current.Id == "old-1", "an old conversation opens");
+            await Task.Delay(700);
+            await Picture("60-imported");
+            await App.Dialog.Open(SettingsPage.Chat);
+            await Task.Delay(700);
+            await Picture("61-imported-settings");
+            return;
+        }
         App.Settings.Theme = "light";
         await Until(() => Library.Loaded, "the backend answers");
         await Task.Delay(500);
         await Picture("01-home-light");
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "settings")
+        {
+            using var service = new FakeService();
+            App.Settings.SetApi("chat", new(service.Origin + "/inference/go", "deepseek-v4.1-flash"));
+            await Settings(root, service);
+            return;
+        }
 
         await Samples.Load();
         await Until(() => Library.Chats.Count == 5, "the samples are saved");
@@ -135,10 +160,10 @@ static partial class Tour
         Library.NewChat();
         await Task.Delay(500);
         await Picture("16-home-dark-english");
-        _ = Dialogs.Settings();
+        _ = Dialogs.Settings(SettingsPage.Voice);
         await Task.Delay(600);
         await Picture("17-settings-english");
-        Dialogs.TourDialog!.Hide();
+        App.Dialog.Close();
         await Task.Delay(400);
         App.Settings.Language = "zh-CN";
         await Task.Delay(300);
@@ -149,6 +174,11 @@ static partial class Tour
         Window.AppWindow.Resize(new((int)(760 * scale), (int)(520 * scale)));
         await Task.Delay(500);
         await Picture("18-smallest");
+        await App.Dialog.Open(SettingsPage.Api);
+        await Task.Delay(600);
+        await Picture("62-settings-smallest");
+        App.Dialog.Close();
+        await Task.Delay(200);
         Find<SplitView>(root).IsPaneOpen = false;
         await Task.Delay(500);
         await Picture("19-without-sidebar");
@@ -253,7 +283,7 @@ static partial class Tour
             await dialog;
             await Task.Delay(300);
         }
-        await Ask(Dialogs.Settings(), "33-settings");
+        await Settings(root, service);
 
         // What the fake service does not do: tools, and a summary of older messages.
         var chat = Library.Current;
@@ -303,6 +333,124 @@ static partial class Tour
         await Until(() => Library.Current.Messages.Count > 1 && !tutor.Pending, "an example is asked and answered");
         await Task.Delay(400);
         await Picture("40-example");
+    }
+    /// Every page, and what saves itself there.
+    private static async Task Settings(FrameworkElement root, FakeService service)
+    {
+        var dialog = App.Dialog;
+        var view = Find<SettingsView>(root);
+        T Named<T>(string name) where T : DependencyObject => Find<T>(view, part => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(part) == name
+            || Microsoft.UI.Xaml.Automation.AutomationProperties.GetLabeledBy(part) is TextBlock label && label.Text == name);
+        await dialog.Open();
+        await Task.Delay(700);
+        await Picture("33-settings-general");
+        Named<ComboBox>("外观").SelectedIndex = 2;
+        await Until(() => App.Settings.Theme == "dark" && dialog.Saved && dialog.Note.Length > 0, "a choice is applied at once");
+        await Task.Delay(300);
+        await Picture("41-settings-dark");
+        Named<ComboBox>("外观").SelectedIndex = 1;
+        Named<TextBox>("本地昵称").Text = "小明";
+        await Until(() => App.Settings.Nickname == "小明" && dialog.Saved && All<TextBlock>(Find<SidebarView>(root)).Any(text => text.Text == "小明"), "typing is saved by itself");
+        Named<ComboBox>("画面范围").SelectedIndex = 1;
+        await Until(() => App.Settings.All["viewMode"] == "whole" && dialog.Saved, "the view is saved");
+        view.Scroll.ChangeView(null, 10_000, null, true);
+        await Task.Delay(300);
+        await Picture("42-settings-devices");
+
+        dialog.Show(SettingsPage.Chat);
+        await Until(() => dialog.FullPrompt.Length > 0, "the full prompt is shown");
+        await Task.Delay(300);
+        await Picture("43-settings-chat");
+        var naming = Dialogs.NewProfile();
+        await Task.Delay(600);
+        await Picture("44-settings-new-profile");
+        Dialogs.TourDialog!.Hide();
+        await naming;
+        dialog.AddProfile("我的老师");
+        Named<TextBox>("系统提示词").Text = "只用提问\n来引导。";
+        await Until(() => dialog.FullPrompt.Contains("只用提问\n来引导。") && App.Settings.All.Profiles[^1].Prompt == "只用提问\n来引导。", "a new profile is used and saved");
+        Named<TextBox>("系统提示词").Text = "";
+        await Until(() => dialog.Wrong, "an empty prompt is refused");
+        await Task.Delay(400);
+        await Picture("45-settings-wrong");
+        Named<TextBox>("系统提示词").Text = "只提问";
+        await Until(() => dialog.Saved && !dialog.Wrong, "until it is right");
+        var deleting = dialog.DeleteProfile();
+        await Task.Delay(600);
+        await Picture("46-settings-delete");
+        Dialogs.TourDialog!.Hide();
+        await deleting;
+        Check(dialog.Values.Profiles.Count == App.Settings.Builtin.Count + 1, "a profile is only deleted after a yes");
+
+        dialog.Show(SettingsPage.Voice);
+        await Task.Delay(300);
+        await Picture("47-settings-voice");
+        Named<Slider>("语速").Value = 1.3;
+        await Until(() => App.Settings.Rate == 1.3, "the speed is saved");
+        Named<TextBox>("自定义唤醒词").Text = "㐀㐁";
+        await Until(() => dialog.Wrong, "an unknown wake word is refused");
+        Named<TextBox>("自定义唤醒词").Text = "小星星";
+        await Until(() => dialog.Values["customWake"] == "小星星", "a wake word can be typed");
+        dialog.Save();
+        await Until(() => Dialogs.TourDialog is not null, "a new wake word asks for training");
+        await Task.Delay(500);
+        await Picture("48-settings-ask-training");
+        Dialogs.TourDialog!.Hide();
+        await Task.Delay(400);
+        dialog.SetCustomWake("");
+        // Never the microphone of this computer.
+        if (Identity.TestFolder is not null && Environment.GetEnvironmentVariable("STUDYPAL_TEST_WAV") is { Length: > 0 }) await Train(dialog);
+
+        dialog.Show(SettingsPage.Api);
+        await Until(() => dialog.GoModels.Count == 3, "the models of the service are listed");
+        await Task.Delay(300);
+        await Picture("49-settings-api");
+        await dialog.Test();
+        Check(dialog.ApiFeedback == "服务已响应，连接成功。", "the service can be tested");
+        dialog.SetService("tts");
+        await Task.Delay(300);
+        await Picture("50-settings-speech");
+        dialog.SetProvider("compatible");
+        await Task.Delay(300);
+        await Picture("51-settings-speech-own");
+        dialog.SetProvider("deepseek");
+        dialog.Show(SettingsPage.Storage);
+        await Task.Delay(300);
+        await Picture("52-settings-storage");
+        Named<ComboBox>("最多占用").SelectedIndex = 1;
+        await Until(() => App.Tutor.Space.Stats?.Limit == 5e9, "the limit is saved");
+        dialog.Show(SettingsPage.Updates);
+        await Task.Delay(300);
+        await Picture("53-settings-updates");
+        dialog.Show(SettingsPage.About);
+        await Task.Delay(300);
+        await Picture("54-settings-about");
+        dialog.Set("language", "en");
+        await Task.Delay(500);
+        await Picture("55-settings-about-english");
+        dialog.Set("language", "zh-CN");
+        await Until(() => dialog.Saved, "everything is saved");
+        dialog.Close();
+        await Task.Delay(300);
+        Check(!Dialogs.Open && view.Visibility == Visibility.Collapsed, "the settings close");
+        App.Settings.SetApi("chat", new(service.Origin + "/inference/go", "deepseek-v4.1-flash"));
+    }
+    private static async Task Train(SettingsDraft dialog)
+    {
+        await dialog.Train();
+        await Until(() => dialog.Training?.Step >= 2, "a training hears the word");
+        await Task.Delay(200);
+        await Picture("56-training");
+        var heard = "";
+        for (var i = 0; i < 1200 && dialog.Training is { } now; i++)
+        {
+            if (heard != now.Step + now.Guide) Console.Error.WriteLine(heard = now.Step + now.Guide);
+            await Task.Delay(50);
+        }
+        Console.Error.WriteLine("training closed");
+        Check(dialog.Training is null && dialog.IsTrained, "the word is trained: " + dialog.WakeNote);
+        await Task.Delay(300);
+        await Picture("57-trained");
     }
     private static void TourPress(this Button button) => new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
     private static void TourOpen(this DependencyObject part) => Find<FoldLine>(part).TourPress();

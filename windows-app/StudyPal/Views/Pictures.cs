@@ -59,6 +59,11 @@ static class Pictures
         return result.ToArray();
     }
 
+    /// The mark of StudyPal.
+    public static Microsoft.UI.Xaml.Controls.Image Loop(int width) => new()
+    {
+        Source = new BitmapImage(new(Path.Combine(AppContext.BaseDirectory, "Assets", "ink-loop.png"))) { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = width }, Width = width, Height = width * 0.84,
+    };
     public static BitmapImage? Show(string address, int width = 0)
     {
         var comma = address.IndexOf(',');

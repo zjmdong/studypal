@@ -301,7 +301,7 @@ sealed partial class ModelButton : UserControl
         {
             list?.Hide();
             panel.Hide();
-            _ = Dialogs.Settings();
+            _ = Dialogs.Settings(SettingsPage.Api);
         }).Named(Tr("前往配置页"), tip: false);
         return new() { Spacing = 4, Children = { new ScrollViewer { Content = rows, MaxHeight = 340 }, Parts.Rule(), settings } };
     }

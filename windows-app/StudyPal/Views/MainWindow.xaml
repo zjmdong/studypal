@@ -40,5 +40,6 @@
                 </Border>
             </Grid>
         </SplitView>
+        <local:SettingsView Grid.RowSpan="2" />
     </Grid>
 </Window>

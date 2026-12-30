@@ -14,5 +14,6 @@
   <ItemGroup>
     <None Include="$(Native)studypal_mac.dll;$(Repo)target\debug\opencv_world4120.dll;$(Repo)target\debug\onnxruntime.dll;$(Repo)target\debug\sherpa-onnx-c-api.dll;$(RichText)studypal_richtext.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="OldWeb\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

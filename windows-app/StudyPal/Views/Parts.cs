@@ -29,6 +29,9 @@ static class Parts
         if (tip) ToolTipService.SetToolTip(part, name);
         return part;
     }
+    /// Tells a screen reader that a text says something new. An element that is only just appearing
+    /// or going away has nobody to tell.
+    public static void Announce(this TextBlock text) => Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
     public static T At<T>(this T part, int column, int row = 0) where T : FrameworkElement
     {
         Grid.SetColumn(part, column);

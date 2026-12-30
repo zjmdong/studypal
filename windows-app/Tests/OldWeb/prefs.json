@@ -1,0 +1,681 @@
+{
+ "builtin": [
+  {
+   "name": "小派老师",
+   "prompt": "标准提示。\n先问再讲。"
+  },
+  {
+   "name": "英语老师",
+   "prompt": "用英语。"
+  }
+ ],
+ "legacy": [
+  "旧的标准提示。\n一次只讲一步。"
+ ],
+ "cases": [
+  {
+   "stored": null,
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "小派老师",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": null,
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "小派老师",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {},
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "小派老师",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "zh": "小明",
+    "customWake": "Hello Friend",
+    "language": "en",
+    "theme": "dark",
+    "motion": "reduce",
+    "camera": "HD Webcam",
+    "viewMode": "whole",
+    "viewTurn": "270",
+    "imageStyle": "mono",
+    "autoExposure": false,
+    "microphone": "USB",
+    "nickname": "同学",
+    "preferences": "先举例",
+    "voice": "tide",
+    "emotion": "轻快",
+    "rate": 1.3,
+    "volume": 35,
+    "speak": true,
+    "followUp": true,
+    "updateAutomatic": false,
+    "updateSource": "github",
+    "tutorProfiles": 2,
+    "configName": "我的",
+    "configs": [
+     {
+      "name": "我的",
+      "prompt": "只提问"
+     }
+    ],
+    "resolutions": {
+     "HD Webcam": "3840x2160",
+     "坏": "4k",
+     "数": 3
+    },
+    "wakeProfiles": [
+     {
+      "phrase": "Hello Friend",
+      "microphone": "USB",
+      "level": 2
+     },
+     {
+      "phrase": "x",
+      "microphone": "USB",
+      "level": 3
+     },
+     {
+      "phrase": "y",
+      "level": 1
+     },
+     "z"
+    ],
+    "apis": {
+     "chat": {
+      "url": "https://opencode.ai/inference/go",
+      "model": "m"
+     },
+     "asr": {
+      "url": "https://example.com/v1",
+      "model": "a",
+      "provider": "zhipu"
+     },
+     "tts": {
+      "url": "https://example.com/v1",
+      "model": "b",
+      "provider": "unknown"
+     }
+    }
+   },
+   "read": {
+    "zh": "小明",
+    "en": "Hey Pal",
+    "customWake": "Hello Friend",
+    "language": "en",
+    "theme": "dark",
+    "motion": "reduce",
+    "camera": "HD Webcam",
+    "viewMode": "whole",
+    "viewTurn": "270",
+    "imageStyle": "mono",
+    "autoExposure": false,
+    "microphone": "USB",
+    "nickname": "同学",
+    "configName": "我的",
+    "preferences": "先举例",
+    "voice": "tide",
+    "emotion": "轻快",
+    "rate": 1.3,
+    "volume": 35,
+    "speak": true,
+    "followUp": true,
+    "updateAutomatic": false,
+    "updateSource": "github",
+    "wakeProfiles": [
+     {
+      "phrase": "Hello Friend",
+      "microphone": "USB",
+      "level": 2
+     }
+    ],
+    "resolutions": {
+     "HD Webcam": "3840x2160"
+    },
+    "apis": {
+     "chat": {
+      "url": "https://opencode.ai/inference/go",
+      "model": "m"
+     },
+     "asr": {
+      "url": "https://example.com/v1",
+      "model": "a",
+      "provider": "zhipu"
+     },
+     "tts": {
+      "url": "https://example.com/v1",
+      "model": "b",
+      "provider": "compatible"
+     }
+    },
+    "configs": [
+     {
+      "name": "我的",
+      "prompt": "只提问"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "zh": 3,
+    "theme": null,
+    "rate": 9,
+    "volume": -4,
+    "speak": "yes",
+    "language": "fr",
+    "resolutions": "x",
+    "wakeProfiles": 1,
+    "configs": "x",
+    "nickname": ""
+   },
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "",
+    "configName": "小派老师",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1.6,
+    "volume": 0,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "persona": "同桌学伴",
+    "tone": "简洁直接",
+    "systemPrompt": "多用图。"
+   },
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "同桌学伴 · 简洁直接",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     },
+     {
+      "name": "同桌学伴 · 简洁直接",
+      "prompt": "标准提示。\n先问再讲。\n以同桌的口吻一起检查草稿，用学生自己的记号讨论一步。\n开头直接说出要点，省去铺垫，用最短的表述说明理由。\n多用图。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "persona": "自己的",
+    "profiles": {
+     "persona": {
+      "自己的": "像朋友",
+      "严谨教练": "改过"
+     },
+     "tone": {
+      "轻松活泼": "改过"
+     }
+    }
+   },
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "自己的 · 耐心温和",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     },
+     {
+      "name": "自己的 · 耐心温和",
+      "prompt": "标准提示。\n先问再讲。\n像朋友\n用温和短句，给学生留出思考的空间。"
+     },
+     {
+      "name": "严谨教练 · 耐心温和",
+      "prompt": "标准提示。\n先问再讲。\n改过\n用温和短句，给学生留出思考的空间。"
+     },
+     {
+      "name": "自己的 · 轻松活泼",
+      "prompt": "标准提示。\n先问再讲。\n像朋友\n改过"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "旧的标准提示。\n一次只讲一步。\r\n再慢一点。"
+     },
+     {
+      "name": "我的",
+      "prompt": "只提问"
+     },
+     {
+      "name": " ",
+      "prompt": "x"
+     },
+     {
+      "name": "空",
+      "prompt": " "
+     }
+    ],
+    "configName": "没有了"
+   },
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "我的",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "https://api.deepseek.com/v1/tools/tts",
+      "model": "",
+      "provider": "deepseek"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。\n再慢一点。"
+     },
+     {
+      "name": "我的",
+      "prompt": "只提问"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  },
+  {
+   "stored": {
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/v1"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/"
+     },
+     "tts": {
+      "url": "http://127.0.0.1:8000/v1",
+      "model": "t"
+     }
+    }
+   },
+   "read": {
+    "zh": "小派",
+    "en": "Hey Pal",
+    "customWake": "",
+    "language": "zh-CN",
+    "theme": "system",
+    "motion": "system",
+    "camera": "",
+    "viewMode": "page",
+    "viewTurn": "0",
+    "imageStyle": "original",
+    "autoExposure": true,
+    "microphone": "",
+    "nickname": "本地用户",
+    "configName": "小派老师",
+    "preferences": "",
+    "voice": "",
+    "emotion": "自然",
+    "rate": 1,
+    "volume": 80,
+    "speak": false,
+    "followUp": false,
+    "updateAutomatic": true,
+    "updateSource": "auto",
+    "wakeProfiles": [],
+    "resolutions": {},
+    "apis": {
+     "chat": {
+      "url": "https://api.deepseek.com/chat/completions",
+      "model": "deepseek-flash"
+     },
+     "asr": {
+      "url": "https://api.deepseek.com/v1/tools/asr",
+      "model": "",
+      "provider": "deepseek"
+     },
+     "tts": {
+      "url": "http://127.0.0.1:8000/v1",
+      "model": "t",
+      "provider": "compatible"
+     }
+    },
+    "configs": [
+     {
+      "name": "小派老师",
+      "prompt": "标准提示。\n先问再讲。"
+     },
+     {
+      "name": "英语老师",
+      "prompt": "用英语。"
+     }
+    ],
+    "tutorProfiles": 2
+   }
+  }
+ ]
+}

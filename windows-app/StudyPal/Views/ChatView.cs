@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using static StudyPal.Language;
 
@@ -120,7 +119,7 @@ public sealed partial class ChatView : UserControl
             if (state.Text != words)
             {
                 (state.Text, state.Foreground) = (words, Tutor.Pending ? Palette.Secondary : Palette.Wrong);
-                FrameworkElementAutomationPeer.CreatePeerForElement(state).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+                state.Announce();
             }
             wanted.Add(state);
         }
@@ -175,7 +174,7 @@ public sealed partial class ChatView : UserControl
         HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10, Margin = new(24, 0, 24, 0),
         Children =
         {
-            new Image { Source = new BitmapImage(new(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ink-loop.png"))) { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = 125 }, Width = 125, Height = 105 },
+            Pictures.Loop(125),
             new TextBlock { Text = Tr("今天想一起弄懂什么？"), FontSize = 32, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
             new TextBlock { Text = Tr("我是小派。直接问我，或打开摄像头，一起看纸上的题。"), FontSize = 15, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
         },

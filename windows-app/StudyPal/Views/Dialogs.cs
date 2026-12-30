@@ -12,11 +12,12 @@ static class Dialogs
 {
     private static Library Library => App.Library;
     private static ContentDialog? current;
-    public static bool Open => current is not null;
+    /// Something is above the window, so its shortcuts rest.
+    public static bool Open => current is not null || App.Dialog.Page is not null;
 
     private static async Task<ContentDialogResult> Show(ContentDialog dialog)
     {
-        if (Open) return ContentDialogResult.None;
+        if (current is not null) return ContentDialogResult.None;
         current = dialog;
         var root = (FrameworkElement)App.Window.Content;
         (dialog.XamlRoot, dialog.RequestedTheme) = (root.XamlRoot, root.RequestedTheme);
@@ -33,7 +34,7 @@ static class Dialogs
     public static Task Name(ChatSummary chat) => Name("重命名对话", Library.Title(chat), 80, name => Library.Rename(chat.Id, name));
 
     /// `save` returns what went wrong, or null.
-    private static async Task Name(string title, string initial, int limit, Func<string, Task<string?>> save)
+    private static async Task Name(string title, string initial, int limit, Func<string, Task<string?>> save, string done = "保存")
     {
         var name = new TextBox { Text = initial, MaxLength = limit };
         var problem = new TextBlock { Foreground = Palette.Wrong, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
@@ -42,7 +43,7 @@ static class Dialogs
         var dialog = new ContentDialog
         {
             Title = Tr(title), Content = new StackPanel { Spacing = 8, Width = 320, Children = { name, problem } },
-            PrimaryButtonText = Tr("保存"), CloseButtonText = Tr("取消"), DefaultButton = ContentDialogButton.Primary,
+            PrimaryButtonText = Tr(done), CloseButtonText = Tr("取消"), DefaultButton = ContentDialogButton.Primary,
         };
         dialog.Opened += (_, _) => name.SelectAll();
         dialog.PrimaryButtonClick += async (_, e) =>
@@ -110,7 +111,7 @@ static class Dialogs
     public static async Task<bool> Clean(CleanQuestion question)
     {
         // Another dialog may be open, such as the one that led here.
-        while (Open) await Task.Delay(100);
+        while (current is not null) await Task.Delay(100);
         var page = new StackPanel { Spacing = 12, Width = 400 };
         if (question.Note.Length > 0) page.Children.Add(Parts.Text(Tr(question.Note), ink: Palette.Wrong));
         page.Children.Add(Parts.Text(Tr(question.Bytes > 0 ? "会按下面的顺序删，腾出空间就停。" : "没有可以清理的旧文件。")));
@@ -128,134 +129,22 @@ static class Dialogs
         if (!question.Smaller && question.Needed) page.Children.Add(Parts.Text(Tr("不清理也不调大上限的话，就不能再添加附件。")));
         var dialog = new ContentDialog { Title = Tr(question.Smaller ? "新的上限放不下，要清理吗？" : question.Needed ? "空间满了，要清理吗？" : "清理旧文件？"), Content = page, CloseButtonText = Tr("以后再说") };
         if (question.Bytes > 0 && (question.Enough || !question.Smaller)) dialog.PrimaryButtonText = Tr("清理 {size}", ("size", Numbers.Bytes(question.Bytes)));
+        if (question.Bigger) dialog.SecondaryButtonText = Tr("调大上限");
+        var answer = await Show(dialog);
+        if (answer == ContentDialogResult.Secondary) _ = Settings(SettingsPage.Storage);
+        return answer == ContentDialogResult.Primary;
+    }
+
+    // Settings
+
+    public static Task Settings(SettingsPage page = SettingsPage.General) => App.Dialog.Open(page);
+    public static async Task<bool> Ask(Choice choice)
+    {
+        var dialog = new ContentDialog { Title = choice.Title, Content = Parts.Text(choice.Detail), CloseButtonText = choice.Cancel ?? choice.Ok };
+        if (choice.Cancel is not null) (dialog.PrimaryButtonText, dialog.DefaultButton) = (choice.Ok, choice.Danger ? ContentDialogButton.Close : ContentDialogButton.Primary);
         return await Show(dialog) == ContentDialogResult.Primary;
     }
-
-    // Settings. The other pages come with the next stage. These are what a conversation needs.
-
-    public static async Task Settings()
-    {
-        var settings = App.Settings;
-        var saved = new TextBlock { Text = Tr("已保存"), Foreground = Palette.Secondary, Opacity = 0, OpacityTransition = new() { Duration = TimeSpan.FromMilliseconds(250) } };
-        var fade = App.Window.DispatcherQueue.CreateTimer();
-        (fade.Interval, fade.IsRepeating) = (TimeSpan.FromSeconds(1.6), false);
-        fade.Tick += (_, _) => saved.Opacity = 0;
-        var dialog = new ContentDialog();
-        var page = new StackPanel { Spacing = 14, MinWidth = 360 };
-        Fill();
-        dialog.Content = new ScrollViewer { Content = page, Padding = new(0, 0, 16, 0), MaxHeight = 520 };
-        await Show(dialog);
-
-        // The language changes the dialog itself too.
-        void Fill()
-        {
-            (dialog.Title, dialog.CloseButtonText) = (Tr("设置"), Tr("关闭"));
-            saved.Text = Tr("已保存");
-            page.Children.Clear();
-            Choice("界面语言", settings.Language, [("zh-CN", "简体中文"), ("en", "English")], value => settings.Language = value);
-            Choice("外观", settings.Theme, [("system", Tr("跟随系统")), ("light", Tr("浅色")), ("dark", Tr("深色"))], value =>
-            {
-                settings.Theme = value;
-                dialog.RequestedTheme = ((FrameworkElement)App.Window.Content).RequestedTheme;
-            });
-            Service();
-            page.Children.Add(saved);
-        }
-        void Saved()
-        {
-            saved.Opacity = 1;
-            fade.Start();
-        }
-        void Service()
-        {
-            page.Children.Add(Parts.Text(Tr("对话模型"), 15, strong: true));
-            var api = settings.Api("chat");
-            var url = new TextBox { Header = Tr("请求地址（也可填写 Base URL）"), Text = api.Url, PlaceholderText = Preferences.Official };
-            var model = new TextBox { Header = Tr("模型名称"), Text = api.Model, PlaceholderText = Tr("服务的模型标识") };
-            var key = new PasswordBox { Header = "API Key", PlaceholderText = Tr("输入 API Key") };
-            var answer = Parts.Text("", 13, Palette.Secondary);
-            AutomationProperties.SetLiveSetting(answer, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-            var test = new Button { Content = Tr("测试连接") };
-            var speak = new ToggleSwitch { Header = Tr("朗读文字聊天回复"), IsOn = settings.Speak, OnContent = "", OffContent = "" };
-            speak.Toggled += (_, _) =>
-            {
-                settings.Speak = speak.IsOn;
-                Saved();
-            };
-            var typing = App.Window.DispatcherQueue.CreateTimer();
-            (typing.Interval, typing.IsRepeating) = (TimeSpan.FromSeconds(0.9), false);
-            var stored = "";
-            ShowKey();
-            url.TextChanged += (_, _) =>
-            {
-                if (url.Text.Trim() == settings.Api("chat").Url) return;
-                // A key belongs to its address.
-                (key.Password, stored) = ("", "");
-                typing.Start();
-            };
-            url.LostFocus += (_, _) => ShowKey();
-            model.TextChanged += (_, _) => typing.Start();
-            key.PasswordChanged += (_, _) => typing.Start();
-            typing.Tick += async (_, _) => await Save();
-            dialog.Closing += async (_, _) => await Save();
-            test.Click += async (_, _) =>
-            {
-                answer.Text = Tr("正在连接…");
-                if (await Save() is { } problem)
-                {
-                    answer.Text = problem;
-                    return;
-                }
-                try
-                {
-                    await App.Backend.CheckService(settings.Options(new Dictionary<string, string> { ["chat"] = key.Password.Trim() }), "chat");
-                    answer.Text = Tr("服务已响应，连接成功。");
-                }
-                catch (BackendException error) { answer.Text = UiError(error); }
-            };
-            foreach (var part in new UIElement[] { url, model, key }) page.Children.Add(part);
-            page.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { test, answer } });
-            page.Children.Add(speak);
-
-            async void ShowKey()
-            {
-                try { key.PlaceholderText = await App.Backend.ServiceKey("chat", url.Text.Trim(), reveal: false) is { Length: > 0 } dots ? dots : Tr("输入 API Key"); }
-                catch (BackendException) { /* It looks empty. */ }
-            }
-            async Task<string?> Save()
-            {
-                typing.Stop();
-                var (next, typed) = (new ServiceEndpoint(url.Text.Trim(), model.Text.Trim()), key.Password.Trim());
-                if (Preferences.Problem(next) is { } problem) return answer.Text = Tr(problem);
-                answer.Text = "";
-                try
-                {
-                    if (typed != stored) await App.Backend.SaveServiceKey("chat", next.Url, typed);
-                }
-                catch (BackendException error) { return answer.Text = UiError(error); }
-                var changed = typed != stored || next != settings.Api("chat");
-                stored = typed;
-                settings.SetApi("chat", next);
-                if (changed) Saved();
-                return null;
-            }
-        }
-        void Choice(string label, string value, (string Value, string Name)[] options, Action<string> choose)
-        {
-            var box = new ComboBox { Header = Tr(label), HorizontalAlignment = HorizontalAlignment.Stretch };
-            foreach (var (_, name) in options) box.Items.Add(name);
-            box.SelectedIndex = Array.FindIndex(options, option => option.Value == value);
-            box.SelectionChanged += (_, _) =>
-            {
-                if (box.SelectedIndex < 0) return;
-                var language = settings.Language;
-                choose(options[box.SelectedIndex].Value);
-                if (settings.Language != language) Fill();
-                Saved();
-            };
-            page.Children.Add(box);
-        }
-    }
+    public static Task NewProfile() => Name("新增辅导配置", "", 48, name => Task.FromResult(App.Dialog.AddProfile(name)), "确定");
 #if TOUR
     internal static ContentDialog? TourDialog => current;
 #endif
