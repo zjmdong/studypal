@@ -5,6 +5,12 @@ fn main() {
         .nth(2)
         .unwrap();
     println!("cargo:rustc-env=CARGO_MANIFEST_DIR={}", root.display());
+    #[cfg(target_os = "macos")]
+    media();
+}
+
+#[cfg(target_os = "macos")]
+fn media() {
     println!("cargo:rerun-if-changed=../../src/macos/media.m");
     cc::Build::new()
         .file("../../src/macos/media.m")

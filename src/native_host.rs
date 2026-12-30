@@ -1,4 +1,4 @@
-//! Root of the backend library for the native macOS app: the same modules as main.rs,
+//! Root of the backend library for the native apps: the same modules as main.rs,
 //! reached through four C functions instead of a WebView.
 #![allow(dead_code)]
 // The updater here uses the same HTTP client as everything else.
@@ -7,17 +7,18 @@ extern crate reqwest as updater_http;
 mod chat;
 mod cloud;
 mod conversations;
-#[path = "macos/credentials.rs"]
+#[cfg_attr(target_os = "macos", path = "macos/credentials.rs")]
 mod credentials;
 mod developer_panel;
 mod diagnostics;
 mod embedding;
 mod live_turn;
 mod models;
+#[cfg(target_os = "macos")]
 #[path = "macos/native.rs"]
 mod native;
 mod options;
-#[path = "macos/pdf.rs"]
+#[cfg_attr(target_os = "macos", path = "macos/pdf.rs")]
 mod pdf;
 mod scene_source;
 mod sensors;
@@ -100,11 +101,15 @@ fn updater_config() -> tauri_plugin_updater::Config {
 }
 
 /// Asks for the camera, the microphone and the saved keys, one after another.
+/// Windows has no such prompts.
 #[no_mangle]
 pub extern "C" fn studypal_ask_permissions() {
-    let _ = native::permission(true, true);
-    let _ = native::permission(false, true);
-    credentials::preload();
+    #[cfg(target_os = "macos")]
+    {
+        let _ = native::permission(true, true);
+        let _ = native::permission(false, true);
+        credentials::preload();
+    }
 }
 
 /// # Safety

@@ -94,6 +94,7 @@ impl<T> Deref for State<'_, T> {
 }
 
 pub struct Paths<'a>(&'a str);
+#[cfg(target_os = "macos")]
 impl Paths<'_> {
     fn home(&self, rest: &str) -> Result<PathBuf> {
         std::env::var_os("HOME")
@@ -115,6 +116,43 @@ impl Paths<'_> {
     }
     pub fn desktop_dir(&self) -> Result<PathBuf> {
         self.home("Desktop")
+    }
+}
+
+/// The same folders as Tauri.
+#[cfg(windows)]
+impl Paths<'_> {
+    fn known(&self, id: &windows_sys::core::GUID) -> Result<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
+        let mut text = std::ptr::null_mut();
+        // SAFETY: on success `text` is a NUL-terminated string. It is freed in either case.
+        unsafe {
+            let code = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut text);
+            let folder = (code == 0).then(|| {
+                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+                std::ffi::OsString::from_wide(std::slice::from_raw_parts(text, length)).into()
+            });
+            CoTaskMemFree(text.cast());
+            folder.ok_or_else(|| Error(format!("folder not found: {code:#x}")))
+        }
+    }
+    pub fn app_data_dir(&self) -> Result<PathBuf> {
+        let folder = self.known(&windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData)?;
+        Ok(folder.join(self.0))
+    }
+    pub fn app_local_data_dir(&self) -> Result<PathBuf> {
+        let folder = self.known(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)?;
+        Ok(folder.join(self.0))
+    }
+    pub fn app_log_dir(&self) -> Result<PathBuf> {
+        Ok(self.app_local_data_dir()?.join("logs"))
+    }
+    pub fn download_dir(&self) -> Result<PathBuf> {
+        self.known(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+    }
+    pub fn desktop_dir(&self) -> Result<PathBuf> {
+        self.known(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)
     }
 }
 

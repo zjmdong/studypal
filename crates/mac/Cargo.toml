@@ -2,7 +2,7 @@
 name = "studypal-mac"
 version = "0.3.2"
 edition = "2021"
-description = "The StudyPal backend as a library for the native macOS app"
+description = "The StudyPal backend as a library for the native apps"
 license = "Apache-2.0"
 publish = false
 
@@ -10,6 +10,7 @@ publish = false
 [lib]
 name = "studypal_mac"
 path = "../../src/native_host.rs"
+# The Windows app builds it with --crate-type cdylib.
 crate-type = ["staticlib"]
 
 [dependencies]
@@ -45,10 +46,17 @@ opencv = {version = "0.102", default-features = false, features = ["imgproc", "i
 ort = {version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+zune-jpeg = "0.5"
+windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT", "Win32_Media_DirectShow", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 
-[build-dependencies]
+[target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"

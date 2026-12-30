@@ -4980,6 +4980,7 @@ dependencies = [
  "serde_json",
  "studypal-host-macros",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5028,7 +5029,10 @@ dependencies = [
  "tokio-util",
  "uuid",
  "webrtc-vad",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
