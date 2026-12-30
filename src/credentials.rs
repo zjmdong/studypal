@@ -8,10 +8,16 @@ use windows_sys::Win32::{
     },
 };
 
+// Development builds of the native app set another name, so they never touch saved keys.
+const PREFIX: &str = match option_env!("STUDYPAL_KEYCHAIN") {
+    Some(name) => name,
+    None => "StudyPal",
+};
+
 fn name(service: &str, endpoint: &Endpoint) -> Result<String> {
     ensure!(matches!(service, "chat" | "asr" | "tts"), "未知服务");
     let origin = endpoint.base()?.origin().ascii_serialization();
-    Ok(format!("StudyPal/{service}/{origin}"))
+    Ok(format!("{PREFIX}/{service}/{origin}"))
 }
 
 fn target(name: &str) -> Vec<u16> {
