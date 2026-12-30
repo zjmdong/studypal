@@ -4,7 +4,7 @@ The native interface: WinUI 3 and C#, compiled ahead of time, without a web view
 
 ## Building
 
-You need Visual Studio 2026 with the workloads *WinUI application development*, *.NET desktop development* and *Desktop development with C++*, plus Rust. Run `setup.ps1` in the repository once; it fetches the models and libraries.
+You need Visual Studio 2026 with the workloads *WinUI application development*, *.NET desktop development* and *Desktop development with C++*, plus Rust. Run `setup.ps1` in the repository once; it fetches the models and libraries. A release build also needs Python 3, and builds OpenCV once more the first time (`opencv.ps1`, a few minutes).
 
 Open `StudyPal.sln`, choose `x64` and press F5. Or use the script:
 

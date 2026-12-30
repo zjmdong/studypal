@@ -31,8 +31,10 @@
   <ItemGroup>
     <Content Include="Assets\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(Repo)icons\icon.ico" Link="Assets\studypal.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(Native)studypal_mac.dll;$(RichText)studypal_richtext.dll;$(Native)opencv_world4120.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll"
+    <Content Include="$(Native)studypal_mac.dll;$(RichText)studypal_richtext.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll"
              Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Release builds carry the parts of it that they use inside the backend. -->
+    <Content Include="$(Native)opencv_world4120.dll" Condition="'$(Configuration)' != 'Release'" Link="opencv_world4120.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Visual Studio builds the Rust parts through the same script. Cargo decides what is out of date. -->
