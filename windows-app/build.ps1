@@ -1,0 +1,153 @@
+# Builds the native Windows app. Run setup.ps1 of the repository once before, for the models and libraries.
+#   build.ps1 [debug]          build the app for development and print its path
+#   build.ps1 run              the same, and start it
+#   build.ps1 release          the compiled program with everything beside it
+#   build.ps1 test             tests of the interface, of the formula library and of the texts
+#   build.ps1 tour <folder>    walk through the app on throwaway data and save pictures of it;
+#                              with -Configuration Release through the compiled one
+#   build.ps1 package <folder> release build as a zip file in that folder
+#   build.ps1 strings          take over the texts of the Mac app
+#   build.ps1 clean            delete what this script and Visual Studio built here
+# Visual Studio calls "rust" itself while it builds the solution.
+# -Official builds with the name, the data and the credentials of the released app.
+[CmdletBinding()]
+param(
+    [ValidateSet('debug','run','release','test','tour','package','strings','clean','rust')][string]$Command = 'debug',
+    [string]$Folder,
+    [string]$Configuration,
+    [switch]$Official
+)
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$root = Split-Path $here
+$native = "$root\local-data\native-build"
+$models = "$root\local-data\models"
+$sherpa = "$native\sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib\lib"
+$opencv = "$native\sdk-small"
+$framework = 'net10.0-windows10.0.26100.0'
+$installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+
+function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments[0]) failed ($LASTEXITCODE)" }
+}
+function Get-VisualStudio { & "$installer\vswhere.exe" -latest -prerelease -products '*' -property installationPath }
+
+function Build-Rust([string]$Kind) {
+    foreach ($file in "$opencv\x64\vc17\bin\opencv_world4120.dll","$sherpa\sherpa-onnx-c-api.lib","$models\studypal_page_v1.onnx") {
+        if (!(Test-Path -LiteralPath $file)) { throw "Missing $file. Run setup.ps1 of the repository first." }
+    }
+    $env:SHERPA_ONNX_LIB_DIR = $sherpa
+    $env:OPENCV_INCLUDE_PATHS = "$opencv\include"
+    $env:OPENCV_LINK_PATHS = "$opencv\x64\vc17\lib"
+    $env:OPENCV_LINK_LIBS = 'opencv_world4120'
+    if (!$env:LIBCLANG_PATH) {
+        $env:LIBCLANG_PATH = @("$native\llvm20\bin","$env:ProgramFiles\LLVM\bin","$(Get-VisualStudio)\VC\Tools\Llvm\x64\bin") |
+            Where-Object { Test-Path -LiteralPath "$_\libclang.dll" } | Select-Object -First 1
+        if (!$env:LIBCLANG_PATH) { throw 'libclang.dll not found. Install LLVM, or set LIBCLANG_PATH.' }
+    }
+    if ($env:PATH -notlike "$env:LIBCLANG_PATH;*") { $env:PATH = "$env:LIBCLANG_PATH;$opencv\x64\vc17\bin;$env:PATH" }
+    # Credentials of a development build stay apart from those of the released app.
+    if ($Official) { Remove-Item Env:STUDYPAL_KEYCHAIN -ErrorAction Ignore } else { $env:STUDYPAL_KEYCHAIN = 'StudyPal Development' }
+    $release = @(if ($Kind -eq 'release') { '--release' })
+    Push-Location -LiteralPath $root
+    try {
+        Invoke-Tool cargo (@('rustc','--locked','-p','studypal-mac','--lib','--crate-type','cdylib') + $release)
+        Invoke-Tool cargo (@('build','--locked','--manifest-path',"$here\richtext\Cargo.toml") + $release)
+    } finally { Pop-Location }
+    foreach ($file in "$opencv\x64\vc17\bin\opencv_world4120.dll","$sherpa\onnxruntime.dll","$sherpa\sherpa-onnx-c-api.dll") {
+        $copy = "$root\target\$Kind\$(Split-Path $file -Leaf)"
+        # A running app keeps the libraries open. They hardly ever change.
+        if (!(Test-Path -LiteralPath $copy) -or (Get-Item -LiteralPath $copy).Length -ne (Get-Item -LiteralPath $file).Length) { Copy-Item -Force -LiteralPath $file -Destination $copy }
+    }
+}
+function Build-Debug {
+    Invoke-Tool dotnet @('build',"$here\StudyPal\StudyPal.csproj",'-c','Debug','-p:Platform=x64','-v','q','-nologo')
+    "$here\StudyPal\bin\x64\Debug\$framework\win-x64\studypal.exe"
+}
+function Build-Release([switch]$Tour) {
+    $out = "$here\out\$(if ($Tour) { 'Tour' } else { 'StudyPal' })"
+    if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
+    Build-Rust release
+    # The native linker is looked up with vswhere.
+    $env:PATH += ";$installer"
+    $options = @(if ($Tour) { '-p:StudyPalTour=true' } elseif ($Official) { '-p:StudyPalOfficial=true' })
+    Invoke-Tool dotnet (@('publish',"$here\StudyPal\StudyPal.csproj",'-c','Release','-p:Platform=x64','-p:SkipRust=true','-o',$out,'-v','q','-nologo') + $options)
+    Get-ChildItem -LiteralPath $out -Filter '*.pdb' | Remove-Item
+    # Parts of the interface package that only a web view, a map or a designer would use, or that only compilers read.
+    foreach ($name in '*.winmd','*WebView2*','Microsoft.UI.Designer.dll','Microsoft.WindowsAppRuntime.Bootstrap.dll','Microsoft.UI.Xaml\Assets\map.html') { Remove-Item -Force -Path "$out\$name" }
+    $crt = Get-ChildItem "$(Get-VisualStudio)\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+    foreach ($file in 'msvcp140','vcruntime140','vcruntime140_1','concrt140') { Copy-Item -Force -LiteralPath "$($crt.FullName)\$file.dll" -Destination $out }
+    $kws = 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20'
+    New-Item -ItemType Directory -Force "$out\models\$kws" | Out-Null
+    foreach ($file in 'studypal_page_v1','pp_lcnet_x1_0_doc_ori','handpose_estimation_mediapipe_2023feb','palm_detection_mediapipe_2023feb') {
+        Copy-Item -LiteralPath "$models\$file.onnx" -Destination "$out\models"
+    }
+    foreach ($file in @('en.phone','tokens.txt') + @('encoder','decoder','joiner' | ForEach-Object { "$_-epoch-13-avg-2-chunk-8-left-64.onnx" })) {
+        Copy-Item -LiteralPath "$models\$kws\$file" -Destination "$out\models\$kws"
+    }
+    Copy-Item -Recurse -LiteralPath "$root\licenses" -Destination $out
+    foreach ($file in 'studypal.pri','App.xbf','Views\MainWindow.xbf','Views\SidebarView.xbf','studypal_mac.dll','studypal_richtext.dll','onnxruntime.dll') {
+        if (!(Test-Path -LiteralPath "$out\$file")) { throw "The build lacks $file" }
+    }
+    "$out\studypal.exe"
+}
+
+switch ($Command) {
+    'rust' { Build-Rust $(if ($Configuration -eq 'Release') { 'release' } else { 'debug' }) }
+    'debug' { Build-Debug }
+    'run' {
+        $app = Build-Debug | Select-Object -Last 1
+        Start-Process $app
+    }
+    'release' { Build-Release }
+    'test' {
+        Build-Rust debug
+        # No test may find a real credential.
+        Remove-Item Env:DEEPSEEK_API_KEY -ErrorAction Ignore
+        Invoke-Tool cargo @('test','--locked','--manifest-path',"$here\richtext\Cargo.toml")
+        Invoke-Tool dotnet @('test',"$here\Tests\StudyPal.Tests.csproj",'-nologo')
+    }
+    'tour' {
+        if (!$Folder) { throw 'Name a folder for the pictures.' }
+        New-Item -ItemType Directory -Force $Folder | Out-Null
+        if ($Configuration -eq 'Release') {
+            $app = Build-Release -Tour | Select-Object -Last 1
+            $data = "$env:APPDATA\com.studypal.tour"
+            if (Test-Path -LiteralPath $data) { Remove-Item -Recurse -Force -LiteralPath $data }
+        } else {
+            $app = Build-Debug | Select-Object -Last 1
+            $data = Join-Path ([IO.Path]::GetTempPath()) "studypal-tour-$([Guid]::NewGuid())"
+            New-Item -ItemType Directory $data | Out-Null
+        }
+        Remove-Item Env:DEEPSEEK_API_KEY -ErrorAction Ignore
+        ($env:STUDYPAL_TOUR, $env:STUDYPAL_TEST_DATA_DIR) = ((Resolve-Path $Folder).Path, $data)
+        try {
+            $run = Start-Process $app -PassThru
+            $null = $run.Handle
+            if (!$run.WaitForExit(120000)) { $run.Kill(); throw 'The tour did not end.' }
+            $run.WaitForExit()
+            Get-Content -Encoding UTF8 -LiteralPath "$env:STUDYPAL_TOUR\tour.txt"
+            if ($run.ExitCode) { throw "The tour failed ($($run.ExitCode))" }
+        } finally {
+            Remove-Item Env:STUDYPAL_TOUR,Env:STUDYPAL_TEST_DATA_DIR
+            Remove-Item -Recurse -Force -ErrorAction Ignore -LiteralPath $data
+        }
+    }
+    'package' {
+        if (!$Folder) { throw 'Name a folder for the package.' }
+        New-Item -ItemType Directory -Force $Folder | Out-Null
+        $app = Build-Release | Select-Object -Last 1
+        $version = ([xml](Get-Content -LiteralPath "$here\Directory.Build.props")).Project.PropertyGroup.Version
+        $zip = Join-Path (Resolve-Path $Folder).Path "StudyPal_$("$version".Trim())_windows_x64$(if (!$Official) { '_dev' }).zip"
+        if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+        Compress-Archive -Path (Split-Path $app) -DestinationPath $zip
+        $zip
+    }
+    'strings' { Invoke-Tool dotnet @('run',"$here\strings.cs","$root\macos-app\StudyPal\Localizable.xcstrings","$here\Core\Strings\en.json") }
+    'clean' {
+        foreach ($name in 'StudyPal\bin','StudyPal\obj','Core\bin','Core\obj','Tests\bin','Tests\obj','richtext\target','out','.vs') {
+            if (Test-Path -LiteralPath "$here\$name") { Remove-Item -Recurse -Force -LiteralPath "$here\$name" }
+        }
+    }
+}

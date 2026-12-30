@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>StudyPal</RootNamespace>
+    <AssemblyName>studypal</AssemblyName>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWinUI>true</UseWinUI>
+    <!-- An ordinary program with everything it needs beside it: no store package, no runtime to install. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- Program.cs loads the interface itself, so the capture process never touches it. -->
+    <WindowsAppSdkUndockedRegFreeWinRTInitialize>false</WindowsAppSdkUndockedRegFreeWinRTInitialize>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>$(Repo)icons\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only the interface. The full Windows App SDK brings an onnxruntime.dll of its own. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <ProjectReference Include="..\Core\StudyPal.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(Repo)icons\icon.ico" Link="Assets\studypal.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(Native)studypal_mac.dll;$(RichText)studypal_richtext.dll;$(Native)opencv_world4120.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Visual Studio builds the Rust parts through the same script. Cargo decides what is out of date. -->
+  <Target Name="BuildRust" BeforeTargets="BeforeBuild;AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipRust)' != 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\build.ps1&quot; rust -Configuration $(Configuration)" StandardOutputImportance="high" />
+  </Target>
+
+  <!-- The compiled pages and their index belong to the program, but publishing leaves them out. -->
+  <Target Name="PublishPages" BeforeTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_StudyPalPage Include="$(OutDir)**\*.xbf;$(OutDir)$(AssemblyName).pri" />
+      <ResolvedFileToPublish Include="@(_StudyPalPage)" RelativePath="%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

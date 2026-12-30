@@ -1,0 +1,114 @@
+<UserControl
+    x:Class="StudyPal.SidebarView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:StudyPal">
+    <UserControl.Resources>
+        <local:LineStyles x:Key="LineStyles">
+            <local:LineStyles.Line>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="10,0,6,0" />
+                    <Setter Property="MinHeight" Value="36" />
+                </Style>
+            </local:LineStyles.Line>
+            <local:LineStyles.Note>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="IsTabStop" Value="False" />
+                    <Setter Property="AllowFocusOnInteraction" Value="False" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="MinHeight" Value="36" />
+                    <Setter Property="Padding" Value="14,0,10,0" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListViewItem">
+                                <ContentPresenter Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </local:LineStyles.Note>
+        </local:LineStyles>
+        <DataTemplate x:Key="LineTemplate" x:DataType="local:SidebarLine">
+            <Grid MinHeight="36" Background="Transparent" Opacity="{x:Bind Opacity, Mode=OneWay}" Padding="{x:Bind Inset, Mode=OneWay}"
+                  PointerEntered="LineEntered" PointerExited="LineLeft" PointerCanceled="LineLeft" PointerCaptureLost="LineLeft">
+                <Grid.OpacityTransition>
+                    <ScalarTransition />
+                </Grid.OpacityTransition>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon FontSize="10" Width="12" Margin="0,0,8,0" Glyph="{x:Bind Chevron, Mode=OneWay}" Visibility="{x:Bind ShowsChevron, Mode=OneWay}" Foreground="{StaticResource StudySecondary}" />
+                <FontIcon Grid.Column="1" FontSize="16" Margin="0,0,8,0" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind ShowsGlyph, Mode=OneWay}" />
+                <Grid Grid.Column="2" ColumnSpacing="8" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="{x:Bind NameWidth, Mode=OneWay}" MaxWidth="{x:Bind NameLimit, Mode=OneWay}" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind Text, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}" FontSize="{x:Bind Size, Mode=OneWay}" FontWeight="{x:Bind Weight, Mode=OneWay}"
+                               Foreground="{x:Bind Ink, Mode=OneWay}" TextWrapping="{x:Bind Wrapping, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind ShowsCount, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" />
+                </Grid>
+                <Grid Grid.Column="3" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind ShowsDay, Mode=OneWay}" FontSize="12" MaxWidth="100" TextTrimming="CharacterEllipsis" Margin="0,0,4,0" Foreground="{StaticResource StudySecondary}" />
+                    <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsMenu, Mode=OneWay}" Width="28" Height="28" Click="OpenMenu"
+                            AutomationProperties.Name="{x:Bind MenuText, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind MenuText, Mode=OneWay}">
+                        <FontIcon Glyph="&#xE712;" FontSize="16" Foreground="{StaticResource StudyInk}" />
+                    </Button>
+                    <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsAdd, Mode=OneWay}" Width="28" Height="28" Click="AddProject"
+                            AutomationProperties.Name="{x:Bind AddText, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind AddText, Mode=OneWay}">
+                        <FontIcon Glyph="&#xE710;" FontSize="14" Foreground="{StaticResource StudyInk}" />
+                    </Button>
+                    <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsRestore, Mode=OneWay}" Height="28" Padding="8,0" Content="{x:Bind RestoreText, Mode=OneWay}"
+                            Foreground="{StaticResource StudyBrand}" Click="Restore" />
+                </Grid>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Padding="4,4,4,8" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Button x:Name="NewChat" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Height="36" Margin="4,0" Padding="10,0" Click="StartChat">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <FontIcon Glyph="&#xE70F;" FontSize="16" />
+                <TextBlock x:Name="NewChatText" />
+            </StackPanel>
+        </Button>
+        <AutoSuggestBox x:Name="Query" Grid.Row="1" Margin="4,2,4,4" QueryIcon="Find" TextChanged="QueryChanged" />
+        <Grid x:Name="Middle" Grid.Row="2">
+            <ListView x:Name="List" SelectionMode="Single" SingleSelectionFollowsFocus="False" IsItemClickEnabled="True" CanDragItems="True" CanReorderItems="False"
+                      ItemTemplate="{StaticResource LineTemplate}" ItemContainerStyleSelector="{StaticResource LineStyles}" ItemClick="Clicked" SelectionChanged="Selected"
+                      ContextRequested="ContextWanted" KeyDown="KeyPressed" DragItemsStarting="DragStarts" DragItemsCompleted="DragEnds" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            <!-- Lies over the list only while a chat is dragged. Whatever the list redraws, this stays, so nothing flickers. -->
+            <Canvas x:Name="Layer" Background="Transparent" Visibility="Collapsed" AllowDrop="True" DragEnter="DragMoves" DragOver="DragMoves" DragLeave="DragLeaves" Drop="Dropped">
+                <Border x:Name="Light" CornerRadius="6" BorderThickness="2" Opacity="0" IsHitTestVisible="False">
+                    <Border.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.14" />
+                    </Border.OpacityTransition>
+                </Border>
+            </Canvas>
+        </Grid>
+        <Button x:Name="Profile" Grid.Row="3" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Height="44" Margin="4,0" Padding="6,0,10,0" Click="OpenSettings">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Width="30" Height="30" CornerRadius="15" Background="{StaticResource StudyHalo}">
+                    <TextBlock x:Name="Initial" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource StudyBrand}" />
+                </Border>
+                <TextBlock x:Name="Nickname" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <FontIcon Grid.Column="2" Glyph="&#xE713;" FontSize="16" />
+            </Grid>
+        </Button>
+    </Grid>
+</UserControl>

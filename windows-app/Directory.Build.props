@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <Version>0.3.2</Version>
+    <Company>StudyPal</Company>
+    <Product>StudyPal</Product>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
+    <Repo>$(MSBuildThisFileDirectory)..\</Repo>
+    <!-- The version of the backend's own crates: debug or release. -->
+    <Native>$(Repo)target\debug\</Native>
+    <Native Condition="'$(Configuration)' == 'Release'">$(Repo)target\release\</Native>
+    <RichText>$(MSBuildThisFileDirectory)richtext\target\debug\</RichText>
+    <RichText Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)richtext\target\release\</RichText>
+    <DefineConstants Condition="'$(StudyPalOfficial)' == 'true'">$(DefineConstants);STUDYPAL_OFFICIAL</DefineConstants>
+    <!-- The tour is part of development builds, and of a compiled one made only for it. -->
+    <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(StudyPalTour)' == 'true'">$(DefineConstants);TOUR</DefineConstants>
+  </PropertyGroup>
+</Project>

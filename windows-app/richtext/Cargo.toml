@@ -1,0 +1,32 @@
+[package]
+name = "studypal-richtext"
+version = "0.3.2"
+edition = "2021"
+description = "Markdown and formulas for the Windows interface of StudyPal"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "studypal_richtext"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ratex-parser = "=0.1.16"
+ratex-layout = "=0.1.16"
+ratex-types = "=0.1.16"
+ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
+serde_json = "1"
+roxmltree = "0.21"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+
+[profile.dev]
+# Drawing formulas without optimization is slow enough to notice.
+opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Apart from the workspace of the backend, whose lock file stays as it is.
+[workspace]

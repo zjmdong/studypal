@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything without a window: the backend, the state and their rules. Tests need nothing more. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>StudyPal</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StudyPal.Tests" />
+    <EmbeddedResource Include="Strings/*.json" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

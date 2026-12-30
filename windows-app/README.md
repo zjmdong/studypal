@@ -1,0 +1,31 @@
+# StudyPal for Windows
+
+The native interface: WinUI 3 and C#, compiled ahead of time, without a web view. The backend is the same Rust code as on the Mac, called through the C functions in `src/native_host.rs`.
+
+## Building
+
+You need Visual Studio 2026 with the workloads *WinUI application development*, *.NET desktop development* and *Desktop development with C++*, plus Rust. Run `setup.ps1` in the repository once; it fetches the models and libraries.
+
+Open `StudyPal.sln`, choose `x64` and press F5. Or use the script:
+
+| Command | Result |
+| --- | --- |
+| `build.ps1 run` | builds and starts the development app |
+| `build.ps1 test` | all tests of the interface |
+| `build.ps1 tour <folder>` | walks through the app on throwaway data and saves pictures; with `-Configuration Release` through the compiled one, where some casts fail that work in a debug build |
+| `build.ps1 release` | the compiled app in `out\StudyPal` |
+| `build.ps1 package <folder>` | the same as a zip file |
+| `build.ps1 clean` | deletes everything built here |
+
+A development build is called `com.studypal.windows`. Its data (`%APPDATA%\com.studypal.windows`) and its credential entries (`StudyPal Development`) are its own, and it does not look for updates. `-Official` builds with the identity of the released app.
+
+## Parts
+
+- `Core`: everything without a window. Commands and events of the backend, conversations and projects, settings, texts.
+- `StudyPal`: the app. `Views/RichTextView.cs` shows Markdown and formulas.
+- `richtext`: a small Rust library that reads Markdown and lays out formulas.
+- `Tests`: tests of `Core`, some with the real backend on a folder of its own.
+
+## Texts
+
+The code uses the Chinese text as the key: `Tr("新对话")`. `Core/Strings/en.json` is made from the Mac app's catalogue with `build.ps1 strings`; texts that only this app has go into `en.windows.json`. A test fails when one is missing.
