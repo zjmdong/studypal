@@ -33,7 +33,9 @@ fn save(temp: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf> {
         }
     }
     let folder = tempfile::Builder::new().prefix(FOLDER).tempdir_in(temp)?;
-    let file = folder.path().join(format!("StudyPal_{version}_x64-setup.exe"));
+    let file = folder
+        .path()
+        .join(format!("StudyPal_{version}_x64-setup.exe"));
     std::fs::write(&file, bytes)?;
     // The installer runs from there after this program has ended.
     let _ = folder.keep();
