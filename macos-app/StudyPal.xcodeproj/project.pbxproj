@@ -258,7 +258,9 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEPLOYMENT_POSTPROCESSING = YES;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
@@ -284,14 +286,21 @@
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (
-					"$(STUDYPAL_NATIVE)/opencv-arm64/lib",
+					"$(STUDYPAL_NATIVE)/opencv-arm64-static/lib",
+					"$(STUDYPAL_NATIVE)/opencv-arm64-static/lib/opencv4/3rdparty",
 					"$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib",
 				);
 				OTHER_LDFLAGS = (
 					"$(STUDYPAL_BUILD_CACHE)/cargo/debug/libstudypal_mac.a",
 					"-lsherpa-onnx-c-api",
 					"-lonnxruntime",
-					"-lopencv_world",
+					"-lopencv_videoio",
+					"-lopencv_imgcodecs",
+					"-lopencv_imgproc",
+					"-lopencv_core",
+					"-llibjpeg-turbo",
+					"-ltegra_hal",
+					"-lzlib",
 					"-lc++",
 					"-liconv",
 					"-framework",
@@ -335,14 +344,21 @@
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				LIBRARY_SEARCH_PATHS = (
-					"$(STUDYPAL_NATIVE)/opencv-arm64/lib",
+					"$(STUDYPAL_NATIVE)/opencv-arm64-static/lib",
+					"$(STUDYPAL_NATIVE)/opencv-arm64-static/lib/opencv4/3rdparty",
 					"$(STUDYPAL_NATIVE)/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib",
 				);
 				OTHER_LDFLAGS = (
-					"$(STUDYPAL_BUILD_CACHE)/cargo/release/libstudypal_mac.a",
+					"$(STUDYPAL_BUILD_CACHE)/cargo/native/libstudypal_mac.a",
 					"-lsherpa-onnx-c-api",
 					"-lonnxruntime",
-					"-lopencv_world",
+					"-lopencv_videoio",
+					"-lopencv_imgcodecs",
+					"-lopencv_imgproc",
+					"-lopencv_core",
+					"-llibjpeg-turbo",
+					"-ltegra_hal",
+					"-lzlib",
 					"-lc++",
 					"-liconv",
 					"-framework",

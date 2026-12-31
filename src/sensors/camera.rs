@@ -580,19 +580,13 @@ fn capture(
             let show = side > 0 && now >= next_preview;
             if show {
                 next_preview = (next_preview + PREVIEW_PERIOD).max(now - PREVIEW_PERIOD);
-                imgproc::resize(
-                    &frame,
-                    &mut canvas,
-                    Size::default(),
-                    s,
-                    s,
-                    // Plain interpolation skips pixels when it shrinks, which breaks up thin strokes.
-                    if side > PREVIEW_SIDE {
-                        imgproc::INTER_AREA
-                    } else {
-                        imgproc::INTER_LINEAR
-                    },
-                )?;
+                let size = vision::scaled(&frame, s);
+                // Plain interpolation skips pixels when it shrinks, which breaks up thin strokes.
+                if side > PREVIEW_SIDE {
+                    canvas = vision::shrink(&frame, size)?;
+                } else {
+                    imgproc::resize(&frame, &mut canvas, size, 0., 0., imgproc::INTER_LINEAR)?;
+                }
             }
             *latest.0.lock().unwrap() = Some((now, frame));
             latest.1.notify_one();

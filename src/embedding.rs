@@ -7,6 +7,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use studypal_harness::embedding::{normalize, Embedder, Input, Vector, DIM};
 use tauri::{Emitter, Manager};
@@ -63,17 +64,77 @@ fn verified(path: &Path, size: u64, hash: &str) -> Result<bool> {
 }
 async fn install(dir: PathBuf, progress: impl Fn(u64) + Send + Sync) -> Result<LocalModel> {
     download::fetch(&dir, progress).await?;
-    tokio::task::spawn_blocking(move || LocalModel::open(&dir)).await?
+    Ok(LocalModel::new(dir))
 }
 
+/// How long the model stays in memory after its last use.
+const KEEP: Duration = Duration::from_secs(120);
+
+/// Takes several hundred megabytes while it is loaded, so that happens at its first use
+/// and is undone when nobody needs it for a while.
 pub struct LocalModel {
+    dir: PathBuf,
+    loaded: Arc<Mutex<Option<Loaded>>>,
+}
+struct Loaded {
     tokenizer: Tokenizer,
-    session: Mutex<Session>,
+    session: Session,
+    used: Instant,
 }
 impl LocalModel {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            loaded: Default::default(),
+        }
+    }
+    /// Frees the model `KEEP` after its last use.
+    fn watch(&self) -> Result<()> {
+        let loaded = Arc::downgrade(&self.loaded);
+        std::thread::Builder::new()
+            .name("memory model".into())
+            .spawn(move || {
+                let mut wait = KEEP;
+                loop {
+                    std::thread::sleep(wait);
+                    let Some(loaded) = loaded.upgrade() else {
+                        return;
+                    };
+                    let mut slot = loaded.lock().unwrap_or_else(|p| p.into_inner());
+                    let Some(model) = slot.as_ref() else {
+                        return;
+                    };
+                    wait = KEEP.saturating_sub(model.used.elapsed());
+                    if wait.is_zero() {
+                        *slot = None;
+                        #[cfg(target_os = "macos")]
+                        crate::native::return_memory();
+                        return;
+                    }
+                }
+            })?;
+        Ok(())
+    }
+}
+impl Loaded {
     fn open(dir: &Path) -> Result<Self> {
         #[cfg(target_os = "macos")]
         crate::native::init_ort()?;
+        let (tokenizer, session) = std::thread::scope(|s| {
+            let tokenizer = s.spawn(|| Self::tokenizer(dir));
+            let session = Self::session(dir);
+            (tokenizer.join(), session)
+        });
+        let tokenizer = tokenizer.map_err(|_| anyhow!("tokenizer unavailable"))??;
+        #[cfg(target_os = "macos")]
+        crate::native::return_memory();
+        Ok(Self {
+            tokenizer,
+            session: session?,
+            used: Instant::now(),
+        })
+    }
+    fn tokenizer(dir: &Path) -> Result<Tokenizer> {
         let mut tokenizer =
             Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| anyhow!(e))?;
         tokenizer
@@ -82,14 +143,13 @@ impl LocalModel {
                 ..Default::default()
             }))
             .map_err(|e| anyhow!(e))?;
-        let session = Session::builder()?
+        Ok(tokenizer)
+    }
+    fn session(dir: &Path) -> Result<Session> {
+        Ok(Session::builder()?
             .with_intra_threads(2)?
             .with_intra_op_spinning(false)?
-            .commit_from_file(dir.join("model_quantized.onnx"))?;
-        Ok(Self {
-            tokenizer,
-            session: Mutex::new(session),
-        })
+            .commit_from_file(dir.join("model_quantized.onnx"))?)
     }
 }
 impl Embedder for LocalModel {
@@ -98,16 +158,27 @@ impl Embedder for LocalModel {
     }
     fn encode(&self, kind: Input, text: &str) -> Result<Vector> {
         let input = kind.prefixed(text);
-        let tokens = self.tokenizer.encode(input, true).map_err(|e| anyhow!(e))?;
+        let mut slot = self
+            .loaded
+            .lock()
+            .map_err(|_| anyhow!("model unavailable"))?;
+        if slot.is_none() {
+            let model = Loaded::open(&self.dir)?;
+            self.watch()?;
+            *slot = Some(model);
+        }
+        let model = slot.as_mut().unwrap();
+        model.used = Instant::now();
+        let tokens = model
+            .tokenizer
+            .encode(input, true)
+            .map_err(|e| anyhow!(e))?;
         let ids: Vec<i64> = tokens.get_ids().iter().map(|&v| i64::from(v)).collect();
         let shape = [1, ids.len()];
         // One sequence per call, so there is no padding to exclude from mean pooling.
         let mask = vec![1_i64; ids.len()];
         let types = vec![0_i64; ids.len()];
-        let mut session = self
-            .session
-            .lock()
-            .map_err(|_| anyhow!("model unavailable"))?;
+        let session = &mut model.session;
         let mut inputs = vec![];
         for entry in &session.inputs {
             let data = match entry.name.as_str() {
@@ -293,6 +364,19 @@ mod tests {
         assert!(!verified(f.path(), 123, FILES[1].2).unwrap());
     }
 
+    #[test]
+    #[ignore = "requires the pinned local E5 files and two minutes"]
+    fn leaves_memory_when_idle() {
+        let dir = PathBuf::from(std::env::var_os("STUDYPAL_E5_FIXTURE").unwrap());
+        let model = LocalModel::new(dir);
+        assert!(model.loaded.lock().unwrap().is_none());
+        let before = model.encode(Input::Query, "判别式").unwrap();
+        assert!(model.loaded.lock().unwrap().is_some());
+        std::thread::sleep(KEEP + Duration::from_secs(2));
+        assert!(model.loaded.lock().unwrap().is_none());
+        assert_eq!(before, model.encode(Input::Query, "判别式").unwrap());
+    }
+
     #[tokio::test]
     #[ignore = "requires the pinned local E5 files"]
     async fn chinese_recall() {
@@ -301,6 +385,12 @@ mod tests {
             assert!(verified(&dir.join(remote.rsplit('/').next().unwrap()), size, hash).unwrap());
         }
         let model = install(dir, |_| {}).await.unwrap();
+        let start = Instant::now();
+        model.encode(Input::Query, "预热").unwrap();
+        println!("first use: {:?}", start.elapsed());
+        let start = Instant::now();
+        model.encode(Input::Query, "再来一次").unwrap();
+        println!("later use: {:?}", start.elapsed());
         let cases = [
             ("一元二次方程如何求根", "解二次方程时我总忘记判别式"),
             ("怎样分解多项式", "因式分解先提公因式再套公式"),

@@ -27,17 +27,49 @@ pub fn dot(a: Point2f, b: Point2f) -> f32 {
 fn cross(a: Point2f, b: Point2f) -> f32 {
     a.x * b.y - a.y * b.x
 }
+/// Shrinks by averaging. OpenCV halves a picture many times faster than it handles any other
+/// ratio, so a large one is halved first, for as long as that leaves the result as it was.
+pub fn shrink(image: &Mat, size: Size) -> Result<Mat> {
+    let mut out = Mat::default();
+    let area = |from: &Mat, to: &mut Mat, size: Size| {
+        imgproc::resize(from, to, size, 0., 0., imgproc::INTER_AREA)
+    };
+    let halves = |m: &Mat| {
+        m.cols() % 2 == 0
+            && m.rows() % 2 == 0
+            && m.cols() >= 6 * size.width
+            && m.rows() >= 6 * size.height
+    };
+    if !halves(image) {
+        area(image, &mut out, size)?;
+        return Ok(out);
+    }
+    let mut half = Mat::default();
+    area(
+        image,
+        &mut half,
+        Size::new(image.cols() / 2, image.rows() / 2),
+    )?;
+    while halves(&half) {
+        let mut next = Mat::default();
+        area(
+            &half,
+            &mut next,
+            Size::new(half.cols() / 2, half.rows() / 2),
+        )?;
+        half = next;
+    }
+    area(&half, &mut out, size)?;
+    Ok(out)
+}
+/// The size OpenCV gives a picture that is scaled by `scale`.
+pub fn scaled(image: &Mat, scale: f64) -> Size {
+    let side = |n: i32| ((n as f64 * scale).round_ties_even() as i32).max(1);
+    Size::new(side(image.cols()), side(image.rows()))
+}
 pub fn resize(image: &Mat, limit: i32) -> Result<(Mat, f32)> {
     let scale = (limit as f64 / image.rows().max(image.cols()) as f64).min(1.);
-    let mut out = Mat::default();
-    imgproc::resize(
-        image,
-        &mut out,
-        Size::default(),
-        scale,
-        scale,
-        imgproc::INTER_AREA,
-    )?;
+    let out = shrink(image, scaled(image, scale))?;
     Ok((out, scale as f32))
 }
 /// A quick JPEG for previews.

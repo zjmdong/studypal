@@ -12,6 +12,7 @@ root=$(dirname "$here")
 export STUDYPAL_BUILD_CACHE=${STUDYPAL_BUILD_CACHE:-$HOME/Library/Caches/StudyPal-build}
 native=$root/local-data/native-build
 models=$root/local-data/models
+opencv=$native/opencv-arm64-static
 sherpa=$native/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib
 kws=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
 
@@ -30,18 +31,39 @@ rust() {
 }
 
 check_native() {
-  [[ -e $native/frameworks/libonnxruntime.dylib && -e $models/studypal_page_v1.onnx ]] || {
+  [[ -e $sherpa/libonnxruntime.dylib && -e $models/studypal_page_v1.onnx ]] || {
     echo 'error: native libraries or models are missing. Run: bash setup.sh' >&2
     exit 1
   }
 }
 
+# OpenCV as static libraries, so that the app only carries the functions it calls.
+static_opencv() {
+  [[ ! -e $opencv/lib/libopencv_core.a ]] || return 0
+  local source=$native/opencv-4.12.0 build=$STUDYPAL_BUILD_CACHE/opencv
+  export PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH
+  [[ -d $source/.git ]] || git clone --depth 1 --branch 4.12.0 https://github.com/opencv/opencv.git "$source"
+  [[ $(git -C "$source" rev-parse HEAD) == 49486f61fb25722cbcf586b7f4320921d46fb38e ]]
+  env -u SDKROOT cmake -S "$source" -B "$build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$opencv" -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+    -DBUILD_LIST=core,imgproc,imgcodecs,videoio -DWITH_ADE=OFF \
+    -DBUILD_EXAMPLES=OFF -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_opencv_apps=OFF \
+    -DBUILD_JAVA=OFF -DBUILD_opencv_python3=OFF -DWITH_AVFOUNDATION=ON -DWITH_FFMPEG=OFF \
+    -DWITH_GSTREAMER=OFF -DWITH_OPENCL=OFF -DWITH_OPENEXR=OFF -DWITH_TIFF=OFF -DWITH_WEBP=OFF \
+    -DWITH_JASPER=OFF -DWITH_AVIF=OFF -DWITH_PNG=OFF -DWITH_OPENJPEG=OFF -DWITH_IPP=OFF \
+    -DWITH_ITT=OFF -DWITH_LAPACK=OFF -DBUILD_JPEG=ON -DBUILD_ZLIB=ON -DWITH_PROTOBUF=OFF
+  env -u SDKROOT cmake --build "$build" --target install
+  rm -rf "$build"
+}
+
 case "${1:-debug}" in
 backend)
   check_native
-  lib=$STUDYPAL_BUILD_CACHE/cargo/$([[ $CONFIGURATION == Release ]] && echo release || echo debug)/libstudypal_mac.a
+  static_opencv
+  lib=$STUDYPAL_BUILD_CACHE/cargo/$([[ $CONFIGURATION == Release ]] && echo native || echo debug)/libstudypal_mac.a
   [[ $PRODUCT_BUNDLE_IDENTIFIER == com.studypal.tutor ]] || export STUDYPAL_KEYCHAIN='StudyPal Development'
-  if [[ $CONFIGURATION == Release ]]; then rust build --locked -p studypal-mac --release; else rust build --locked -p studypal-mac; fi
+  if [[ $CONFIGURATION == Release ]]; then rust build --locked -p studypal-mac --profile native; else rust build --locked -p studypal-mac; fi
   # The linker does not notice a new library by itself.
   program=$TARGET_BUILD_DIR/$EXECUTABLE_PATH
   for built in "$program" "$program.debug.dylib"; do
@@ -51,15 +73,26 @@ backend)
 resources)
   contents=$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH
   mkdir -p "$contents/Frameworks" "$contents/Resources/models/$kws" "$contents/Resources/web/fonts" "$contents/Resources/brand/examples"
-  for lib in "$native/frameworks/"*.dylib; do
+  rm -f "$contents/Frameworks/"libopencv*
+  for lib in "$sherpa/"{libonnxruntime,libsherpa-onnx-c-api}.dylib; do
     copy=$contents/Frameworks/$(basename "$lib")
-    if [[ ! -e $copy || $lib -nt $copy ]]; then
-      cp -X "$lib" "$copy"
+    if [[ ! $copy -nt $lib || ! $copy -nt $here/build.sh ]]; then
+      cp -LX "$lib" "$copy"
+      # Names that only a debugger needs.
+      strip -x "$copy" 2>/dev/null
       codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$copy"
     fi
   done
-  rsync -a --delete --exclude '*.tar.bz2' --exclude '*.part' --include '*.onnx' --exclude '*' "$models/" "$contents/Resources/models/"
-  for f in tokens.txt en.phone {encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx; do cp -X "$models/$kws/$f" "$contents/Resources/models/$kws/"; done
+  # The weights take half the space on disk; see the script.
+  shipped=$contents/Resources/models
+  for model in {studypal_page_v1,pp_lcnet_x1_0_doc_ori,{palm_detection,handpose_estimation}_mediapipe_2023feb}.onnx \
+    $kws/{encoder,decoder,joiner}-epoch-13-avg-2-chunk-8-left-64.onnx; do
+    if [[ ! $shipped/$model -nt $models/$model || ! $shipped/$model -nt $root/scripts/shrink-models.py || ! $shipped/$model -nt $here/build.sh ]]; then
+      rm -f "$shipped/$model"
+      python3 "$root/scripts/shrink-models.py" "$models/$model" "$shipped/$model"
+    fi
+  done
+  cp -X "$models/$kws/"{tokens.txt,en.phone} "$shipped/$kws/"
   cp -X "$root/frontend/vendor/reader."{js,css} "$here/web/"* "$contents/Resources/web/"
   cp -X "$root/frontend/vendor/fonts/"* "$contents/Resources/web/fonts/"
   cp -X "$root/frontend/assets/"{mark.svg,logo-primary.svg,logo-reverse.svg,ink-loop.webp} "$contents/Resources/brand/"
@@ -84,6 +117,8 @@ debug | release)
   ;;
 package)
   out=$(mkdir -p "${2:?folder for the disk image}" && cd "$2" && pwd)
+  # A fresh copy: Xcode does not sign again when only a library or a model has changed.
+  rm -rf "$STUDYPAL_BUILD_CACHE/xcode/Build/Products/Release/StudyPal.app"
   app=$("$0" release | tail -1)
   version=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
   dmg=$out/StudyPal_${version}_aarch64.dmg
@@ -99,8 +134,8 @@ package)
   python3 "$root/scripts/macos-dmg-layout.py" "$disk"
   sync
   hdiutil detach "$disk" -quiet || { sleep 3; hdiutil detach "$disk" -force -quiet; }
-  hdiutil convert "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" -quiet
-  bash "$root/scripts/macos-dmg-volume-icon.sh" "$dmg" "$root/icons/dmg/volume.icns"
+  hdiutil convert "$work/rw.dmg" -format ULMO -ov -o "$dmg" -quiet
+  bash "$root/scripts/macos-dmg-volume-icon.sh" "$dmg" "$root/icons/dmg/volume.icns" ULMO
   (cd "$root" && bash scripts/check-macos-bundle.sh "$dmg" "$version")
   (cd "$out" && shasum -a 256 "$(basename "$dmg")" >"$dmg.sha256")
   echo "$dmg"

@@ -62,6 +62,38 @@ fn make_sheet() -> anyhow::Result<()> {
     writer.release()?;
     Ok(())
 }
+/// Against plain area averaging, on pictures of the sizes cameras give.
+#[test]
+fn shrinking_in_steps_changes_nothing_visible() -> anyhow::Result<()> {
+    for (width, height) in [(1280, 720), (1920, 1080), (2592, 1944), (3840, 2160)] {
+        let mut frame = Mat::default();
+        imgproc::resize(
+            &sheet()?,
+            &mut frame,
+            Size::new(width, height),
+            0.,
+            0.,
+            imgproc::INTER_CUBIC,
+        )?;
+        for limit in [192., 480., 1400.] {
+            let size = vision::scaled(&frame, (limit / width as f64).min(1.));
+            let mut plain = Mat::default();
+            imgproc::resize(&frame, &mut plain, size, 0., 0., imgproc::INTER_AREA)?;
+            let fast = vision::shrink(&frame, size)?;
+            let off = plain
+                .data_bytes()?
+                .iter()
+                .zip(fast.data_bytes()?)
+                .map(|(a, b)| a.abs_diff(*b) as f64);
+            let (worst, mean) = (
+                off.clone().fold(0., f64::max),
+                off.sum::<f64>() / plain.data_bytes()?.len() as f64,
+            );
+            assert!(mean < 0.5 && worst < 16., "{width} {limit}: {mean} {worst}");
+        }
+    }
+    Ok(())
+}
 #[test]
 fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;

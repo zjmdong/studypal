@@ -1,6 +1,6 @@
 use super::{
     models,
-    vision::{dist, dot, pt, resize, Quad},
+    vision::{self, dist, dot, pt, resize, Quad},
 };
 use anyhow::Result;
 use opencv::{
@@ -91,15 +91,7 @@ impl Hands {
         self.tracks.retain(|t| now - t.time <= 0.2);
         let mut previous = std::mem::take(&mut self.tracks);
         let scale = 192. / frame.cols().max(frame.rows()) as f32;
-        let mut resized = Mat::default();
-        imgproc::resize(
-            frame,
-            &mut resized,
-            Size::default(),
-            scale as f64,
-            scale as f64,
-            imgproc::INTER_AREA,
-        )?;
+        let resized = vision::shrink(frame, vision::scaled(frame, scale as f64))?;
         let dx = (192 - resized.cols()) / 2;
         let dy = (192 - resized.rows()) / 2;
         let mut input = Mat::new_rows_cols_with_default(192, 192, core::CV_8UC3, Scalar::all(0.))?;

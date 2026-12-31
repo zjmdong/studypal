@@ -77,3 +77,57 @@ cc = "1"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The native apps. Most of the code runs rarely and is built for size; what works through a
+# lot of data keeps the full optimization.
+[profile.native]
+inherits = "release"
+lto = "fat"
+
+[profile.native.package."*"]
+opt-level = "z"
+
+[profile.native.package.aho-corasick]
+opt-level = 3
+
+[profile.native.package.base64]
+opt-level = 3
+
+[profile.native.package.fdeflate]
+opt-level = 3
+
+[profile.native.package.hashbrown]
+opt-level = 3
+
+[profile.native.package.image]
+opt-level = 3
+
+[profile.native.package.image-webp]
+opt-level = 3
+
+[profile.native.package.jieba-rs]
+opt-level = 3
+
+[profile.native.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.native.package.memchr]
+opt-level = 3
+
+[profile.native.package.png]
+opt-level = 3
+
+[profile.native.package.regex-automata]
+opt-level = 3
+
+[profile.native.package.sha2]
+opt-level = 3
+
+[profile.native.package.tokenizers]
+opt-level = 3
+
+[profile.native.package.webrtc-vad]
+opt-level = 3
+
+[profile.native.package.zune-jpeg]
+opt-level = 3

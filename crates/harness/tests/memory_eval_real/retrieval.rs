@@ -164,7 +164,7 @@ fn real_memory_retrieval() -> Result<()> {
             "missing or incorrect model file {name}"
         );
     }
-    let model = LocalModel::open(&path)?;
+    let model = LocalModel::new(path);
     let dir = tempfile::tempdir()?;
     let store = Store::open_with(
         dir.path().join("test.db"),

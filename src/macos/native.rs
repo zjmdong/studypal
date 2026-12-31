@@ -47,6 +47,14 @@ pub fn init_ort() -> Result<()> {
     Ok(())
 }
 
+/// Gives memory that was freed back to the system at once.
+pub fn return_memory() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+    }
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
 pub fn permission(camera: bool, request: bool) -> Result<()> {
     if unsafe { sp_permission(camera, request) } {
         return Ok(());

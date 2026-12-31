@@ -3,7 +3,7 @@
 //! so desk patterns and weak contrast matter far less than they do for edge detection.
 use super::{
     hands,
-    vision::{area, dist, dot, inside, pt, sort_quad, Quad},
+    vision::{self, area, dist, dot, inside, pt, sort_quad, Quad},
 };
 use crate::sensors::orientation::turned;
 use anyhow::Result;
@@ -92,12 +92,11 @@ impl Paper {
         let left = (WIDTH as f32 - w * scale) / 2.;
         let top = (HEIGHT as f32 - h * scale) / 2.;
         // Shrink with area averaging first, then place at a subpixel offset.
-        let mut small = Mat::default();
         let size = Size::new(
             (w * scale * 1.5).round() as i32,
             (h * scale * 1.5).round() as i32,
         );
-        imgproc::resize(frame, &mut small, size, 0., 0., imgproc::INTER_AREA)?;
+        let small = vision::shrink(frame, size)?;
         let k = 1. / 1.5;
         let place = Mat::from_slice_2d(&[
             [k, 0., left as f64 + k / 2. - 0.5],

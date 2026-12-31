@@ -321,7 +321,7 @@ async fn decision_development_recall() -> Result<()> {
         )?);
     }
     ensure!(super::super::MODEL
-        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .set(Arc::new(super::super::LocalModel::new(dir)))
         .is_ok());
     let cases: Vec<Case> = serde_json::from_str(include_str!("development.json"))?;
     let (mut found, mut total) = (0, 0);
@@ -510,7 +510,7 @@ async fn ordinary_memory_latency() -> Result<()> {
         )?);
     }
     ensure!(super::super::MODEL
-        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .set(Arc::new(super::super::LocalModel::new(dir)))
         .is_ok());
     let cases: Vec<Case> = serde_json::from_str(include_str!("holdout.json"))?;
     let (_dir, mut active) = isolated().await?;
