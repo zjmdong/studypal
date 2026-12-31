@@ -42,6 +42,9 @@
   <ItemGroup Condition="'$(Configuration)' != 'Release' or '$(StudyPalTour)' == 'true'">
     <Compile Include="..\Tests\FakeService.cs" Link="FakeService.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release' and '$(StudyPalTour)' != 'true'">
+    <Compile Remove="Samples.cs" />
+  </ItemGroup>
 
   <!-- Visual Studio builds the Rust parts through the same script. Cargo decides what is out of date. -->
   <Target Name="BuildRust" BeforeTargets="BeforeBuild;AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipRust)' != 'true'">

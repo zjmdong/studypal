@@ -41,8 +41,7 @@ sealed partial class EdgeLight : Grid
             rests = e.WindowActivationState == WindowActivationState.Deactivated;
             Rest();
         }
-        Loaded += (_, _) => App.Window.Activated += Watch;
-        Unloaded += (_, _) => App.Window.Activated -= Watch;
+        this.Lives(() => App.Window.Activated += Watch, () => App.Window.Activated -= Watch);
         Loaded += async (_, _) =>
         {
             pictures ??= (await Surface(Light(), Side), await Surface(Ring(radius), RingSide(radius)));

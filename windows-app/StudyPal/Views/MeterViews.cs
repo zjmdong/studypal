@@ -7,13 +7,36 @@ using static StudyPal.Language;
 
 namespace StudyPal;
 
+/// A ring that shows a share at once. The one of the system goes there slowly, and starts over with every change.
+sealed partial class Dial : UserControl
+{
+    private readonly Ellipse arc;
+    private readonly double round;
+    public Dial(double size, double thick)
+    {
+        round = Math.PI * (size - thick) / thick;
+        arc = new()
+        {
+            Width = size, Height = size, StrokeThickness = thick, StrokeDashCap = PenLineCap.Flat, RenderTransformOrigin = new(0.5, 0.5), RenderTransform = new RotateTransform { Angle = -90 },
+        };
+        IsHitTestVisible = false;
+        Content = new Grid { Width = size, Height = size, Children = { new Ellipse { Stroke = Palette.Divider, StrokeThickness = thick }, arc } };
+    }
+    public void Show(double share, Brush ink)
+    {
+        arc.Stroke = ink;
+        arc.Visibility = share > 0 ? Visibility.Visible : Visibility.Collapsed;
+        arc.StrokeDashArray = share >= 1 ? null : new() { share * round, round };
+    }
+}
+
 /// Below the field: tokens and cost of this chat, and how full its context is.
 sealed partial class MeterRow : UserControl
 {
     private static ChatUsage Usage => App.Tutor.Usage;
     private readonly TextBlock words = Parts.Line("", 12, Palette.Secondary);
     private readonly Button total, context;
-    private readonly ProgressRing ring = new() { IsIndeterminate = false, Width = 16, Height = 16, MinWidth = 0, MinHeight = 0, Foreground = Palette.Brand, Background = Palette.Divider };
+    private readonly Dial ring = new(16, 2);
 
     public MeterRow()
     {
@@ -21,12 +44,11 @@ sealed partial class MeterRow : UserControl
         context = new() { Style = Parts.Style("QuietButton"), Height = 24, Padding = new(6, 0, 6, 0), Content = ring, Flyout = Parts.Panel(350, 18, FlyoutPlacementMode.TopEdgeAlignedRight, ContextPanel) };
         Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Height = 24, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(8, 0, 8, 0), Children = { total, context } };
         Show();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             Usage.Changed += Show;
             Show();
-        };
-        Unloaded += (_, _) => Usage.Changed -= Show;
+        }, () => Usage.Changed -= Show);
     }
     private void Show()
     {
@@ -37,8 +59,7 @@ sealed partial class MeterRow : UserControl
         context.Visibility = Usage.Context is null ? Visibility.Collapsed : Visibility.Visible;
         if (Usage.Context is not { } use) return;
         var share = Math.Min(1, use.Used / use.Limit);
-        ring.Value = Math.Max(3, share * 100);
-        ring.Foreground = use.High ? Palette.Point : Palette.Brand;
+        ring.Show(Math.Max(0.03, share), use.High ? Palette.Point : Palette.Brand);
         context.Named(Tr("上下文已用 {n}%", ("n", (int)Math.Round(share * 100, MidpointRounding.AwayFromZero))));
     }
 #if TOUR
@@ -182,17 +203,16 @@ sealed partial class ModelButton : UserControl
         SizeChanged += (_, _) => Fit();
         level.SizeChanged += (_, _) => Fit();
         void Fit() => name.MaxWidth = Math.Clamp(ActualWidth - level.ActualWidth - 52, 24, 220);
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             Models.Changed += Show;
             Models.Wanted += Open;
             Show();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             Models.Changed -= Show;
             Models.Wanted -= Open;
-        };
+        });
     }
     private void Open() => panel.ShowAt(button);
     private void Show()
@@ -214,8 +234,7 @@ sealed partial class ModelButton : UserControl
             // Another model may have other levels.
             if (Models.Model?.Id != chosen) chosen = Fill(page); else refresh?.Invoke();
         }
-        page.Loaded += (_, _) => Models.Changed += Update;
-        page.Unloaded += (_, _) => Models.Changed -= Update;
+        page.Lives(() => Models.Changed += Update, () => Models.Changed -= Update);
         return page;
     }
     private string? Fill(StackPanel page)

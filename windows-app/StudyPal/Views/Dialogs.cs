@@ -107,6 +107,18 @@ static class Dialogs
         return Show(dialog);
     }
 
+    public static Task Show(ShelfPhotos photos) => Show(Wide(photos.Title, new PhotoPages(photos)));
+    public static async Task Developer()
+    {
+        if (App.Developer.Enabled) await Show(Wide(Tr("开发者面板"), new DeveloperPanel()));
+    }
+    private static ContentDialog Wide(string title, UIElement content)
+    {
+        var dialog = new ContentDialog { Title = title, CloseButtonText = Tr("关闭"), Content = content };
+        dialog.Resources["ContentDialogMaxWidth"] = 860.0;
+        return dialog;
+    }
+
     /// Lists what cleaning would delete, and asks.
     public static async Task<bool> Clean(CleanQuestion question)
     {

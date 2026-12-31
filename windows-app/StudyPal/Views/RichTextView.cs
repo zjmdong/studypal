@@ -64,12 +64,11 @@ public sealed partial class RichTextView : Grid
         text.SelectionChanged += (_, _) => Selecting();
         text.SizeChanged += (_, _) => Fit();
         SizeChanged += (_, _) => Fit();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             XamlRoot.Changed += Rescaled;
             Rescaled(XamlRoot, null);
-        };
-        Unloaded += (_, _) => { if (XamlRoot is { } root) root.Changed -= Rescaled; };
+        }, () => { if (XamlRoot is { } root) root.Changed -= Rescaled; });
         scale = App.Window?.Content?.XamlRoot?.RasterizationScale ?? 1;
         blocks = RichText.Parse(source);
         Build(0);

@@ -34,9 +34,10 @@ public sealed partial class SidebarLine(SidebarRow row) : INotifyPropertyChanged
     private bool IsChatFound => Row is { Kind: RowKind.Chat, Detail: var detail } && detail.Length > 0;
     public string Text => Row.Text;
     public string Detail => Row.Detail;
-    public string Glyph => Row.Kind switch { RowKind.Memory => "\uE8A4", RowKind.Files => "\uE7C3", RowKind.Project or RowKind.Archived => "\uE8B7", RowKind.Archive => "\uE7B8", _ => "" };
+    public string Glyph => Row.Kind switch { RowKind.Files => "\uE7C3", RowKind.Project or RowKind.Archived => "\uE8B7", RowKind.Archive => "\uE7B8", _ => "" };
     public string Chevron => Row.Open ? "\uE70D" : "\uE76C";
     public Visibility ShowsGlyph => If(Glyph.Length > 0);
+    public Visibility ShowsBookmark => If(Row.Kind == RowKind.Memory);
     public Visibility ShowsChevron => If(Row.Kind is RowKind.Project or RowKind.Archive);
     /// A number right after the name, a day or a project at the end of the line.
     public Visibility ShowsCount => If(Row.Kind is RowKind.Project or RowKind.Archive);

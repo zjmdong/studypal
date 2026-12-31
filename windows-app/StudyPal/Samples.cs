@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace StudyPal;
 
-/// Made-up conversations for trying out a development build, whose own data starts empty.
+/// Made-up conversations for the tour.
 static class Samples
 {
     public const string Answer = """

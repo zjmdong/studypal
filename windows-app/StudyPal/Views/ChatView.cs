@@ -74,7 +74,7 @@ public sealed partial class ChatView : UserControl
         };
         count = chat.Messages.Count;
         Show();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             chat.Changed += Show;
             Tutor.Changed += Show;
@@ -85,15 +85,14 @@ public sealed partial class ChatView : UserControl
             // A conversation opens at its end.
             follower.Follow();
             GoToTarget();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             chat.Changed -= Show;
             Tutor.Changed -= Show;
             Tutor.Study.Changed -= Show;
             Tutor.Usage.Changed -= Show;
             App.Library.Changed -= GoToTarget;
-        };
+        });
     }
     private void Suggest(string name, string glyph, Action run)
     {
@@ -255,18 +254,4 @@ public sealed partial class ChatView : UserControl
     internal StudyPanel? Panel => panel;
     internal StudyDivider? Divider => divider;
 #endif
-}
-
-/// A page that a later stage of this app brings.
-public sealed partial class LaterView : UserControl
-{
-    public LaterView(Board board) => Content = new StackPanel
-    {
-        VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10,
-        Children =
-        {
-            new FontIcon { Glyph = board == Board.Memory ? "\uE8A4" : "\uE7C3", FontSize = 36, Foreground = Palette.Secondary },
-            new TextBlock { Text = Tr("这一页还在制作中。"), Foreground = Palette.Secondary },
-        },
-    };
 }

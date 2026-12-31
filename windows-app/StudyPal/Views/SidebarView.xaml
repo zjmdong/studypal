@@ -43,6 +43,7 @@
                 </Grid.ColumnDefinitions>
                 <FontIcon FontSize="10" Width="12" Margin="0,0,8,0" Glyph="{x:Bind Chevron, Mode=OneWay}" Visibility="{x:Bind ShowsChevron, Mode=OneWay}" Foreground="{StaticResource StudySecondary}" />
                 <FontIcon Grid.Column="1" FontSize="16" Margin="0,0,8,0" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind ShowsGlyph, Mode=OneWay}" />
+                <Path Grid.Column="1" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" Data="M4 2h8v12l-4-3-4 3Z" Stroke="{StaticResource StudyInk}" StrokeThickness="1.1" StrokeLineJoin="Round" Visibility="{x:Bind ShowsBookmark, Mode=OneWay}" />
                 <Grid Grid.Column="2" ColumnSpacing="8" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="{x:Bind NameWidth, Mode=OneWay}" MaxWidth="{x:Bind NameLimit, Mode=OneWay}" />

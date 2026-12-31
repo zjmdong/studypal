@@ -13,6 +13,9 @@ public partial class App : Application
     public static Library Library { get; } = new(Backend, Store) { Prepare = RichText.Prepare };
     public static Tutor Tutor { get; } = new(Library, Backend, Settings, new WaveSpeaker()) { Space = { Ask = Dialogs.Clean } };
     public static SettingsDraft Dialog { get; } = new(Settings, Backend, Tutor.Space, new WaveSpeaker()) { Ask = Dialogs.Ask };
+    public static Memories Memories { get; } = new(Library, Backend) { Ask = Dialogs.Ask };
+    public static FileShelf Shelf { get; } = new(Library, Backend, Tutor.Space) { Ask = Dialogs.Ask, Show = Dialogs.Show, ShowPhotos = Dialogs.Show };
+    public static Developer Developer { get; } = new(Library, Backend);
     public static MainWindow Window { get; private set; } = null!;
 
     public App()
@@ -45,6 +48,7 @@ public partial class App : Application
         Dialog.PauseStudy = Tutor.Study.Pause;
         Tutor.Opened();
         _ = Tutor.Space.Load();
+        Developer.Start();
 #if TOUR
         Tour.RunIfAsked();
 #endif

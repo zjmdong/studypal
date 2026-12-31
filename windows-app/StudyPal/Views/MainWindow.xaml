@@ -17,8 +17,8 @@
                 </Button>
             </TitleBar.LeftHeader>
             <TitleBar.RightHeader>
-                <Button x:Name="More" Style="{StaticResource QuietButton}" Width="40" Height="32">
-                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                <Button x:Name="Tools" Style="{StaticResource QuietButton}" Width="40" Height="32" Visibility="Collapsed" Click="OpenDeveloper">
+                    <FontIcon Glyph="&#xEC7A;" FontSize="16" />
                 </Button>
             </TitleBar.RightHeader>
         </TitleBar>

@@ -574,13 +574,12 @@ sealed partial class WakeTrainingView : UserControl
         bars.Children.Add(count);
         var middle = new StackPanel { Spacing = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new(40, 0, 40, 0), Children = { guide, word, later } };
         Content = new Grid { MinWidth = 640, MinHeight = 420, RowDefinitions = { new() { Height = GridLength.Auto }, new(), new() { Height = GridLength.Auto } }, Children = { head, middle.At(0, 1), bars.At(0, 2) } };
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             training.Changed += Show;
             Show();
             words.Focus(FocusState.Programmatic);
-        };
-        Unloaded += (_, _) => training.Changed -= Show;
+        }, () => training.Changed -= Show);
     }
     private void Show()
     {

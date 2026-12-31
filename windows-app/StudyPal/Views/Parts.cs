@@ -32,6 +32,24 @@ static class Parts
     /// Tells a screen reader that a text says something new. An element that is only just appearing
     /// or going away has nobody to tell.
     public static void Announce(this TextBlock text) => Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.LiveRegionChanged);
+    /// `come` when an element gets on the screen and `go` when it leaves. An element that moves to another
+    /// place at once may hear of its arrival first and of leaving the old place afterwards.
+    public static void Lives(this FrameworkElement part, Action come, Action go)
+    {
+        var here = false;
+        part.Loaded += (_, _) =>
+        {
+            if (here) return;
+            here = true;
+            come();
+        };
+        part.Unloaded += (_, _) =>
+        {
+            if (!here || part.IsLoaded) return;
+            here = false;
+            go();
+        };
+    }
     public static T At<T>(this T part, int column, int row = 0) where T : FrameworkElement
     {
         Grid.SetColumn(part, column);

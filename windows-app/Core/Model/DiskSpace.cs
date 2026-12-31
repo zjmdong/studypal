@@ -66,6 +66,8 @@ public sealed class DiskSpace
         if (Full) AskToClean();
         else if (Stats.State == "near") library.Say(Tr("存储空间用了 {n}%", ("n", (int)Math.Round(Ratio * 100, MidpointRounding.AwayFromZero))), "去清理", () => library.Board = Board.Files);
     }
+    /// Files were deleted some other way than by cleaning.
+    public void Tidied() => Cleaned?.Invoke();
     /// Is there room for new attachments? If not, offers to clean up.
     public async Task<bool> Room(long bytes)
     {

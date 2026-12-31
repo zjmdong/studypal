@@ -158,7 +158,7 @@ sealed partial class StepView : UserControl
 {
     private static readonly Dictionary<string, string> Glyphs = new()
     {
-        ["read_pdf"] = "\uE8A5", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = "\uE8A4", ["remember"] = "\uE8A4", ["forget"] = "\uE8A4",
+        ["read_pdf"] = "\uE8A5", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = Drawn.Bookmark, ["remember"] = Drawn.Bookmark, ["forget"] = Drawn.Bookmark,
     };
     private readonly Step step;
     private readonly ChatMessage message;
@@ -187,18 +187,17 @@ sealed partial class StepView : UserControl
         body.Children.Add(inside.At(1));
         Content = new StackPanel { Spacing = 2, Children = { head, body } };
         clock.Tick += (_, _) => Tick();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             step.Changed += Paint;
             step.Grew += Grow;
             Paint();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             step.Changed -= Paint;
             step.Grew -= Grow;
             clock.Stop();
-        };
+        });
     }
     public void Show(bool current)
     {
@@ -213,7 +212,7 @@ sealed partial class StepView : UserControl
         if (drawn != state)
         {
             drawn = state;
-            sign = step.IsThought ? new FlowDots(runs) : Parts.Icon(Glyphs.GetValueOrDefault(step.Name) ?? "\uE9E9", 14, Palette.Secondary);
+            sign = step.IsThought ? new FlowDots(runs) : Drawn.Any(Glyphs.GetValueOrDefault(step.Name) ?? "\uE9E9", 14, Palette.Secondary);
             mark = step.IsThought ? runs ? seconds : null : state switch
             {
                 StepState.Run => new ProgressRing { Width = 12, Height = 12, IsActive = true },
@@ -287,8 +286,7 @@ sealed partial class CompactionRow : UserControl
         line.Children.Add(head.At(1));
         line.Children.Add(right.At(2));
         Content = new StackPanel { Spacing = 8, Children = { line, facts } };
-        Loaded += (_, _) => App.Tutor.Usage.Changed += Show;
-        Unloaded += (_, _) => App.Tutor.Usage.Changed -= Show;
+        this.Lives(() => App.Tutor.Usage.Changed += Show, () => App.Tutor.Usage.Changed -= Show);
         Show();
     }
 }

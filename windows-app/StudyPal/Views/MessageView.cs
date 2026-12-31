@@ -44,12 +44,11 @@ sealed partial class MessageView : UserControl
                 break;
         }
         Show();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             message.Changed += Show;
             Show();
-        };
-        Unloaded += (_, _) => message.Changed -= Show;
+        }, () => message.Changed -= Show);
     }
     private void Show()
     {

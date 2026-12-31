@@ -113,7 +113,7 @@ sealed partial class Composer : UserControl
         stack.Children.Add(new MeterRow { VerticalAlignment = VerticalAlignment.Bottom }.At(0, 2));
         Content = stack;
         Show();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             Tutor.Changed += Show;
             Tutor.Study.Changed += Show;
@@ -121,13 +121,12 @@ sealed partial class Composer : UserControl
             Show();
             Warn();
             FocusLater();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             Tutor.Changed -= Show;
             Tutor.Study.Changed -= Show;
             Tutor.Models.Changed -= Warn;
-        };
+        });
     }
     private static Button Round(UIElement content, string name) => new Button { Width = 34, Height = 34, CornerRadius = new(17), Padding = new(0), Content = content }.Named(name);
 

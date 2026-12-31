@@ -45,11 +45,10 @@ public sealed partial class MainWindow : Window
         Root.ActualThemeChanged += (_, _) => ApplyColours();
         ApplyTheme();
         AddShortcuts();
-        More.Flyout = MainMenu();
         Translate();
         Place();
         Rest();
-        // The buttons of the window and the menu are to the right of the title.
+        // The buttons of the window are to the right of the title.
         Root.SizeChanged += (_, e) => Heading.MaxWidth = Math.Max(80, e.NewSize.Width - SideWidth - 16 - 210);
         Activated += (_, e) => Heading.Opacity = e.WindowActivationState == WindowActivationState.Deactivated ? 0.6 : 1;
 
@@ -58,6 +57,7 @@ public sealed partial class MainWindow : Window
         App.Tutor.Changed += ShowStatus;
         App.Tutor.Study.Changed += Show;
         VisibilityChanged += (_, e) => App.Tutor.Study.Hidden = !e.Visible;
+        App.Developer.Changed += () => Tools.Visibility = App.Developer.Enabled ? Visibility.Visible : Visibility.Collapsed;
         App.Settings.Changed += key =>
         {
             if (key == "theme") ApplyTheme();
@@ -89,16 +89,17 @@ public sealed partial class MainWindow : Window
         };
         if (shown == (chat, Library.Board)) return;
         shown = (chat, Library.Board);
-        Detail.Content = Library.Board == Board.Chat ? new ChatView(chat) : new LaterView(Library.Board);
+        Detail.Content = Library.Board == Board.Chat ? new ChatView(chat) : Library.Board == Board.Memory ? new MemoryBoard() : new FileBoard();
     }
     private void Translate()
     {
-        More.Named(Tr("更多"));
+        Tools.Named(Tr("开发者面板"));
         NewChat.Named(Tr("新对话"));
         Side.Translate();
         shown = default;
         if (Library.Loaded) Show();
     }
+    private void OpenDeveloper(object sender, RoutedEventArgs e) => _ = Dialogs.Developer();
     private void StartChat(object sender, RoutedEventArgs e) => Library.NewChat();
 
     // The sidebar
@@ -230,57 +231,33 @@ public sealed partial class MainWindow : Window
     }
     private void ApplyColours() => Palette.Apply(Root.ActualTheme == ElementTheme.Dark, contrast.HighContrast);
 
-    // Menu and shortcuts
+    // Shortcuts
 
-    private sealed record Command(string Name, string Glyph, VirtualKey Key, VirtualKeyModifiers With, string Shortcut, Action Run, Func<bool>? Enabled = null);
     private const VirtualKeyModifiers Ctrl = VirtualKeyModifiers.Control;
-    /// The key left of the full stop, which has no name of its own.
-    private const VirtualKey Comma = (VirtualKey)188;
-    private static readonly Func<bool> NotYet = () => false;
-    private static readonly Command?[] Commands =
+    /// The keys left of and on the full stop have no names of their own.
+    private const VirtualKey Comma = (VirtualKey)188, Stop = (VirtualKey)190;
+    private static readonly (VirtualKey Key, VirtualKeyModifiers With, Action Run)[] Shortcuts =
     [
-        new("新对话", "\uE70F", VirtualKey.N, Ctrl, "Ctrl+N", () => Library.NewChat()),
-        new("开始学习", "\uE722", VirtualKey.None, 0, "", () => { if (App.Tutor.Study.Live) App.Tutor.Study.End(); else App.Tutor.Study.Begin(); }),
-        new("停止回答", "\uE71A", (VirtualKey)190, Ctrl, "Ctrl+.", () => App.Tutor.Stop(), () => App.Tutor.Pending || App.Tutor.Speaking),
-        null,
-        new("当前对话", "\uE8BD", VirtualKey.Number1, Ctrl, "Ctrl+1", () => Library.Board = Board.Chat),
-        new("记忆", "\uE8A4", VirtualKey.Number2, Ctrl, "Ctrl+2", () => Library.Board = Board.Memory),
-        new("文件", "\uE8B7", VirtualKey.Number3, Ctrl, "Ctrl+3", () => Library.Board = Board.Files),
-        new("搜索对话", "\uE721", VirtualKey.F, Ctrl, "Ctrl+F", () => App.Window.Search()),
-        null,
-        new("开发者面板", "\uEC7A", VirtualKey.D, Ctrl | VirtualKeyModifiers.Shift, "Ctrl+Shift+D", () => { }, NotYet),
-        new("检查更新", "\uE895", VirtualKey.None, 0, "", () => { }, NotYet),
-        new("设置", "\uE713", Comma, Ctrl, "Ctrl+,", () => _ = Dialogs.Settings()),
+        (VirtualKey.N, Ctrl, () => Library.NewChat()),
+        (Stop, Ctrl, () => App.Tutor.Stop()),
+        (VirtualKey.Number1, Ctrl, () => Library.Board = Board.Chat),
+        (VirtualKey.Number2, Ctrl, () => Library.Board = Board.Memory),
+        (VirtualKey.Number3, Ctrl, () => Library.Board = Board.Files),
+        (VirtualKey.F, Ctrl, () => App.Window.Search()),
+        (VirtualKey.D, Ctrl | VirtualKeyModifiers.Shift, () => App.Developer.Toggle()),
+        (Comma, Ctrl, () => _ = Dialogs.Settings()),
     ];
-    private static MenuFlyout MainMenu()
-    {
-        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
-        // Filled when it opens, so that it is in the present language and state.
-        menu.Opening += (_, _) =>
-        {
-            menu.Items.Clear();
-            foreach (var command in Commands)
-            {
-                if (command is null) menu.Items.Add(new MenuFlyoutSeparator());
-                else menu.Items.Add(Menus.Item(Tr(command.Name == "开始学习" && App.Tutor.Study.Live ? "结束学习" : command.Name), command.Glyph, command.Run, command.Shortcut, command.Enabled?.Invoke() ?? true));
-            }
-            if (Identity.Official) return;
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Menus.Item(Tr("载入示例对话"), "\uE82D", () => Library.Report(Samples.Load())));
-        };
-        return menu;
-    }
     private void AddShortcuts()
     {
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
-        foreach (var command in Commands.OfType<Command>().Where(c => c.Key != VirtualKey.None))
+        foreach (var command in Shortcuts)
         {
             var key = new KeyboardAccelerator { Key = command.Key, Modifiers = command.With };
             key.Invoked += (_, e) =>
             {
                 e.Handled = true;
                 // A dialog is about something else.
-                if (!Dialogs.Open && (command.Enabled?.Invoke() ?? true)) command.Run();
+                if (!Dialogs.Open) command.Run();
             };
             Root.KeyboardAccelerators.Add(key);
         }

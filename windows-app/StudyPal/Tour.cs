@@ -82,6 +82,16 @@ static partial class Tour
             return;
         }
 
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "wave")
+        {
+            await Waves(root);
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "boards")
+        {
+            await Boards(root);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "live")
         {
             await Live(root);
@@ -121,12 +131,6 @@ static partial class Tour
         await Picture("05-chat-menu");
         menu.Hide();
         side.TourHover("chat " + extremes.Id, false);
-        var bar = Find<TitleBar>(root);
-        var more = (Button)bar.RightHeader;
-        more.Flyout.ShowAt(more);
-        await Task.Delay(500);
-        await Picture("06-main-menu");
-        more.Flyout.Hide();
 
         await Drag(side, extremes);
 
@@ -701,6 +705,70 @@ static partial class Tour
         await Until(() => Library.Current.Id == chat && Library.Current.Messages.Count > 4, "it is read back");
         var photo = await App.Backend.Attachment(chat, Library.Current.Messages[0].Body.At("attachments").Items().First().At("id").Text()!, thumbnail: false);
         Check(photo is { Images.Count: 1, Camera: true }, "the photo is stored");
+    }
+    /// The field turns into a waveform however the session was reached.
+    private static async Task Waves(FrameworkElement root)
+    {
+        using var service = new FakeService();
+        var (tutor, study) = (App.Tutor, App.Tutor.Study);
+        App.Settings.SetApi("chat", new(service.Origin + "/inference/go", "deepseek-v4.1-flash"));
+        App.Settings.SetApi("asr", new(service.Origin + "/v1", "ears", "compatible"));
+        App.Settings.SetApi("tts", new(service.Origin + "/v1", "voice", "compatible"));
+        await Until(() => tutor.Models.Models.Count == 3, "the models are listed");
+        var turn = 1000;
+        async Task Wave(string how, string wake = "zh")
+        {
+            study.Receive(System.Text.Json.Nodes.JsonNode.Parse($$"""{"session":{{study.Session}},"turn":{{++turn}},"kind":"listening","data":{"wake":"{{wake}}"} }"""));
+            await Task.Delay(250);
+            var layers = All<ListenLayer>(root).ToList();
+            Check(study.Listening && layers.Count == 1 && layers[0].ActualHeight > 0, $"a wave {how} (listening {study.Listening}, layers {layers.Count})");
+            study.Receive(System.Text.Json.Nodes.JsonNode.Parse($$"""{"session":{{study.Session}},"turn":{{turn}},"kind":"empty","data":{} }"""));
+            await Task.Delay(150);
+            Check(!All<ListenLayer>(root).Any(), "and it goes again");
+        }
+        async Task Begin()
+        {
+            study.Begin();
+            for (var i = 0; i < 300 && !(study.Camera.IsOn && study.Microphone.IsOn); i++) await Task.Delay(50);
+            study.Set(Device.Microphone, false);
+            for (var i = 0; i < 100 && study.Microphone.State != SlotState.Off; i++) await Task.Delay(50);
+        }
+        await Begin();
+        await Wave("from the greeting");
+        await Wave("after pointing", "gesture");
+        await Wave("asked by hand", "manual");
+        Library.Board = Board.Memory;
+        await Task.Delay(300);
+        Library.Board = Board.Chat;
+        await Task.Delay(300);
+        await Wave("after another page");
+        await App.Dialog.Open(SettingsPage.General);
+        await Task.Delay(400);
+        App.Dialog.Close();
+        await Task.Delay(400);
+        await Wave("after the settings");
+        study.End();
+        await Task.Delay(300);
+        await Begin();
+        await Wave("in a second session");
+        study.End();
+        Library.NewChat();
+        await Task.Delay(400);
+        // Typed first, then the camera.
+        tutor.Draft.Text = "先打字问";
+        tutor.Send();
+        for (var i = 0; i < 300 && (tutor.Pending || tutor.Speaking || Library.Current.Messages.Count < 2); i++) await Task.Delay(50);
+        await Begin();
+        await Wave("in a conversation that was typed");
+        study.End();
+        var chat = Library.Current.Id;
+        Library.NewChat();
+        await Task.Delay(300);
+        Library.Open(chat);
+        await Task.Delay(500);
+        await Begin();
+        await Wave("in a conversation that was opened");
+        study.End();
     }
     private static int Parent(System.Diagnostics.Process process)
     {

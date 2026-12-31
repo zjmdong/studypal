@@ -29,7 +29,7 @@ sealed partial class StudyPanel : UserControl
     private readonly HyperlinkButton allow = new() { Padding = new(4, 0, 4, 1), VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid sound = Parts.Columns(8, GridLength.Auto, GridLength.Auto, GridLength.Auto, Parts.Rest);
     private readonly Viewfinder finder = new();
-    private readonly SwitchButton camera = new("\uE714"), voice = new("\uE720"), point = new("\uE7C9"), speaker = new("\uE767");
+    private readonly SwitchButton camera = new("\uE714"), voice = new("\uE720"), point = new(Drawn.Finger), speaker = new("\uE767");
     private readonly DispatcherQueueTimer clock;
     private bool small;
 
@@ -59,8 +59,8 @@ sealed partial class StudyPanel : UserControl
         foreach (var (button, i) in new[] { camera, voice, point, speaker }.Select((button, i) => (button, i))) row.Children.Add(button.At(i));
         var end = new Button
         {
-            Height = 38, CornerRadius = new(19), Padding = new(15, 0, 16, 1),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Parts.Icon("\uE778", 16, Palette.Wrong), Parts.Line(Tr("结束学习"), 14, Palette.Wrong) } },
+            Height = 38, CornerRadius = new(19), Padding = new(12, 0, 13, 1),
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { new Drawn(Drawn.HangUp, 18, Palette.Wrong), Parts.Line(Tr("结束学习"), 14, Palette.Wrong) } },
         }.Named(Tr("结束学习"));
         end.Click += (_, _) => Study.End();
         row.Children.Add(end.At(5));
@@ -77,17 +77,16 @@ sealed partial class StudyPanel : UserControl
         clock.Tick += (_, _) => time.Text = Study.Elapsed;
         Shape();
         Show();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             Study.Changed += Show;
             Show();
             clock.Start();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             Study.Changed -= Show;
             clock.Stop();
-        };
+        });
     }
     /// Above the conversation, in a narrow window.
     public bool Small
@@ -158,20 +157,45 @@ sealed partial class StudyPanel : UserControl
 #endif
 }
 
+/// Outlines of the released app that the icons of Windows lack, or have only with something else beside them.
+sealed partial class Drawn : UserControl
+{
+    public const string
+        Finger = "M9 13V4.5a1.5 1.5 0 0 1 3 0V11l1-1 2 .6 1.2-.5 3.2 1.5c.9 .4 1.4 1.4 1.2 2.4l-1 6a2 2 0 0 1-2 1.5h-5a4 4 0 0 1-3.2-1.6l-5-6a1.5 1.5 0 0 1 2.2-2Z",
+        HangUp = "M3 12q9-8 18 0l-2 4-4-1v-3q-3-1-6 0v3l-4 1Z",
+        Bookmark = "M6 3h12v18l-6-4.5L6 21Z";
+    /// A glyph of the system, or one of these.
+    public static FrameworkElement Any(string look, double size, Brush ink) => look.Length == 1 ? Parts.Icon(look, size, ink) : new Drawn(look, size + 1, ink);
+    private readonly Microsoft.UI.Xaml.Shapes.Path path;
+    public Drawn(string outline, double size, Brush ink)
+    {
+        path = new()
+        {
+            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), outline), Stroke = ink, StrokeThickness = 1.7,
+            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+        };
+        VerticalAlignment = VerticalAlignment.Center;
+        Content = new Viewbox { Width = size, Height = size, Child = new Canvas { Width = 24, Height = 24, Children = { path } } };
+    }
+    public Brush Ink { set => path.Stroke = value; }
+}
+
 /// A round button that is blue while something is on, and crossed out while it is off.
 sealed partial class SwitchButton : UserControl
 {
     private readonly ToggleButton button;
-    private readonly FontIcon icon;
+    private readonly IconElement? icon;
+    private readonly Drawn? drawn;
     private readonly Line slash = new() { X1 = 3, Y1 = 3, X2 = 21, Y2 = 21, StrokeThickness = 1.6, Stroke = Palette.Secondary, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
     public event RoutedEventHandler? Click;
 
-    public SwitchButton(string glyph)
+    /// A glyph of the system, or the outline of a drawing.
+    public SwitchButton(string look)
     {
-        icon = Parts.Icon(glyph, 17);
+        if (look.Length == 1) icon = Parts.Icon(look, 17); else drawn = new(look, 20, Palette.Brand);
         button = new()
         {
-            Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = new Grid { Width = 24, Height = 24, Children = { icon, slash } },
+            Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = new Grid { Width = 24, Height = 24, Children = { icon as UIElement ?? drawn, slash } },
         };
         // The filled blue of the system is for one thing in a window, not for four.
         foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" })
@@ -185,7 +209,9 @@ sealed partial class SwitchButton : UserControl
     public void Show(bool on, string name, string help)
     {
         button.IsChecked = on;
-        icon.Foreground = on ? Palette.Brand : Palette.Secondary;
+        var ink = on ? Palette.Brand : Palette.Secondary;
+        if (icon is not null) icon.Foreground = ink;
+        if (drawn is not null) drawn.Ink = ink;
         slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         button.Named(name, tip: false);
         AutomationProperties.SetHelpText(button, help);
@@ -204,8 +230,7 @@ sealed partial class LevelBar : UserControl
         Content = new Grid { Width = Full, Height = 5, Children = { new Rectangle { RadiusX = 2.5, RadiusY = 2.5, Fill = Palette.Divider }, bar } };
         this.Named(Tr("麦克风输入电平"), tip: false);
         void Show() => bar.Width = Full * App.Tutor.Study.Level;
-        Loaded += (_, _) => App.Tutor.Study.Heard += Show;
-        Unloaded += (_, _) => App.Tutor.Study.Heard -= Show;
+        this.Lives(() => App.Tutor.Study.Heard += Show, () => App.Tutor.Study.Heard -= Show);
     }
 }
 
@@ -248,7 +273,7 @@ sealed partial class Viewfinder : UserControl
         room.Children.Add(screen.Named(Tr("实时纸面和指尖定位"), tip: false));
         Content = room;
         SizeChanged += (_, _) => Measure();
-        Loaded += (_, _) =>
+        this.Lives(() =>
         {
             Study.Changed += Show;
             Study.Pictured += Take;
@@ -256,14 +281,14 @@ sealed partial class Viewfinder : UserControl
             XamlRoot.Changed += Rescaled;
             Measure();
             Show();
-        };
-        Unloaded += (_, _) =>
+        }, () =>
         {
             Study.Changed -= Show;
             Study.Pictured -= Take;
             Study.Unwatch(this);
+            if (XamlRoot is { } root) root.Changed -= Rescaled;
             Take(null);
-        };
+        });
     }
     public bool Small
     {
@@ -512,8 +537,7 @@ sealed partial class ListenLayer : UserControl
             Orientation = Orientation.Horizontal, Spacing = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { wave.Named(Tr("聆听中"), tip: false), stop },
         };
         Show();
-        Loaded += (_, _) => App.Tutor.Study.Heard += Show;
-        Unloaded += (_, _) => App.Tutor.Study.Heard -= Show;
+        this.Lives(() => App.Tutor.Study.Heard += Show, () => App.Tutor.Study.Heard -= Show);
     }
     private void Show()
     {
