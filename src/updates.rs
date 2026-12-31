@@ -56,6 +56,10 @@ fn update_error(error: tauri_plugin_updater::Error) -> String {
         | Error::SignedVersionMismatch { .. } => "安装包签名或签名版本无效".into(),
         Error::Reqwest(e) if e.is_timeout() => "连接更新源超时".into(),
         Error::Reqwest(e) if e.is_connect() => "无法连接更新源".into(),
+        // The connection was lost in the middle of an answer.
+        Error::Reqwest(e) if e.is_request() || e.is_body() || e.is_decode() => {
+            "网络连接失败，请检查网络后重试。".into()
+        }
         Error::ReleaseNotFound | Error::Serialization(_) => "更新清单不可用".into(),
         Error::TargetNotFound(_) | Error::TargetsNotFound(_) => "没有适用的安装包".into(),
         Error::Network(message) => message
@@ -397,6 +401,28 @@ pub async fn exercise_bundle_update(app: &AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
     use tauri_plugin_updater::RemoteRelease;
+
+    #[tokio::test]
+    async fn a_lost_connection_is_explained() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let half = std::thread::spawn(move || {
+            let mut client = server.accept().unwrap().0;
+            let _ = client.read(&mut [0; 1024]).unwrap();
+            client
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf")
+                .unwrap();
+        });
+        let client = updater_http::Client::builder().no_proxy().build().unwrap();
+        let answer = client.get(url).send().await.unwrap();
+        let error = answer.bytes().await.unwrap_err();
+        half.join().unwrap();
+        assert_eq!(
+            update_error(error.into()),
+            "网络连接失败，请检查网络后重试。"
+        );
+    }
 
     #[test]
     fn source_order_and_release_manifest() {
