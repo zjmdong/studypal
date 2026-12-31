@@ -15,6 +15,7 @@
     <RichText>$(MSBuildThisFileDirectory)richtext\target\debug\</RichText>
     <RichText Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)richtext\target\release\</RichText>
     <DefineConstants Condition="'$(StudyPalOfficial)' == 'true'">$(DefineConstants);STUDYPAL_OFFICIAL</DefineConstants>
+    <DefineConstants Condition="'$(StudyPalTrial)' == 'true'">$(DefineConstants);STUDYPAL_TRIAL</DefineConstants>
     <!-- The tour is part of development builds, and of a compiled one made only for it. -->
     <DefineConstants Condition="'$(Configuration)' == 'Debug' or '$(StudyPalTour)' == 'true'">$(DefineConstants);TOUR</DefineConstants>
   </PropertyGroup>

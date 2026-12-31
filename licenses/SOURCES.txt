@@ -27,5 +27,6 @@ https://github.com/ateliertriay/bricolage
 .NET 10 and C#/WinRT, .NET Foundation and Contributors, MIT license
 https://github.com/dotnet/runtime
 https://github.com/microsoft/CsWinRT
+Its setup program is made with NSIS and parts of Tauri, see windows-installer.txt.
 
 Frontend distribution notices are included in frontend/vendor/LICENSES.txt and frontend/fonts/OFL-BricolageGrotesque.txt in the source repository.

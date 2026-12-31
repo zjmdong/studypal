@@ -9,6 +9,10 @@ public static class Identity
 #if STUDYPAL_OFFICIAL
     public static bool Official => true;
     public const string Id = "com.studypal.tutor";
+#elif STUDYPAL_TRIAL
+    /// Made only to try installing and updating: its backend takes updates from a source on this computer.
+    public static bool Official => false;
+    public const string Id = "com.studypal.trial";
 #elif TOUR && !DEBUG
     /// Compiled only for the tour, with data that is deleted afterwards.
     public static bool Official => false;
