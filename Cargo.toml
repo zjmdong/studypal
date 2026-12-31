@@ -15,6 +15,8 @@ default-run = "studypal"
 members = [".", "crates/harness", "crates/host", "crates/host-macros", "crates/mac", "crates/updater"]
 
 [dev-dependencies]
+# The updater picks this TLS provider when it starts. A test with a client of its own has to do the same.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [build-dependencies]

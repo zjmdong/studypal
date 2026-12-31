@@ -414,6 +414,9 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf")
                 .unwrap();
         });
+        // As the updater does. Another test may have been first.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let client = updater_http::Client::builder().no_proxy().build().unwrap();
         let answer = client.get(url).send().await.unwrap();
         let error = answer.bytes().await.unwrap_err();
