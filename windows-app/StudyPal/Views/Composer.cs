@@ -25,7 +25,12 @@ sealed partial class Composer : UserControl
     private readonly ScrollViewer strip = new() { HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly StackPanel files = new() { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new(0, 7, 7, 0) };
     private readonly ProgressRing reading = new() { Width = 20, Height = 20, Margin = new(10, 0, 10, 0) };
-    private readonly Button attach, send;
+    private readonly Button attach, begin, listen, send;
+    /// Rests while StudyPal listens.
+    private readonly ContentControl desk;
+    private readonly Grid layers;
+    private ListenLayer? listening;
+    private SlowNote? slow;
     private readonly FontIcon sign = new() { FontSize = 15 };
     private readonly StackPanel drop;
     private readonly Dictionary<string, FrameworkElement> chips = [];
@@ -76,18 +81,20 @@ sealed partial class Composer : UserControl
         attach = Round(Parts.Icon("\uE710", 15), Tr("添加图片或文件"));
         ToolTipService.SetToolTip(attach, Tr("添加图片、PDF 或文本文件"));
         attach.Flyout = menu;
-        var camera = Round(Parts.Icon("\uE722", 16), Tr("开始学习"));
-        // Live study is the next stage.
-        camera.IsEnabled = false;
+        begin = Round(Parts.Icon("\uE722", 16), Tr("开始学习"));
+        begin.Click += (_, _) => Tutor.Study.Begin();
+        listen = Round(Parts.Icon("\uE720", 16), Tr("直接提问"));
+        listen.Click += (_, _) => Tutor.Study.Listen();
         send = Round(sign, Tr("发送消息"));
         send.Style = Parts.Style("AccentButtonStyle");
         send.Click += (_, _) => { if (Tutor.Stops) Tutor.Stop(); else Tutor.Send(); };
 
-        var row = Parts.Columns(8, GridLength.Auto, GridLength.Auto, Parts.Rest, GridLength.Auto, GridLength.Auto);
+        var row = Parts.Columns(8, GridLength.Auto, Parts.Rest, GridLength.Auto, GridLength.Auto);
         row.Children.Add(attach);
         row.Children.Add(new ModelButton().At(1));
-        row.Children.Add(camera.At(3));
-        row.Children.Add(send.At(4));
+        row.Children.Add(begin.At(2));
+        row.Children.Add(listen.At(2));
+        row.Children.Add(send.At(3));
         strip.Content = files;
         for (var i = 0; i < 3; i++) inside.RowDefinitions.Add(new() { Height = GridLength.Auto });
         inside.Children.Add(entry);
@@ -96,32 +103,41 @@ sealed partial class Composer : UserControl
         drop = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
         drop.Children.Add(Parts.Icon("\uE710", 16, Palette.Brand));
         drop.Children.Add(Parts.Line(Tr("松开以添加附件"), 16, Palette.Brand, strong: true));
-        box = new() { Child = new Grid { Children = { inside, drop } }, CornerRadius = new(Radius), BorderThickness = new(1), BorderBrush = Palette.Edge, Background = Palette.Glass };
+        desk = new() { Content = inside, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
+        layers = new() { Children = { desk, drop } };
+        box = new() { Child = layers, CornerRadius = new(Radius), BorderThickness = new(1), BorderBrush = Palette.Edge, Background = Palette.Glass };
         entry.GotFocus += (_, _) => box.BorderBrush = Palette.Brand;
         entry.LostFocus += (_, _) => box.BorderBrush = Palette.Edge;
-        stack.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        stack.RowDefinitions.Add(new() { Height = new(Below) });
-        stack.Children.Add(box);
-        stack.Children.Add(new MeterRow { VerticalAlignment = VerticalAlignment.Bottom }.At(0, 1));
+        foreach (var height in new[] { GridLength.Auto, GridLength.Auto, new(Below) }) stack.RowDefinitions.Add(new() { Height = height });
+        stack.Children.Add(box.At(0, 1));
+        stack.Children.Add(new MeterRow { VerticalAlignment = VerticalAlignment.Bottom }.At(0, 2));
         Content = stack;
         Show();
         Loaded += (_, _) =>
         {
             Tutor.Changed += Show;
+            Tutor.Study.Changed += Show;
+            Tutor.Models.Changed += Warn;
             Show();
+            Warn();
             FocusLater();
         };
-        Unloaded += (_, _) => Tutor.Changed -= Show;
+        Unloaded += (_, _) =>
+        {
+            Tutor.Changed -= Show;
+            Tutor.Study.Changed -= Show;
+            Tutor.Models.Changed -= Warn;
+        };
     }
     private static Button Round(UIElement content, string name) => new Button { Width = 34, Height = 34, CornerRadius = new(17), Padding = new(0), Content = content }.Named(name);
 
     /// Moves around the entry while it is set.
-    public UIElement? Light
+    public EdgeLight? Light
     {
         set
         {
             if (stack.Children[0] is EdgeLight old && old != value) stack.Children.RemoveAt(0);
-            if (value is not null && value != stack.Children[0]) stack.Children.Insert(0, value);
+            if (value is not null && value != stack.Children[0]) stack.Children.Insert(0, value.At(0, 1));
         }
     }
     public bool Dropping
@@ -141,8 +157,43 @@ sealed partial class Composer : UserControl
     {
         if (!composing) Draft.Text = Typed;
     }
+    /// Thinking makes the answers of a live session slow.
+    private void Warn()
+    {
+        if (Tutor.Models.ShowsSlow == slow is not null) return;
+        if (slow is null) stack.Children.Add(slow = new());
+        else
+        {
+            stack.Children.Remove(slow);
+            slow = null;
+        }
+    }
+    private void Listen()
+    {
+        var on = Tutor.Study.Listening;
+        if (on == listening is not null) return;
+        if (on)
+        {
+            var typing = HasFocus;
+            desk.IsEnabled = false;
+            desk.Opacity = 0;
+            layers.Children.Add(listening = new() { Tag = typing });
+            return;
+        }
+        var again = listening!.Tag is true;
+        layers.Children.Remove(listening);
+        listening = null;
+        desk.IsEnabled = true;
+        desk.Opacity = 1;
+        if (again) FocusLater();
+    }
     private void Show()
     {
+        Listen();
+        var live = Tutor.Study.Live;
+        begin.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        listen.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        listen.IsEnabled = Tutor.Study.Microphone.IsOn;
         if (!composing && Typed != Draft.Text)
         {
             entry.Text = Draft.Text;

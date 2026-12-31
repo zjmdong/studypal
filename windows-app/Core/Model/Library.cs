@@ -40,6 +40,8 @@ public sealed class Library
     public WorkQueue Work { get; } = new();
     /// Files of messages that are not saved yet, by id.
     public Dictionary<string, FileData> Files { get; } = [];
+    /// Small values kept between launches.
+    public Store Store => store;
     /// A live session writes into the open conversation.
     public bool Live { get; set; }
 

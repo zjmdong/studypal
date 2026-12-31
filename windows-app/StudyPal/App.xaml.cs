@@ -36,7 +36,13 @@ public partial class App : Application
         Settings.Load(Backend);
         Dialog.Unsaved += reason => Library.Say(Language.Tr("有一项设置没有保存：{reason}", ("reason", reason)));
         // A new key may bring other models.
-        Dialog.Stored += (_, newKeys) => { if (newKeys) Tutor.Models.Load(); };
+        Dialog.Stored += (before, newKeys) =>
+        {
+            if (newKeys) Tutor.Models.Load();
+            Tutor.Study.SettingsChanged(before, newKeys, Dialog.Page is not null);
+        };
+        Dialog.Closed += Tutor.Study.SettingsClosed;
+        Dialog.PauseStudy = Tutor.Study.Pause;
         Tutor.Opened();
         _ = Tutor.Space.Load();
 #if TOUR

@@ -35,6 +35,8 @@ public sealed class Tutor
     public Draft Draft { get; }
     public ModelChoice Models { get; }
     public ChatUsage Usage { get; }
+    public Study Study { get; }
+    internal SpeechPlayer Player => player;
 
     public Tutor(Library library, Backend backend, Settings settings, ISpeaker speaker)
     {
@@ -44,10 +46,16 @@ public sealed class Tutor
         Draft = new(library, backend, Space, () => Pending);
         Models = new(library, backend, settings);
         Usage = new(library, backend, () => Pending);
-        player.Changed += Notify;
+        Study = new(this, library, backend, settings);
+        player.Changed += () =>
+        {
+            Study.Speaking(player.Active);
+            Notify();
+        };
         Draft.Changed += Notify;
         library.Leaving += () =>
         {
+            Study.End();
             Cancel();
             (Status, Failed) = ("", false);
             Draft.Clear();
@@ -78,6 +86,11 @@ public sealed class Tutor
             Models.Ask();
             return;
         }
+        if (Study.Live)
+        {
+            Study.Ask(question, files);
+            return;
+        }
         Cancel();
         var (id, chat) = (++serial, library.Current);
         job = id;
@@ -103,7 +116,7 @@ public sealed class Tutor
         }
         catch (BackendException error) { if (job == id) Fail(error.Message); }
     }
-    private static JsonNode Attachment(FileData file) => new JsonObject { ["name"] = file.Name, ["images"] = Json.Array(file.Images.Select(i => (JsonNode?)i)), ["text"] = file.Text };
+    internal static JsonNode Attachment(FileData file) => new JsonObject { ["name"] = file.Name, ["images"] = Json.Array(file.Images.Select(i => (JsonNode?)i)), ["text"] = file.Text };
     /// Adds a question to the open chat. A spoken one brings the name of its turn.
     public ChatMessage AddQuestion(string question, IReadOnlyList<FileData> files, string? anchor = null)
     {
@@ -122,7 +135,7 @@ public sealed class Tutor
         return message;
     }
     /// The question ended `ms` ago. Times of the reply count from there.
-    private void Clock(double ms) => (endpoint, asked) = (ms, DateTime.UtcNow.AddMilliseconds(-ms));
+    internal void Clock(double ms) => (endpoint, asked) = (ms, DateTime.UtcNow.AddMilliseconds(-ms));
     private double Elapsed => (DateTime.UtcNow - asked).TotalMilliseconds;
 
     /// Sends a worksheet that comes with the app.
@@ -131,14 +144,14 @@ public sealed class Tutor
     public async void Practice(Store store) => await Begin(store["lastPractice"].Text() == "triangle" ? StudyExample.Slope : StudyExample.Triangle, true, store);
     private async Task Begin(StudyExample example, bool practice, Store? store = null)
     {
-        if (!Draft.IsEmpty || !Draft.AcceptsFiles || library.Current.Messages.Count > 0) return;
+        if (Study.Live || !Draft.IsEmpty || !Draft.AcceptsFiles || library.Current.Messages.Count > 0) return;
         if (!File.Exists(example.Picture))
         {
             library.Say("示例题图未能打开，请再试一次。");
             return;
         }
         var chat = library.Current.Id;
-        if (!await Draft.Add([new(await File.ReadAllBytesAsync(example.Picture), example.Name)]) || chat != library.Current.Id || Draft.Trimmed.Length > 0) return;
+        if (!await Draft.Add([new(await File.ReadAllBytesAsync(example.Picture), example.Name)]) || chat != library.Current.Id || Study.Live || Draft.Trimmed.Length > 0) return;
         if (practice) store!["lastPractice"] = example.Id;
         Draft.Text = example.Question;
         Send();
@@ -164,6 +177,14 @@ public sealed class Tutor
         (Status, Failed) = (text, failed);
         Notify();
     }
+    /// What a live session says about itself.
+    internal void Say(string text, bool failed = false) => SetStatus(text, failed);
+    /// A question is on its way.
+    internal void Await()
+    {
+        Pending = true;
+        Notify();
+    }
 
     public void Receive(string kind, JsonNode? data)
     {
@@ -183,6 +204,7 @@ public sealed class Tutor
                 Notify();
                 break;
             case "audio":
+                if (!Study.IsHeard) return;
                 var delay = player.Play(data.At("data").Text() ?? "", settings.Emotion, settings.Rate, settings.Volume);
                 if (!firstAudio) return;
                 firstAudio = false;
@@ -195,7 +217,11 @@ public sealed class Tutor
                 if (Reply is not null) library.Save();
                 End();
                 Usage.Finish();
-                player.Finished(() => { if (!Pending) SetStatus(""); });
+                player.Finished(() =>
+                {
+                    if (Pending) return;
+                    if (Study.Live) Study.Answered(); else SetStatus("");
+                });
                 break;
         }
     }
@@ -250,7 +276,8 @@ public sealed class Tutor
                 break;
         }
     }
-    private void Fail(string message)
+    /// `quiet` for what is no failure of StudyPal.
+    internal void Fail(string message, bool quiet = false)
     {
         player.Stop();
         if (Reply is { Steps.Count: > 0 } reply)
@@ -259,7 +286,7 @@ public sealed class Tutor
             library.Save();
         }
         End();
-        SetStatus(message, failed: true);
+        SetStatus(message, failed: !quiet);
     }
     private void End()
     {
@@ -290,10 +317,11 @@ public sealed class Tutor
     public void Stop()
     {
         if (!Pending && !Speaking) return;
+        if (Study.Live) Study.StopAnswer();
         Cancel();
         Usage.Finish(stopped: true);
         library.Save();
-        SetStatus("已停止回答");
+        SetStatus(Study.Live ? "已停止回答，可以继续提问" : "已停止回答");
     }
     /// Reads the thinking text and file names of a reopened reply. If the database has the thinking of
     /// a turn only in one piece, it is cut up. When reading fails, opening a step tries again.

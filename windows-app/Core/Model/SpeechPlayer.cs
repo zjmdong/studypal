@@ -79,6 +79,21 @@ public sealed class SpeechPlayer(ISpeaker speaker)
             });
         }
     }
+    /// Two rising notes: StudyPal heard its name.
+    public void Chime(double volume)
+    {
+        if (volume <= 0) return;
+        var samples = new byte[Rate * 12 / 100 * 2];
+        var (phase, loud) = (0.0, 0.09 * volume / 100);
+        for (var i = 0; i < samples.Length / 2; i++)
+        {
+            var t = (double)i / Rate;
+            phase += 2 * Math.PI * 680 * Math.Pow(925.0 / 680, Math.Min(1, t / 0.08)) / Rate;
+            var gain = t < 0.012 ? 0.0001 * Math.Pow(loud / 0.0001, t / 0.012) : loud * Math.Pow(0.0001 / loud, Math.Min(1, (t - 0.012) / 0.103));
+            BinaryPrimitives.WriteInt16LittleEndian(samples.AsSpan(i * 2), (short)(Math.Sin(phase) * gain * short.MaxValue));
+        }
+        speaker.Play(Rate, samples, _ => { });
+    }
     /// Runs `work` once everything received so far has been heard.
     public void Finished(Action work)
     {

@@ -14,7 +14,7 @@ public sealed partial class ChatView : UserControl
     public const double TextWidth = 740;
     private static Tutor Tutor => App.Tutor;
     private readonly Chat chat;
-    private readonly Grid root = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), AllowDrop = true };
+    private readonly Grid root = new(), talk = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), AllowDrop = true };
     private readonly StackPanel thread = new() { Spacing = 24, MaxWidth = TextWidth };
     private readonly ScrollViewer scroll = new() { Visibility = Visibility.Collapsed };
     private readonly ScrollFollower follower;
@@ -25,6 +25,10 @@ public sealed partial class ChatView : UserControl
     private readonly Dictionary<string, FrameworkElement> shown = [];
     private readonly Dictionary<string, CompactionRow> notes = [];
     private readonly TextBlock state = Parts.Text("", 14, Palette.Secondary);
+    /// Only while a live session runs.
+    private StudyPanel? panel;
+    private StudyDivider? divider;
+    private FrameworkElement? hint;
     private int count;
     /// The field is in the greeting.
     private bool? greets;
@@ -43,11 +47,13 @@ public sealed partial class ChatView : UserControl
         Suggest("看一道例题", "\uE82D", () => Tutor.Start(StudyExample.Algebra));
         Suggest("理清解题思路", "\uE945", () => Tutor.Start(StudyExample.Motion));
         Suggest("换一道练习", "\uE70F", () => Tutor.Practice(App.Store));
-        root.Children.Add(scroll);
-        root.Children.Add(greeting);
+        talk.Children.Add(scroll);
+        talk.Children.Add(greeting);
+        root.Children.Add(talk);
         Content = root;
+        root.SizeChanged += (_, _) => Split();
         composer.SizeChanged += (_, _) => Fit();
-        root.DragOver += (_, e) =>
+        talk.DragOver += (_, e) =>
         {
             if (!Pictures.Has(e.DataView) || !Tutor.Draft.AcceptsFiles) return;
             e.AcceptedOperation = DataPackageOperation.Copy;
@@ -55,8 +61,8 @@ public sealed partial class ChatView : UserControl
             e.Handled = true;
             composer.Dropping = true;
         };
-        root.DragLeave += (_, _) => composer.Dropping = false;
-        root.Drop += async (_, e) =>
+        talk.DragLeave += (_, _) => composer.Dropping = false;
+        talk.Drop += async (_, e) =>
         {
             composer.Dropping = false;
             if (!Pictures.Has(e.DataView)) return;
@@ -72,6 +78,7 @@ public sealed partial class ChatView : UserControl
         {
             chat.Changed += Show;
             Tutor.Changed += Show;
+            Tutor.Study.Changed += Show;
             Tutor.Usage.Changed += Show;
             App.Library.Changed += GoToTarget;
             Show();
@@ -83,6 +90,7 @@ public sealed partial class ChatView : UserControl
         {
             chat.Changed -= Show;
             Tutor.Changed -= Show;
+            Tutor.Study.Changed -= Show;
             Tutor.Usage.Changed -= Show;
             App.Library.Changed -= GoToTarget;
         };
@@ -96,11 +104,14 @@ public sealed partial class ChatView : UserControl
 
     private void Show()
     {
-        var empty = chat.Messages.Count == 0;
+        var live = Tutor.Study.Live;
+        if (live == panel is null) Seat(live);
+        var empty = chat.Messages.Count == 0 && !live;
         Place(empty);
         foreach (var button in suggestions.Children.OfType<Button>()) button.IsEnabled = Tutor.Draft.IsEmpty && !Tutor.Draft.Importing;
         if (empty) return;
         List<FrameworkElement> wanted = [];
+        if (chat.Messages.Count == 0) wanted.Add(hint ??= Hint());
         for (var i = 0; i < chat.Messages.Count; i++)
         {
             var message = chat.Messages[i];
@@ -113,7 +124,7 @@ public sealed partial class ChatView : UserControl
             }
         }
         // What went wrong is written where the answer would be, unless the backend has put it into the answer.
-        var told = chat.Messages[^1] is { Role: "assistant" } last && last.Text.Contains(Tutor.Status);
+        var told = chat.Messages.LastOrDefault() is { Role: "assistant" } last && last.Text.Contains(Tutor.Status);
         var words = Tutor.Pending ? Tutor.Reply is null ? Tr("小派正在想…") : "" : Tutor.Failed && !told ? UiError(Tutor.Status) : "";
         if (words.Length > 0)
         {
@@ -142,24 +153,82 @@ public sealed partial class ChatView : UserControl
         // Before it is on the screen, an element does not tell its parent.
         if (greets == empty) return;
         var typing = composer.HasFocus;
-        if (greets is { } before) (before ? greeting : (Panel)root).Children.Remove(composer);
+        if (greets is { } before) (before ? greeting : (Panel)talk).Children.Remove(composer);
         greets = empty;
         scroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         greeting.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         composer.VerticalAlignment = empty ? VerticalAlignment.Center : VerticalAlignment.Bottom;
-        composer.Margin = empty ? new(24, 26, 24, 0) : new(24, 0, 24, 6);
         // Light around the field invites the first question. Later it would only distract.
         composer.Light = empty ? light : null;
-        if (empty) greeting.Children.Insert(1, composer); else root.Children.Add(composer);
+        if (empty) greeting.Children.Insert(1, composer); else talk.Children.Add(composer);
         if (typing) composer.FocusLater();
         Fit();
     }
+    /// The camera beside the conversation comes or goes.
+    private void Seat(bool live)
+    {
+        if (live)
+        {
+            root.Children.Add(panel = new());
+            root.Children.Add(divider = new() { Width = StudyDivider.Gap });
+            divider.Moved += Split;
+        }
+        else
+        {
+            root.Children.Remove(panel);
+            root.Children.Remove(divider);
+            (panel, divider) = (null, null);
+        }
+        Split();
+        Fit();
+    }
+    private const double Side = 16;
+    private void Split()
+    {
+        if (panel is null || divider is null)
+        {
+            talk.Margin = default;
+            return;
+        }
+        var (width, height) = (root.ActualWidth, root.ActualHeight);
+        if (width <= 0) return;
+        var narrow = width < 660;
+        panel.Small = narrow;
+        divider.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        if (narrow)
+        {
+            var part = Math.Max(200, Math.Round(height * 0.45));
+            (panel.Width, panel.Height) = (width - 24, part);
+            (panel.HorizontalAlignment, panel.VerticalAlignment, panel.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Top, new(12, 10, 0, 0));
+            talk.Margin = new(0, part + 10, 0, 0);
+            return;
+        }
+        divider.Room = width - StudyDivider.Gap - Side;
+        var page = Math.Round(divider.Room * divider.Share);
+        (panel.Width, panel.Height) = (page, double.NaN);
+        (panel.HorizontalAlignment, panel.VerticalAlignment, panel.Margin) = (HorizontalAlignment.Left, VerticalAlignment.Stretch, new(Side, Side, 0, Side));
+        divider.HorizontalAlignment = HorizontalAlignment.Left;
+        divider.Margin = new(Side + page, 0, 0, 0);
+        talk.Margin = new(Side + page + StudyDivider.Gap, 0, 0, 0);
+    }
+    private static StackPanel Hint()
+    {
+        var words = Parts.Text(Tr("指着题目说「{wake}」，也可以在下方输入问题。", ("wake", Wake)), 14, Palette.Secondary);
+        words.VerticalAlignment = VerticalAlignment.Center;
+        var line = Parts.Columns(12, GridLength.Auto, Parts.Rest);
+        line.Children.Add(MessageView.Mark());
+        line.Children.Add(words.At(1));
+        return new() { Children = { line } };
+    }
+    private static string Wake => App.Settings.All is var prefs && prefs["customWake"] is { Length: > 0 } own ? own : prefs[IsEnglish ? "en" : "zh"];
     /// The conversation ends behind the field, which hides what passes below it.
     private void Fit()
     {
-        if (chat.Messages.Count == 0) return;
+        var side = panel is null ? 24 : 12;
+        composer.Margin = greets == true ? new(24, 26, 24, 0) : new(side, 0, side, 6);
+        if (greets == true) return;
         scroll.Margin = new(0, 0, 0, Composer.Below + Composer.Radius);
-        thread.Margin = new(24, 18, 24, Math.Max(24, composer.ActualHeight - Composer.Below - Composer.Radius + 28));
+        thread.Margin = new(side, 18, side, Math.Max(24, composer.ActualHeight - Composer.Below - Composer.Radius + 28));
     }
     /// Brings one message to the top.
     private void GoToTarget()
@@ -183,6 +252,8 @@ public sealed partial class ChatView : UserControl
 #if TOUR
     internal Composer Field => composer;
     internal ScrollViewer Scroll => scroll;
+    internal StudyPanel? Panel => panel;
+    internal StudyDivider? Divider => divider;
 #endif
 }
 

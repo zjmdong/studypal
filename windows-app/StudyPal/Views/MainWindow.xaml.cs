@@ -56,6 +56,8 @@ public sealed partial class MainWindow : Window
         Library.Changed += Show;
         Library.Toasted += ShowToast;
         App.Tutor.Changed += ShowStatus;
+        App.Tutor.Study.Changed += Show;
+        VisibilityChanged += (_, e) => App.Tutor.Study.Hidden = !e.Visible;
         App.Settings.Changed += key =>
         {
             if (key == "theme") ApplyTheme();
@@ -81,6 +83,7 @@ public sealed partial class MainWindow : Window
         {
             Board.Memory => Tr("记忆"),
             Board.Files => Tr("文件"),
+            _ when App.Tutor.Study.Live => Tr("学习对话"),
             // The name of the app above its own greeting would only repeat it.
             _ => chat.Messages.Count == 0 ? "" : Library.Title(chat.Summary),
         };
@@ -105,6 +108,7 @@ public sealed partial class MainWindow : Window
     private const double AfterButtons = 100;
     private bool paneOpen = true;
     private Storyboard? sliding;
+    private EventHandler<object>? following;
     private void TogglePane(TitleBar sender, object args) => PaneOpen = !PaneOpen;
     /// Laying out a conversation takes too long for every step of a movement. So the page has its full
     /// width while it moves, reaching past the edge of the window, and is laid out once: at the start when
@@ -117,15 +121,22 @@ public sealed partial class MainWindow : Window
             if (paneOpen == value) return;
             paneOpen = value;
             // It may still be on its way.
-            var from = sliding is not null ? PageShift.X : value ? 0 : SideWidth;
+            var from = sliding is not null ? PageShift.X : following is not null ? Page.Margin.Left : value ? 0 : SideWidth;
             sliding?.Stop();
             sliding = null;
+            CompositionTarget.Rendering -= following;
+            following = null;
             if (Motion.Calm)
             {
                 Rest();
                 return;
             }
             Side.Visibility = Visibility.Visible;
+            if (App.Tutor.Study.Live)
+            {
+                Squeeze(from, value ? SideWidth : 0);
+                return;
+            }
             Page.Margin = default;
             Page.CornerRadius = new(8, 0, 0, 0);
             // The left edge of the text stays where it is when the page gets another width.
@@ -155,6 +166,22 @@ public sealed partial class MainWindow : Window
             moves.Begin();
         }
     }
+    /// The camera and the conversation beside it share the page. They get their new room step by step.
+    private void Squeeze(double from, double to)
+    {
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += following = (_, _) =>
+        {
+            var t = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds / 260);
+            var x = from + (to - from) * (t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(2 - 2 * t, 3) / 2);
+            Page.Margin = new(x, 0, 0, 0);
+            (SideShift.X, HeadingShift.X) = (x - SideWidth, HeadingAt(x));
+            if (t < 1) return;
+            CompositionTarget.Rendering -= following;
+            following = null;
+            Rest();
+        };
+    }
 #if TOUR
     /// Holds the movement of the sidebar still, some milliseconds from its start.
     internal void TourHold(double at)
@@ -163,7 +190,7 @@ public sealed partial class MainWindow : Window
         sliding.Seek(TimeSpan.FromMilliseconds(at));
     }
     internal void TourGo() => sliding?.Resume();
-    internal bool TourSliding => sliding is not null;
+    internal bool TourSliding => sliding is not null || following is not null;
 #endif
     private static double TextLeft(double width) => Math.Max(24, (width - ChatView.TextWidth) / 2);
     private static double HeadingAt(double shift) => AfterButtons + (SideWidth + 16 - AfterButtons) * shift / SideWidth;
@@ -213,7 +240,7 @@ public sealed partial class MainWindow : Window
     private static readonly Command?[] Commands =
     [
         new("新对话", "\uE70F", VirtualKey.N, Ctrl, "Ctrl+N", () => Library.NewChat()),
-        new("开始学习", "\uE722", VirtualKey.None, 0, "", () => { }, NotYet),
+        new("开始学习", "\uE722", VirtualKey.None, 0, "", () => { if (App.Tutor.Study.Live) App.Tutor.Study.End(); else App.Tutor.Study.Begin(); }),
         new("停止回答", "\uE71A", (VirtualKey)190, Ctrl, "Ctrl+.", () => App.Tutor.Stop(), () => App.Tutor.Pending || App.Tutor.Speaking),
         null,
         new("当前对话", "\uE8BD", VirtualKey.Number1, Ctrl, "Ctrl+1", () => Library.Board = Board.Chat),
@@ -235,7 +262,7 @@ public sealed partial class MainWindow : Window
             foreach (var command in Commands)
             {
                 if (command is null) menu.Items.Add(new MenuFlyoutSeparator());
-                else menu.Items.Add(Menus.Item(Tr(command.Name), command.Glyph, command.Run, command.Shortcut, command.Enabled?.Invoke() ?? true));
+                else menu.Items.Add(Menus.Item(Tr(command.Name == "开始学习" && App.Tutor.Study.Live ? "结束学习" : command.Name), command.Glyph, command.Run, command.Shortcut, command.Enabled?.Invoke() ?? true));
             }
             if (Identity.Official) return;
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -312,6 +339,7 @@ public sealed partial class MainWindow : Window
         App.Dialog.Close();
         await App.Dialog.Idle();
         await WakeTraining.Idle();
+        App.Tutor.Study.End();
         App.Tutor.Cancel();
         await Library.Work.Idle();
         await App.Backend.Stop();

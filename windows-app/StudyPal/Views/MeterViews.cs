@@ -173,11 +173,15 @@ sealed partial class ModelButton : UserControl
         panel = Parts.Panel(300, 18, FlyoutPlacementMode.TopEdgeAlignedLeft, Panel);
         button = new()
         {
-            Height = 34, CornerRadius = new(17), Padding = new(13, 0, 12, 0), Flyout = panel,
+            Height = 34, CornerRadius = new(17), Padding = new(13, 0, 12, 0), Flyout = panel, HorizontalAlignment = HorizontalAlignment.Left,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { name, level, Parts.Icon("\uE70D", 9, Palette.Secondary) } },
         };
         Content = button;
         Show();
+        // Beside the camera there is little room: the name of the model gives way, not the buttons after it.
+        SizeChanged += (_, _) => Fit();
+        level.SizeChanged += (_, _) => Fit();
+        void Fit() => name.MaxWidth = Math.Clamp(ActualWidth - level.ActualWidth - 52, 24, 220);
         Loaded += (_, _) =>
         {
             Models.Changed += Show;

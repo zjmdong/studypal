@@ -64,6 +64,11 @@ sealed class FakeService : IDisposable
             await Whole("200 OK", "audio/pcm", [.. Enumerable.Range(0, 16_800).SelectMany(i => BitConverter.GetBytes((short)(600 * Math.Sin(i / 12.0))))]);
             return;
         }
+        if (path.EndsWith("/transcriptions"))
+        {
+            await Whole("200 OK", "application/json", Encoding.UTF8.GetBytes("""{"text":"这一步怎么来的"}"""));
+            return;
+        }
         var request = JsonNode.Parse(body);
         var question = Json.Write(request.At("messages").Items().LastOrDefault(m => m.At("role").Text() == "user").At("content"));
         lock (seen) seen.Add($"{request.At("model").Text()} {request.At("reasoning_effort").Text()} {question}");

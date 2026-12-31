@@ -82,6 +82,12 @@ static partial class Tour
             return;
         }
 
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "live")
+        {
+            await Live(root);
+            return;
+        }
+
         await Samples.Load();
         await Until(() => Library.Chats.Count == 5, "the samples are saved");
         var side = Find<SidebarView>(root);
@@ -492,6 +498,217 @@ static partial class Tour
         await Task.Delay(300);
         await Picture("57-trained");
     }
+    /// A whole live session with a recorded desk and voice: the real capture process, a service on this
+    /// computer. Never the camera and microphone of this computer.
+    private static async Task Live(FrameworkElement root)
+    {
+        if (new[] { "STUDYPAL_TEST_WAV", "STUDYPAL_TEST_FOLLOW_WAV", "STUDYPAL_TEST_VIDEO" }.Any(name => !File.Exists(Environment.GetEnvironmentVariable(name))))
+        {
+            Check(false, "a live session needs recorded material");
+            return;
+        }
+        using var service = new FakeService();
+        var (tutor, study) = (App.Tutor, App.Tutor.Study);
+        async Task Long(Func<bool> done, string what)
+        {
+            for (var i = 0; i < 600 && !done(); i++) await Task.Delay(50);
+            Check(done(), what);
+        }
+        void Happen(string json) => study.Receive(System.Text.Json.Nodes.JsonNode.Parse($$"""{"session":{{study.Session}},"turn":0,{{json}}}"""));
+        App.Settings.SetApi("chat", new(service.Origin + "/inference/go", "deepseek-v4.1-flash"));
+        App.Settings.SetApi("asr", new(service.Origin + "/v1", "ears", "compatible"));
+        App.Settings.SetApi("tts", new(service.Origin + "/v1", "voice", "compatible"));
+        var prefs = App.Settings.All.Copy();
+        (prefs.Json["volume"], prefs.Json["followUp"]) = (0, true);
+        App.Settings.Replace(prefs);
+        await Until(() => tutor.Models.Models.Count == 3, "the models are listed");
+        All<Button>(Find<ChatView>(root)).First(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "开始学习").TourPress();
+        Check(study.Live && Library.Current.Title == "纸上学习", "the session begins");
+        await Task.Delay(150);
+        await Picture("80-opening");
+        var view = Find<ChatView>(root);
+        await Long(() => study.Camera.IsOn && study.Microphone.IsOn, "camera and microphone are on");
+        await Long(() => view.Panel!.Finder.Shown.Width > 0, "the page is shown");
+        await Long(() => study.Listening, "it hears its name");
+        await Task.Delay(700);
+        await Picture("81-listening");
+        await Long(() => Library.Current.Messages.Count > 0, "the question is understood");
+        var question = Library.Current.Messages[0];
+        Check(question.Text == "这一步怎么来的" && question.Body.At("attachments").Items().First().At("camera").Flag() == true, "the page belongs to the question");
+        await Long(() => tutor.Speaking, "the answer is read aloud");
+        var (shown, place) = (view.Panel!.Finder.Shown, view.Panel.Finder.ActualWidth * root.XamlRoot.RasterizationScale);
+        Check(shown.Width >= Math.Min(place, 800) - 1, $"the picture is as fine as its place ({shown} for {place}, camera {study.Mode})");
+        await Long(() => !tutor.Pending, "the answer is complete");
+        await Task.Delay(300);
+        await Picture("82-answer");
+        await Long(() => study.Listening, "it listens for a follow-up");
+        await Long(() => Library.Current.Messages.Count >= 4 && !tutor.Pending && !tutor.Speaking, "the follow-up is answered");
+        log.AppendLine("timing " + Json.Write(Library.Current.Messages[1].Body.At("timing")));
+
+        prefs = App.Settings.All.Copy();
+        prefs.Json["followUp"] = false;
+        App.Settings.Replace(prefs);
+        view.Field.Field.Text = "慢慢说一遍";
+        await Until(() => tutor.CanSend, "a question can be typed");
+        tutor.Send();
+        await Long(() => tutor.Reply?.Text.Length > 0, "a typed question is answered");
+        Check(Library.Current.Messages[4].Body.At("attachments").Items().Any(), "with the page");
+        Check(tutor.Draft.IsEmpty, "the field is empty again");
+        tutor.Stop();
+        await Task.Delay(800);
+        Check(!tutor.Pending && tutor.Status == "已停止回答，可以继续提问", "nothing arrives after stopping");
+        study.Listen();
+        await Long(() => study.Listening, "asked by hand");
+        Check(All<ListenLayer>(root).Any(), "the field shows that it listens");
+        study.FinishListening();
+        Check(tutor.Status == "正在转写", "it can be told to stop listening");
+        // The service on this computer hears the same words in everything.
+        await Long(() => !tutor.Pending && !tutor.Speaking && tutor.Status != "正在转写", "and goes on");
+        log.AppendLine("after listening by hand: " + tutor.Status);
+
+        // The divider, and the place it is kept at.
+        var before = view.Panel!.ActualWidth;
+        view.Divider!.TourDrag(-120);
+        await Task.Delay(300);
+        Check(Math.Abs(before - 120 - view.Panel.ActualWidth) < 2 && App.Store["cameraShare"].Number() < 0.56, $"the divider moves ({before} to {view.Panel.ActualWidth})");
+        Window.PaneOpen = false;
+        await Task.Delay(130);
+        Check(Window.TourSliding && view.ActualWidth > 0 || Motion.Calm, "the sidebar is on its way");
+        await Until(() => !Window.TourSliding, "the sidebar goes");
+        await Task.Delay(400);
+        await Picture("83-wide");
+        Window.PaneOpen = true;
+        await Until(() => !Window.TourSliding, "the sidebar comes");
+
+        // Another page of the app: the session goes on, without a picture.
+        Library.Board = Board.Memory;
+        await Task.Delay(400);
+        Check(study.Live && study.Camera.IsOn, "looking elsewhere does not end the session");
+        Library.Board = Board.Chat;
+        await Until(() => All<ChatView>(root).Any(v => v != view), "the conversation is back");
+        view = Find<ChatView>(root);
+        await Long(() => view.Panel?.Finder.Shown.Width > 0, "the page is shown again");
+
+        // What showing the picture costs, without the capture process.
+        using (var self = System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var used = self.TotalProcessorTime;
+            await Task.Delay(3000);
+            self.Refresh();
+            log.AppendLine($"while live: {(self.TotalProcessorTime - used).TotalMilliseconds / 30:0.0} % of one core, {self.PrivateMemorySize64 >> 20} MB private bytes");
+        }
+        study.Set(Device.Camera, false);
+        await Until(() => study.Camera.State == SlotState.Off, "the camera can be switched off");
+        await Task.Delay(300);
+        await Picture("84-camera-off");
+        study.ShowExample();
+        await Until(() => study.Example, "the example is shown");
+        await Task.Delay(300);
+        await Picture("85-example");
+        study.Set(Device.Microphone, false);
+        await Until(() => study.Microphone.State == SlotState.Off, "the microphone can be switched off");
+        await Task.Delay(200);
+        study.ToggleReadAloud();
+        study.TogglePointing();
+        await Task.Delay(300);
+        await Picture("86-all-off");
+        study.ToggleReadAloud();
+        study.TogglePointing();
+        // What went wrong with a device, as if it did.
+        study.Denied = _ => true;
+        Happen("""
+            "kind":"camera_error","data":{"message":"x"}
+            """);
+        Happen("""
+            "kind":"mic_error","data":{"message":"x"}
+            """);
+        await Task.Delay(400);
+        await Picture("87-denied");
+        study.Denied = _ => false;
+        App.Settings.Theme = "dark";
+        await Task.Delay(300);
+        await Picture("88-denied-dark");
+        study.Set(Device.Camera, true);
+        study.Set(Device.Microphone, true);
+        await Long(() => study.Camera.IsOn && study.Microphone.IsOn, "both come back");
+
+        // Saved settings reach the session once the settings are closed.
+        var session = study.Session;
+        await App.Dialog.Open(SettingsPage.Voice);
+        App.Dialog.Set("preferences", "简短一点");
+        await Until(() => App.Dialog.Saved, "a setting is saved");
+        Check(study.Session == session, "the session waits for the settings to close");
+        App.Dialog.Close();
+        await Long(() => study.Session != session && study.Camera.IsOn && study.Microphone.IsOn, "then it starts again");
+        var back = await study.Pause();
+        Check(study.Live && study.Camera.IsWaiting, "a training gets the microphone");
+        back();
+        await Long(() => study.Camera.IsOn && study.Microphone.IsOn && view.Panel!.Finder.Shown.Width > 0, "and gives it back");
+
+        // Thinking slows it down.
+        await tutor.Models.Save(effort: "high");
+        view.Field.Field.Text = "认真想一想";
+        await Until(() => tutor.CanSend, "the next question");
+        tutor.Send();
+        await Long(() => tutor.Models.ShowsSlow, "it warns about thinking");
+        await Task.Delay(400);
+        await Picture("89-slow-dark");
+        tutor.Models.AnswerSlow(mute: false);
+        await tutor.Models.Save(effort: "none");
+        tutor.Stop();
+
+        App.Settings.Theme = "light";
+        var scale = root.XamlRoot.RasterizationScale;
+        var usual = Window.AppWindow.Size;
+        Window.AppWindow.Resize(new((int)(760 * scale), (int)(560 * scale)));
+        await Task.Delay(900);
+        await Picture("90-small");
+        study.Denied = _ => true;
+        Happen("""
+            "kind":"camera_error","data":{"message":"x"}
+            """);
+        await Task.Delay(400);
+        await Picture("91-small-denied");
+        study.Denied = _ => false;
+        App.Settings.Language = "en";
+        await Task.Delay(900);
+        Check(study.Live && All<StudyPanel>(root).Count() == 1, "another language does not end the session");
+        await Picture("91b-small-english");
+        Window.AppWindow.Resize(usual);
+        await Task.Delay(700);
+        await Picture("91c-english");
+        App.Settings.Language = "zh-CN";
+        await Task.Delay(500);
+        study.Set(Device.Camera, true);
+        await Long(() => study.Camera.IsOn, "the camera is on again");
+
+        // A capture process that dies ends the session with a message.
+        foreach (var process in System.Diagnostics.Process.GetProcessesByName("studypal").Where(p => Parent(p) == Environment.ProcessId)) process.Kill();
+        await Long(() => !study.Live, "a lost capture process ends the session");
+        Check(tutor.Failed && tutor.Status.Length > 0, "and says why: " + tutor.Status);
+        await Task.Delay(400);
+        await Picture("92-lost");
+        study.Begin();
+        await Long(() => study.Camera.IsOn && study.Microphone.IsOn, "a new session starts");
+        study.End();
+        Check(Library.Current.Messages[^1].Text.StartsWith("实时学习已结束"), "the end is written down");
+        await Task.Delay(400);
+        await Picture("93-ended");
+        var chat = Library.Current.Id;
+        await Library.Work.Idle();
+        Library.NewChat();
+        Library.Open(chat);
+        await Until(() => Library.Current.Id == chat && Library.Current.Messages.Count > 4, "it is read back");
+        var photo = await App.Backend.Attachment(chat, Library.Current.Messages[0].Body.At("attachments").Items().First().At("id").Text()!, thumbnail: false);
+        Check(photo is { Images.Count: 1, Camera: true }, "the photo is stored");
+    }
+    private static int Parent(System.Diagnostics.Process process)
+    {
+        var facts = new nint[6];
+        try { return NtQueryInformationProcess(process.Handle, 0, facts, facts.Length * nint.Size, 0) == 0 ? (int)facts[5] : 0; }
+        catch (Exception) { return 0; }
+    }
+    [LibraryImport("ntdll.dll")] private static partial int NtQueryInformationProcess(nint process, int kind, [Out] nint[] facts, int size, nint used);
     private static void TourPress(this Button button) => new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
     private static void TourOpen(this DependencyObject part) => Find<FoldLine>(part).TourPress();
 
