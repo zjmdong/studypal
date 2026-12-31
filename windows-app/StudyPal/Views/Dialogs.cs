@@ -156,6 +156,89 @@ static class Dialogs
         if (choice.Cancel is not null) (dialog.PrimaryButtonText, dialog.DefaultButton) = (choice.Ok, choice.Danger ? ContentDialogButton.Close : ContentDialogButton.Primary);
         return await Show(dialog) == ContentDialogResult.Primary;
     }
+    /// Asks about a new version, and stays until the person or the installer is done with it.
+    public static async Task Update()
+    {
+        if (updating || !App.Updates.Asks) return;
+        updating = true;
+        while (current is not null) await Task.Delay(200);
+        var updates = App.Updates;
+        if (updates.Asks) await ShowUpdate(updates);
+        updating = false;
+        // It may have been put away for a study session and be due again.
+        if (updates.Asks) _ = Update();
+    }
+    private static bool updating;
+    private static async Task ShowUpdate(Updates updates)
+    {
+        var status = Parts.Text("", ink: Palette.Secondary);
+        status.IsTextSelectionEnabled = true;
+        AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        var bar = new ProgressBar { Maximum = 1 };
+        AutomationProperties.SetName(bar, Tr("下载进度"));
+        var page = new StackPanel { Spacing = 14, Width = 420 };
+        ScrollViewer? notes = null;
+        if (updates.Notice!.Notes.Length > 0) page.Children.Add(notes = new() { Content = new RichTextView(updates.Notice.Notes, 14) { Margin = new(0, 0, 14, 0) }, MaxHeight = 240 });
+        page.Children.Add(status);
+        page.Children.Add(bar);
+        var dialog = new ContentDialog { Title = Tr("发现新版本 {version}", ("version", updates.Notice.Version)), Content = page, DefaultButton = ContentDialogButton.Primary };
+        var last = UpdatePhase.Idle;
+        void Sync()
+        {
+            if (!updates.Asks)
+            {
+                dialog.Hide();
+                return;
+            }
+            var phase = updates.Phase;
+            static Visibility When(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+            if (notes is not null) notes.Visibility = When(phase == UpdatePhase.Offer);
+            var before = status.Text;
+            status.Text = updates.Status;
+            status.Visibility = When(status.Text.Length > 0);
+            status.Foreground = phase == UpdatePhase.Offer ? Palette.Wrong : Palette.Secondary;
+            // Not every new number of a download.
+            if (status.Text != before && phase != UpdatePhase.Downloading && status.Text.Length > 0) status.Announce();
+            bar.Visibility = When(phase == UpdatePhase.Downloading);
+            bar.IsIndeterminate = phase == UpdatePhase.Downloading && updates.Total is null;
+            bar.Value = Math.Min(1, updates.Received / Math.Max(1, updates.Total ?? 1));
+            dialog.PrimaryButtonText = phase switch { UpdatePhase.Offer => Tr("立即更新"), UpdatePhase.Downloading => "", _ => Tr("安装并重启") };
+            dialog.SecondaryButtonText = phase == UpdatePhase.Offer ? Tr("跳过此版本") : "";
+            dialog.CloseButtonText = Tr(phase == UpdatePhase.Downloading ? "取消下载" : "稍后");
+            dialog.IsPrimaryButtonEnabled = phase != UpdatePhase.Installing;
+            // The focus went elsewhere while there was no main action. It is only drawn as one with the focus.
+            if (phase != last && last != UpdatePhase.Idle && phase is UpdatePhase.Offer or UpdatePhase.Verified)
+                dialog.DispatcherQueue.TryEnqueue(() => Parts.Inside<Button>(dialog).FirstOrDefault(button => button.Name == "PrimaryButton")?.Focus(FocusState.Programmatic));
+            last = phase;
+        }
+        // The buttons change what the question is about. Only its end closes it.
+        dialog.PrimaryButtonClick += (sender, e) =>
+        {
+            e.Cancel = true;
+            _ = updates.Phase == UpdatePhase.Offer ? updates.Download() : updates.Install();
+        };
+        dialog.SecondaryButtonClick += (sender, e) =>
+        {
+            e.Cancel = true;
+            _ = updates.Skip();
+        };
+        dialog.CloseButtonClick += (_, e) =>
+        {
+            e.Cancel = true;
+            updates.Dismiss();
+        };
+        dialog.Closing += (_, e) =>
+        {
+            // The Escape key.
+            if (!updates.Asks) return;
+            e.Cancel = true;
+            updates.Dismiss();
+        };
+        updates.Changed += Sync;
+        Sync();
+        await Show(dialog);
+        updates.Changed -= Sync;
+    }
     public static Task NewProfile() => Name("新增辅导配置", "", 48, name => Task.FromResult(App.Dialog.AddProfile(name)), "确定");
 #if TOUR
     internal static ContentDialog? TourDialog => current;

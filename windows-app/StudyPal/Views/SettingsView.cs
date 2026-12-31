@@ -18,7 +18,9 @@ public sealed partial class SettingsView : UserControl
         (SettingsPage.General, "通用", "\uE713"), (SettingsPage.Chat, "对话", "\uE8BD"), (SettingsPage.Voice, "语音和音色", "\uE720"), (SettingsPage.Api, "API 配置", "\uE8D7"),
         (SettingsPage.Storage, "存储", "\uEDA2"), (SettingsPage.Updates, "软件更新", "\uE895"), (SettingsPage.About, "关于", "\uE946"),
     ];
-    private readonly Border card = new() { CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Palette.Divider, Background = Palette.Sheet, MaxWidth = 860, MaxHeight = 640, Margin = new(24, 52, 24, 24) };
+    private readonly Border card = new() { CornerRadius = new(20), BorderThickness = new(1), BorderBrush = Palette.Frame, Background = Palette.Sheet, MaxWidth = 860, MaxHeight = 640, Margin = new(24, 52, 24, 24) };
+    private readonly Border smoke = new() { Background = Palette.Smoke };
+    private bool leaving;
     // Made again for another language.
     private Grid? sheet;
     private ListView places = new();
@@ -36,7 +38,7 @@ public sealed partial class SettingsView : UserControl
         Visibility = Visibility.Collapsed;
         TabFocusNavigation = Microsoft.UI.Xaml.Input.KeyboardNavigationMode.Cycle;
         AutomationProperties.SetIsDialog(this, true);
-        Content = new Grid { Background = Palette.Smoke, Children = { card } };
+        Content = new Grid { Children = { smoke, card } };
         KeyDown += (_, e) =>
         {
             if (e.Key != VirtualKey.Escape) return;
@@ -45,22 +47,39 @@ public sealed partial class SettingsView : UserControl
         };
         Draft.Changed += Show;
         Draft.Closed += Show;
+        App.Updates.Changed += () => { if (Draft.Page == SettingsPage.Updates) form.Sync(); };
     }
 
     private void Show()
     {
         if (Draft.Page is not { } page)
         {
-            if (Visibility == Visibility.Collapsed) return;
-            Visibility = Visibility.Collapsed;
-            (card.Child, sheet, form, training, shown) = (null, null, new(), null, default);
+            if (Visibility == Visibility.Collapsed || leaving) return;
+            // What lies below takes the pointer and the keys at once.
+            (leaving, IsHitTestVisible) = (true, false);
             (before as Control)?.Focus(FocusState.Programmatic);
+            Motion.Leave(this, 0, () =>
+            {
+                if (!leaving) return;
+                leaving = false;
+                Visibility = Visibility.Collapsed;
+                (card.Child, sheet, form, training, shown) = (null, null, new(), null, default);
+            });
             return;
         }
+        if (leaving)
+        {
+            // Opened again on its way out.
+            (leaving, shown) = (false, default);
+            Visibility = Visibility.Collapsed;
+        }
+        IsHitTestVisible = true;
         if (Visibility == Visibility.Collapsed)
         {
             before = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot);
             Visibility = Visibility.Visible;
+            Motion.Enter(smoke, 0);
+            Motion.Enter(card, 18, 320, 0.97f);
         }
         if (Draft.Training is { } running)
         {
@@ -116,7 +135,7 @@ public sealed partial class SettingsView : UserControl
         at = scroll.VerticalOffset;
         AutomationProperties.SetName(this, Tr("设置"));
         var list = places = new() { SelectionMode = ListViewSelectionMode.Single };
-        (title, note, scroll) = (Parts.Line("", 20, strong: true), Parts.Text("", 13), new() { Padding = new(24, 4, 24, 24) });
+        (title, note, scroll) = (Parts.Line("", 20, strong: true), Parts.Text("", 13), new());
         AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
         (note.Opacity, note.OpacityTransition) = (0, new() { Duration = TimeSpan.FromMilliseconds(400) });
         (note.MaxLines, note.TextTrimming, note.TextAlignment, note.VerticalAlignment) = (2, TextTrimming.CharacterEllipsis, TextAlignment.Right, VerticalAlignment.Center);
@@ -140,7 +159,7 @@ public sealed partial class SettingsView : UserControl
         var body = new Grid { RowDefinitions = { new() { Height = GridLength.Auto }, new() }, Children = { head, scroll.At(0, 1) } };
         var side = new Grid
         {
-            RowDefinitions = { new() { Height = GridLength.Auto }, new() }, Background = Palette.Side, Padding = new(4, 16, 4, 8),
+            RowDefinitions = { new() { Height = GridLength.Auto }, new() }, Background = Palette.Side, Padding = new(6, 20, 4, 8),
             Children = { new TextBlock { Text = Tr("设置"), FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new(12, 0, 0, 12) }, places.At(0, 1) },
         };
         var all = Parts.Columns(0, new(200), Parts.Rest);
@@ -340,10 +359,10 @@ public sealed partial class SettingsView : UserControl
         form.Row("当前版本", Fact(Identity.Version));
         form.Row("自动检查更新", form.Switch(() => Draft.Values.On("updateAutomatic"), on => Draft.Set("updateAutomatic", on)));
         form.Row("更新源", form.Choose(() => [("auto", Tr("自动选择")), ("github", "GitHub"), ("cloudflare", "Cloudflare")], () => Draft.Values["updateSource"], value => Draft.Set("updateSource", value)));
-        // The check itself comes with the installer.
-        var check = Button("检查更新", "\uE895", () => { });
-        check.IsEnabled = false;
-        form.Foot(check, () => Tr("开发版不检查更新。"));
+        // With the source that is chosen here, which may not be saved yet.
+        var check = Button("检查更新", "\uE895", () => _ = App.Updates.Check(automatic: false, Draft.Values["updateSource"]));
+        form.Each(() => check.IsEnabled = StudyPal.Updates.Possible && !App.Updates.Checking && App.Updates.Phase == UpdatePhase.Idle);
+        form.Foot(check, () => StudyPal.Updates.Possible ? App.Updates.Result : Tr("开发版不检查更新。"));
     }
 
     private static void About(Form form)
@@ -379,7 +398,7 @@ public sealed partial class SettingsView : UserControl
     }
     private static Button Button(string name, string? glyph, Action run)
     {
-        var button = new Button { Content = glyph is null ? Tr(name) : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = Tr(name) } } } };
+        var button = new Button { Content = glyph is null ? Tr(name) : new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 16 }, new TextBlock { Text = Tr(name) } } } };
         if (glyph is not null) AutomationProperties.SetName(button, Tr(name));
         button.Click += (_, _) => run();
         return button;
@@ -393,7 +412,7 @@ public sealed partial class SettingsView : UserControl
 /// present value, and a control tells only what differs from it.
 sealed class Form
 {
-    public StackPanel Body { get; } = new() { Spacing = 4 };
+    public StackPanel Body { get; } = new() { Spacing = 6, Margin = new(24, 4, 24, 24) };
     private readonly List<Action> parts = [];
 
     public void Each(Action sync) => parts.Add(sync);
@@ -412,7 +431,7 @@ sealed class Form
         Body.Children.Add(line);
     }
     public void Gap() => Body.Children.Add(new Border { Height = 10 });
-    private static Border Card(UIElement content) => new() { CornerRadius = new(4), BorderThickness = new(1), BorderBrush = Palette.Divider, Background = Palette.Card, Padding = new(16, 11, 14, 11), Child = content };
+    private static Border Card(UIElement content) => new() { CornerRadius = new(12), BorderThickness = new(1), BorderBrush = Palette.Frame, Background = Palette.Card, Padding = new(16, 11, 14, 11), Child = content };
     public void Wide(UIElement content) => Body.Children.Add(Card(content));
     public Border Row(string name, FrameworkElement control, Func<string>? note = null, Func<bool>? when = null)
     {

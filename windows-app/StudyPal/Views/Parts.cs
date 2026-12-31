@@ -1,9 +1,13 @@
+using System.Numerics;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
+using static StudyPal.Language;
 
 namespace StudyPal;
 
@@ -86,13 +90,39 @@ static class Parts
         row.Click += (_, _) => run();
         return row;
     }
+    /// Everything of one kind in a part that is on the screen.
+    public static IEnumerable<T> Inside<T>(DependencyObject part) where T : DependencyObject
+    {
+        if (part is T found) yield return found;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(part); i++)
+            foreach (var inner in Inside<T>(VisualTreeHelper.GetChild(part, i))) yield return inner;
+    }
+    /// One of several, side by side.
+    public static ListView Capsules(IEnumerable<(string Key, string Name)> choices, string chosen, Action<string> choose)
+    {
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Margin = new(-4, 0, 0, 0), ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["StudyRow"], ItemContainerStyle = Style("StudyCapsule") };
+        foreach (var state in new[] { "", "PointerOver", "Pressed" }) list.Resources["ListViewItemBackgroundSelected" + state] = Palette.Halo;
+        ScrollViewer.SetHorizontalScrollMode(list, ScrollMode.Auto);
+        ScrollViewer.SetVerticalScrollMode(list, ScrollMode.Disabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Hidden);
+        ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        foreach (var (key, name) in choices)
+        {
+            var item = new ListViewItem { Content = Line(Tr(name)), Tag = key };
+            AutomationProperties.SetName(item, Tr(name));
+            list.Items.Add(item);
+            if (key == chosen) list.SelectedItem = item;
+        }
+        list.SelectionChanged += (_, _) => { if ((list.SelectedItem as FrameworkElement)?.Tag is string key) choose(key); };
+        return list;
+    }
     /// A panel of its own above the window, filled each time it opens.
     public static Flyout Panel(double width, double padding, FlyoutPlacementMode place, Func<UIElement> content)
     {
         var look = new Style(typeof(FlyoutPresenter));
         foreach (var (what, value) in new (DependencyProperty, object)[]
         {
-            (FrameworkElement.MinWidthProperty, width), (FrameworkElement.MaxWidthProperty, width), (Control.PaddingProperty, new Thickness(padding)),
+            (Control.CornerRadiusProperty, new CornerRadius(18)), (FrameworkElement.MinWidthProperty, width), (FrameworkElement.MaxWidthProperty, width), (Control.PaddingProperty, new Thickness(padding)),
             (Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch), (ScrollViewer.HorizontalScrollModeProperty, ScrollMode.Disabled), (ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled),
         }) look.Setters.Add(new Setter(what, value));
         var panel = new Flyout { Placement = place, FlyoutPresenterStyle = look };
@@ -107,6 +137,68 @@ static class Motion
 {
     private static readonly Windows.UI.ViewManagement.UISettings System = new();
     public static bool Calm => App.Settings.Motion == "reduce" || !System.AnimationsEnabled;
+
+    /// Something new comes from `from` below its place. Only the compositor works on it, so it is smooth
+    /// whatever else happens.
+    public static void Enter(UIElement part, float from, int time = 280, float scale = 1) => Move(part, new(0, from, 0), scale, 0, time);
+    /// From another place, in full view.
+    public static void Glide(UIElement part, float x, float y, int time = 380) => Move(part, new(x, y, 0), 1, 1, time);
+    private static void Move(UIElement part, Vector3 from, float scale, float opacity, int time)
+    {
+        if (Calm) return;
+        var visual = Ready(part);
+        var ease = visual.Compositor.CreateCubicBezierEasingFunction(new(0.2f, 0), new(0, 1));
+        var shift = visual.Compositor.CreateVector3KeyFrameAnimation();
+        shift.InsertKeyFrame(0, from + part.Translation);
+        shift.InsertKeyFrame(1, part.Translation, ease);
+        shift.Duration = TimeSpan.FromMilliseconds(time);
+        visual.StartAnimation("Translation", shift);
+        if (opacity < 1) Fade(visual, opacity, 1, time * 2 / 3);
+        if (scale == 1) return;
+        visual.CenterPoint = new((float)part.ActualSize.X / 2, (float)part.ActualSize.Y / 2, 0);
+        var grow = visual.Compositor.CreateVector3KeyFrameAnimation();
+        grow.InsertKeyFrame(0, new(scale, scale, 1));
+        grow.InsertKeyFrame(1, Vector3.One, ease);
+        grow.Duration = TimeSpan.FromMilliseconds(time);
+        visual.StartAnimation("Scale", grow);
+    }
+    /// Something goes to `to` below its place and is then taken away.
+    public static void Leave(UIElement part, float to, Action done, int time = 140)
+    {
+        if (Calm)
+        {
+            done();
+            return;
+        }
+        var visual = Ready(part);
+        var batch = visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        var shift = visual.Compositor.CreateVector3KeyFrameAnimation();
+        shift.InsertKeyFrame(1, part.Translation + new Vector3(0, to, 0), visual.Compositor.CreateCubicBezierEasingFunction(new(0.4f, 0), new(1, 1)));
+        shift.Duration = TimeSpan.FromMilliseconds(time);
+        visual.StartAnimation("Translation", shift);
+        Fade(visual, null, 0, time);
+        batch.End();
+        batch.Completed += (_, _) =>
+        {
+            done();
+            // It may come again.
+            visual.StopAnimation("Opacity");
+            visual.Opacity = 1;
+        };
+    }
+    private static Visual Ready(UIElement part)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(part, true);
+        return ElementCompositionPreview.GetElementVisual(part);
+    }
+    private static void Fade(Visual visual, float? from, float to, int time)
+    {
+        var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+        if (from is { } start) fade.InsertKeyFrame(0, start);
+        fade.InsertKeyFrame(1, to);
+        fade.Duration = TimeSpan.FromMilliseconds(time);
+        visual.StartAnimation("Opacity", fade);
+    }
 }
 
 /// Keeps the end of growing content in view until the person scrolls up.

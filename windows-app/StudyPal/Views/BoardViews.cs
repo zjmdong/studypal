@@ -14,12 +14,14 @@ sealed partial class BoardFrame : UserControl
 {
     private readonly ScrollViewer scroll = new() { HorizontalScrollMode = ScrollMode.Disabled };
     public StackPanel Page { get; } = new() { Spacing = 18, MaxWidth = 980 };
+    /// Where the page begins in a window of this width.
+    public static double TextLeft(double width) => Math.Max(28, (width - 980) / 2);
     /// The end of the page is nearly in view.
     public event Action? NearEnd;
 
     public BoardFrame(string note, params UIElement[] tools)
     {
-        var back = new Button { Style = Parts.Style("QuietButton"), Width = 36, Height = 36, Padding = new(0), Content = Parts.Icon("\uE72B", 14) }.Named(Tr("回到对话"));
+        var back = new Button { Style = Parts.Style("QuietButton"), Width = 36, Height = 36, Padding = new(0), Content = Parts.Icon("\uE72B", 16) }.Named(Tr("回到对话"));
         back.Click += (_, _) => App.Library.Board = Board.Chat;
         var words = Parts.Text(Tr(note), ink: Palette.Secondary);
         words.VerticalAlignment = VerticalAlignment.Center;
@@ -53,7 +55,7 @@ sealed partial class BoardFrame : UserControl
     /// A search field and the choice of a project, in one row.
     public static Grid Filters(string label, string words, Action<string> search, string project, Action<string> choose)
     {
-        var box = new AutoSuggestBox { PlaceholderText = Tr(label), QueryIcon = new SymbolIcon(Symbol.Find), Text = words, VerticalAlignment = VerticalAlignment.Center }.Named(Tr(label), tip: false);
+        var box = new AutoSuggestBox { PlaceholderText = Tr(label), QueryIcon = Parts.Icon("\uE721", 14), Text = words, VerticalAlignment = VerticalAlignment.Center }.Named(Tr(label), tip: false);
         box.TextChanged += (_, _) => search(box.Text);
         var name = Parts.Line("");
         name.MaxWidth = 170;
@@ -96,14 +98,13 @@ sealed partial class BoardFrame : UserControl
         var page = new StackPanel
         {
             Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, Padding = new(0, 48, 0, 48),
-            Children = { new Border { Width = 72, Height = 72, CornerRadius = new(36), Background = Palette.Bubble, Child = Center(Drawn.Any(glyph, 28, Palette.Brand)) }, name, words },
+            Children = { new Border { Width = 72, Height = 72, CornerRadius = new(36), Background = Palette.Bubble, Child = Center(Parts.Icon(glyph, 28, Palette.Brand)) }, name, words },
         };
         if (more is not null) page.Children.Add(more);
         return page;
     }
-    /// The line keeps it apart from the page where both have the same colour.
     public static Border Card(UIElement content, Thickness room = default) =>
-        new() { Background = Palette.Panel, BorderBrush = Palette.Divider, BorderThickness = new(1), CornerRadius = new(8), Padding = room, Child = content };
+        new() { Background = Palette.Panel, BorderBrush = Palette.Frame, BorderThickness = new(1), CornerRadius = new(16), Padding = room, Child = content };
     private static FrameworkElement Center(FrameworkElement part)
     {
         (part.HorizontalAlignment, part.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
@@ -133,7 +134,7 @@ sealed partial class BoardFrame : UserControl
         Grid Mark(TextBlock name)
         {
             var row = Parts.Columns(5, GridLength.Auto, Parts.Rest);
-            row.Children.Add(Parts.Icon("\uE8BD", 12, Palette.Brand));
+            row.Children.Add(Parts.Icon("\uE8BD", 14, Palette.Brand));
             row.Children.Add(name.At(1));
             return row;
         }

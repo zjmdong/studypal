@@ -157,7 +157,7 @@ public sealed partial class CoreTests
             }
         Assert.IsGreaterThan(30, said);
         // Names that go through a variable first, such as those of the menu.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(Here(), "StudyPal"), "*.cs", SearchOption.AllDirectories).Where(file => !file.Contains(@"\obj\") && Path.GetFileName(file) is not ("Samples.cs" or "Tour.cs" or "TourBoards.cs")))
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(Here(), "StudyPal"), "*.cs", SearchOption.AllDirectories).Where(file => !file.Contains(@"\obj\") && Path.GetFileName(file) is not ("Samples.cs" or "Tour.cs" or "TourBoards.cs" or "TourSizes.cs")))
             foreach (Match match in ChineseTexts().Matches(string.Join("\n", File.ReadLines(file).Where(line => !line.TrimStart().StartsWith("//")))))
                 if (match.Groups[1].Value is var key and not ("简体中文" or "实时学习已结束 · ") && Language.English(key) is null) missing.Add($"{Path.GetFileName(file)}: {key}");
         Assert.AreEqual("", string.Join("\n", missing.Distinct()));

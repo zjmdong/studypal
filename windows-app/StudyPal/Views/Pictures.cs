@@ -60,9 +60,11 @@ static class Pictures
     }
 
     /// The mark of StudyPal.
+    /// Its height for a width of one.
+    public const double LoopShape = 0.84;
     public static Microsoft.UI.Xaml.Controls.Image Loop(int width) => new()
     {
-        Source = new BitmapImage(new(Path.Combine(AppContext.BaseDirectory, "Assets", "ink-loop.png"))) { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = width }, Width = width, Height = width * 0.84,
+        Source = new BitmapImage(new(Path.Combine(AppContext.BaseDirectory, "Assets", "ink-loop.png"))) { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = width }, Width = width, Height = width * LoopShape,
     };
     public static BitmapImage? Show(string address, int width = 0)
     {

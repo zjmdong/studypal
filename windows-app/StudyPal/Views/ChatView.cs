@@ -15,7 +15,7 @@ public sealed partial class ChatView : UserControl
     private static Tutor Tutor => App.Tutor;
     private readonly Chat chat;
     private readonly Grid root = new(), talk = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), AllowDrop = true };
-    private readonly StackPanel thread = new() { Spacing = 24, MaxWidth = TextWidth };
+    private readonly Thread thread;
     private readonly ScrollViewer scroll = new() { Visibility = Visibility.Collapsed };
     private readonly ScrollFollower follower;
     private readonly Composer composer = new();
@@ -36,23 +36,29 @@ public sealed partial class ChatView : UserControl
     public ChatView(Chat chat)
     {
         this.chat = chat;
-        var room = new Grid { Children = { thread } };
+        var room = new Grid();
         scroll.Content = room;
         follower = new(scroll, room);
+        room.Children.Add(thread = new(scroll, follower) { MaxWidth = TextWidth });
         AutomationProperties.SetName(scroll, Tr("对话消息"));
         state.Margin = new(40, 0, 0, 0);
         AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
-        greeting.Children.Add(Greeting());
+        greeting.Children.Add(welcome);
         greeting.Children.Add(suggestions);
         Suggest("看一道例题", "\uE82D", () => Tutor.Start(StudyExample.Algebra));
         Suggest("理清解题思路", "\uE945", () => Tutor.Start(StudyExample.Motion));
-        Suggest("换一道练习", "\uE70F", () => Tutor.Practice(App.Store));
+        Suggest("换一道练习", "\uE8AC", () => Tutor.Practice(App.Store));
         talk.Children.Add(scroll);
         talk.Children.Add(greeting);
         root.Children.Add(talk);
         Content = root;
         root.SizeChanged += (_, _) => Split();
-        composer.SizeChanged += (_, _) => Fit();
+        talk.SizeChanged += (_, _) => Shrink();
+        composer.SizeChanged += (_, _) =>
+        {
+            Fit();
+            Shrink();
+        };
         talk.DragOver += (_, e) =>
         {
             if (!Pictures.Has(e.DataView) || !Tutor.Draft.AcceptsFiles) return;
@@ -96,7 +102,7 @@ public sealed partial class ChatView : UserControl
     }
     private void Suggest(string name, string glyph, Action run)
     {
-        var button = new Button { CornerRadius = new(17), Padding = new(16, 6, 16, 7), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Parts.Icon(glyph, 15), Parts.Line(Tr(name)) } } }.Named(Tr(name), tip: false);
+        var button = new Button { CornerRadius = new(17), Padding = new(16, 6, 16, 7), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Parts.Icon(glyph, 16, Palette.Brand), Parts.Line(Tr(name)) } } }.Named(Tr(name), tip: false);
         button.Click += (_, _) => run();
         suggestions.Children.Add(button);
     }
@@ -138,8 +144,9 @@ public sealed partial class ChatView : UserControl
         for (var i = 0; i < wanted.Count; i++)
         {
             if (i < thread.Children.Count && ReferenceEquals(thread.Children[i], wanted[i])) continue;
-            thread.Children.Remove(wanted[i]);
+            var known = thread.Children.Remove(wanted[i]);
             thread.Children.Insert(i, wanted[i]);
+            if (!known && IsLoaded) Motion.Enter(wanted[i], 12);
         }
         while (thread.Children.Count > wanted.Count) thread.Children.RemoveAt(thread.Children.Count - 1);
         // A new question or reply always brings the end of the conversation into view.
@@ -152,6 +159,8 @@ public sealed partial class ChatView : UserControl
         // Before it is on the screen, an element does not tell its parent.
         if (greets == empty) return;
         var typing = composer.HasFocus;
+        var moves = greets is not null && IsLoaded;
+        var from = moves ? composer.TransformToVisual(root).TransformPoint(default) : default;
         if (greets is { } before) (before ? greeting : (Panel)talk).Children.Remove(composer);
         greets = empty;
         scroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
@@ -162,6 +171,11 @@ public sealed partial class ChatView : UserControl
         if (empty) greeting.Children.Insert(1, composer); else talk.Children.Add(composer);
         if (typing) composer.FocusLater();
         Fit();
+        if (!moves || Motion.Calm) return;
+        // With the first question the field goes down to its place.
+        root.UpdateLayout();
+        var to = composer.TransformToVisual(root).TransformPoint(default);
+        Motion.Glide(composer, (float)(from.X - to.X), (float)(from.Y - to.Y));
     }
     /// The camera beside the conversation comes or goes.
     private void Seat(bool live)
@@ -235,10 +249,29 @@ public sealed partial class ChatView : UserControl
         if (App.Library.Target is not { } target || !shown.TryGetValue(target, out var view)) return;
         App.Library.Target = null;
         follower.Pause();
-        DispatcherQueue.TryEnqueue(() => scroll.ChangeView(null, view.TransformToVisual(thread).TransformPoint(default).Y, null, true));
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            thread.Settle();
+            scroll.ChangeView(null, view.TransformToVisual(thread).TransformPoint(default).Y, null, true);
+        });
     }
 
-    private static StackPanel Greeting() => new()
+    /// In a low window the mark gives way first, then the words.
+    private void Shrink()
+    {
+        if (greets != true || talk.ActualHeight <= 0) return;
+        var room = talk.ActualHeight - composer.ActualHeight - 26 - 12 - (suggestions.ActualHeight + 18) - 20;
+        // Mark, title and note with the gaps between them.
+        var words = welcome.Children.Skip(1).Sum(part => part.DesiredSize.Height) + 10;
+        var mark = (FrameworkElement)welcome.Children[0];
+        var size = Math.Min(125, (room - words - 20) / Pictures.LoopShape);
+        mark.Visibility = size >= 56 ? Visibility.Visible : Visibility.Collapsed;
+        if (size >= 56) (mark.Width, mark.Height) = (size, size * Pictures.LoopShape);
+        welcome.Visibility = room >= words ? Visibility.Visible : Visibility.Collapsed;
+        // Not in the middle of the paper but a little above it, as far as there is room.
+        greeting.Padding = new(0, 12, 0, Math.Clamp(room - words - 100, 8, 36));
+    }
+    private readonly StackPanel welcome = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10, Margin = new(24, 0, 24, 0),
         Children =

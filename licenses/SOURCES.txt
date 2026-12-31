@@ -22,6 +22,8 @@ https://github.com/microsoft/onnxruntime
 
 Native Windows app: windows-app-libraries.txt lists the libraries that read Markdown and draw formulas,
 and the KaTeX fonts (SIL Open Font License 1.1). Its interface is the Windows App SDK (WinUI) 2.7.2 of Microsoft, see windows-app-sdk.txt.
+Its typeface is Bricolage Grotesque, SIL Open Font License 1.1, see OFL-BricolageGrotesque.txt.
+https://github.com/ateliertriay/bricolage
 .NET 10 and C#/WinRT, .NET Foundation and Contributors, MIT license
 https://github.com/dotnet/runtime
 https://github.com/microsoft/CsWinRT

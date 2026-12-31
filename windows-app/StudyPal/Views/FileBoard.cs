@@ -28,14 +28,7 @@ sealed partial class FileBoard : UserControl
         meter.Click += (_, _) => _ = Dialogs.Settings(SettingsPage.Storage);
         frame = new("对话里的图片、PDF、文本和学习时拍的画面，都在这里。", meter);
         filters.Children.Add(BoardFrame.Filters("搜索文件名", Shelf.Query, words => Shelf.Query = words, Shelf.Project, id => Shelf.Project = id));
-        var kinds = new SelectorBar { Margin = new(-10, 0, 0, 0) }.Named(Tr("按类型筛选"), tip: false);
-        foreach (var (key, name) in FileShelf.Kinds)
-        {
-            var item = new SelectorBarItem { Text = Tr(name), Tag = key };
-            kinds.Items.Add(item);
-            if (key == Shelf.Kind) kinds.SelectedItem = item;
-        }
-        kinds.SelectionChanged += (_, _) => Shelf.Kind = kinds.SelectedItem?.Tag as string ?? "";
+        var kinds = Parts.Capsules(FileShelf.Kinds, Shelf.Kind, key => Shelf.Kind = key).Named(Tr("按类型筛选"), tip: false);
         filters.Children.Add(kinds);
         foreach (var part in new UIElement[] { notice, filters, busy, empty, tiles }) frame.Page.Children.Add(part);
         frame.NearEnd += () => { if (Shelf.More) _ = Shelf.Next(); };
@@ -134,13 +127,13 @@ sealed partial class FileCard : UserControl
         if ((item.Kind == "pdf" ? "PDF" : item.IsCamera ? Tr("{n} 张", ("n", item.Count)) : null) is { } badge)
             frame.Children.Add(new Border
             {
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(165, 0, 0, 0)), CornerRadius = new(4), Padding = new(7, 2, 7, 3), Margin = new(8), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(165, 0, 0, 0)), CornerRadius = new(8), Padding = new(8, 2, 8, 3), Margin = new(8), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
                 Child = Parts.Text(badge, 12, new SolidColorBrush(Microsoft.UI.Colors.White), strong: true),
             });
         var open = new Button
         {
-            Style = Parts.Style("QuietButton"), Padding = new(0), CornerRadius = new(8), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Content = new Border { Child = frame, CornerRadius = new(8), BorderThickness = new(1), BorderBrush = Palette.Divider },
+            Style = Parts.Style("QuietButton"), Padding = new(0), CornerRadius = new(14), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = new Border { Child = frame, CornerRadius = new(14), BorderThickness = new(1), BorderBrush = Palette.Divider },
         }.Named(Tr("打开 {name}", ("name", item.Title)), tip: false);
         open.Click += (_, _) => _ = App.Shelf.View(item);
         var name = Parts.Line(item.Title, strong: true);
@@ -203,7 +196,7 @@ sealed partial class PhotoPages : UserControl
             var look = new Grid { Height = 110, Background = Palette.Tint };
             var button = new ToggleButton
             {
-                Padding = new(2), CornerRadius = new(8), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = new Border { CornerRadius = new(6), Child = look },
+                Padding = new(2), CornerRadius = new(14), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = new Border { CornerRadius = new(12), Child = look },
             }.Named(Tr("放大 {name}", ("name", name)));
             button.Click += (_, _) => Choose(button, id);
             tiles.Children.Add(button);

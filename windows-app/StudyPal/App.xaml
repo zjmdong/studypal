@@ -6,7 +6,225 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!-- After those of the system: what comes later wins. -->
+                <ResourceDictionary>
+                    <ResourceDictionary.ThemeDictionaries>
+                        <!-- Soft surfaces of our own instead of the frames and lines of the system. High contrast keeps the system's. -->
+                        <ResourceDictionary x:Key="Light">
+                            <SolidColorBrush x:Key="StudyChosen" Color="#FFFFFFFF" />
+                            <SolidColorBrush x:Key="StudyChosenOver" Color="#D9FFFFFF" />
+                            <SolidColorBrush x:Key="StudyDown" Color="#1A1C3B6B" />
+                            <SolidColorBrush x:Key="StudyFill" Color="#12204A8C" />
+                            <SolidColorBrush x:Key="StudyFillDown" Color="#2A204A8C" />
+                            <SolidColorBrush x:Key="StudyFillOff" Color="#0A204A8C" />
+                            <SolidColorBrush x:Key="StudyFillOver" Color="#1E204A8C" />
+                            <SolidColorBrush x:Key="StudyHover" Color="#0F1C3B6B" />
+                            <SolidColorBrush x:Key="StudyOff" Color="#5C191A1C" />
+                            <SolidColorBrush x:Key="StudyPop" Color="#FFFFFFFF" />
+                            <SolidColorBrush x:Key="StudyPopEdge" Color="#1A1C3B6B" />
+                            <SolidColorBrush x:Key="StudySmoke" Color="#4D10203A" />
+                            <SolidColorBrush x:Key="StudyClear" Color="Transparent" />
+                            <SolidColorBrush x:Key="StudyFocus" Color="#FF155ED0" />
+                            <StaticResource x:Key="ButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ToggleButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ComboBoxBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="TextControlBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="RepeatButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ToggleButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="HyperlinkButtonBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="HyperlinkButtonBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="StudyChosen" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="StudyChosenOver" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="StudyChosenOver" />
+                            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ContentDialogBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ToolTipBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ContentDialogSmokeFill" ResourceKey="StudySmoke" />
+                            <StaticResource x:Key="AccentButtonForegroundDisabled" ResourceKey="StudyOff" />
+                            <StaticResource x:Key="SliderTrackFill" ResourceKey="StudyFillDown" /> 
+                            <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="StudyFillDown" /> 
+                            <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="StudyFocus" />
+                            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="StudyFillOff" />
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="Dark">
+                            <SolidColorBrush x:Key="StudyChosen" Color="#22FFFFFF" />
+                            <SolidColorBrush x:Key="StudyChosenOver" Color="#2AFFFFFF" />
+                            <SolidColorBrush x:Key="StudyDown" Color="#0CFFFFFF" />
+                            <SolidColorBrush x:Key="StudyFill" Color="#16FFFFFF" />
+                            <SolidColorBrush x:Key="StudyFillDown" Color="#10FFFFFF" />
+                            <SolidColorBrush x:Key="StudyFillOff" Color="#0BFFFFFF" />
+                            <SolidColorBrush x:Key="StudyFillOver" Color="#24FFFFFF" />
+                            <SolidColorBrush x:Key="StudyHover" Color="#12FFFFFF" />
+                            <SolidColorBrush x:Key="StudyOff" Color="#5CFFFFFF" />
+                            <SolidColorBrush x:Key="StudyPop" Color="#FF2A2B30" />
+                            <SolidColorBrush x:Key="StudyPopEdge" Color="#22FFFFFF" />
+                            <SolidColorBrush x:Key="StudySmoke" Color="#99000000" />
+                            <SolidColorBrush x:Key="StudyClear" Color="Transparent" />
+                            <SolidColorBrush x:Key="StudyFocus" Color="#FF85B9FF" />
+                            <StaticResource x:Key="ButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ToggleButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ComboBoxBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="TextControlBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ComboBoxBackgroundUnfocused" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="RepeatButtonBackground" ResourceKey="StudyFill" />
+                            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="StudyFillOver" />
+                            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ToggleButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="StudyFillOff" />
+                            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ToggleButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="AccentButtonBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ComboBoxItemPillFillBrush" ResourceKey="StudyClear" />
+                            <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="HyperlinkButtonBackgroundPointerOver" ResourceKey="StudyHover" />
+                            <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="HyperlinkButtonBackgroundPressed" ResourceKey="StudyDown" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="StudyChosen" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="StudyChosenOver" />
+                            <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="StudyChosenOver" />
+                            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ContentDialogBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ToolTipBackground" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="StudyPop" />
+                            <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="StudyPopEdge" />
+                            <StaticResource x:Key="ContentDialogSmokeFill" ResourceKey="StudySmoke" />
+                            <StaticResource x:Key="AccentButtonForegroundDisabled" ResourceKey="StudyOff" />
+                            <StaticResource x:Key="SliderTrackFill" ResourceKey="StudyFillDown" /> 
+                            <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="StudyFillDown" /> 
+                            <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="StudyFillDown" />
+                            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="StudyFocus" />
+                            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="StudyFillOff" />
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="HighContrast">
+                            <StaticResource x:Key="StudyHover" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="StudyDown" ResourceKey="SystemColorHighlightColorBrush" />
+                            <StaticResource x:Key="StudyOff" ResourceKey="SystemColorGrayTextColorBrush" />
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                    <FontFamily x:Key="ContentControlThemeFontFamily">ms-appx:///Assets/BricolageGrotesque.ttf#Bricolage Grotesque, Microsoft YaHei UI</FontFamily>
+                    <FontFamily x:Key="SymbolThemeFontFamily">ms-appx:///Assets/StudyPalIcons.ttf#StudyPal Icons, Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+                    <CornerRadius x:Key="ControlCornerRadius">10</CornerRadius>
+                    <CornerRadius x:Key="OverlayCornerRadius">16</CornerRadius>
+                    <CornerRadius x:Key="ListViewItemCornerRadius">10</CornerRadius>
+                    <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1.5</Thickness>
+                    <Thickness x:Key="TextControlThemePadding">11,6,6,5</Thickness>
+                </ResourceDictionary>
             </ResourceDictionary.MergedDictionaries>
+            <FontFamily x:Key="StudyFont">ms-appx:///Assets/BricolageGrotesque.ttf#Bricolage Grotesque, Microsoft YaHei UI</FontFamily>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource StudyFont}" />
+            </Style>
+            <ItemsPanelTemplate x:Key="StudyRow">
+                <StackPanel Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+            <Style x:Key="StudyCapsule" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="CornerRadius" Value="17" />
+            </Style>
+            <Style TargetType="FontIcon">
+                <Setter Property="FontFamily" Value="{StaticResource SymbolThemeFontFamily}" />
+            </Style>
+            <Style TargetType="RichTextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource StudyFont}" />
+            </Style>
             <!-- The blue of StudyPal wherever a control would use the accent colour of the system. -->
             <Color x:Key="SystemAccentColor">#155ED0</Color>
             <Color x:Key="SystemAccentColorDark1">#155ED0</Color>
@@ -20,27 +238,31 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
                             <Grid x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Grid.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.14" />
+                                </Grid.BackgroundTransition>
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
                                         <VisualState x:Name="PointerOver">
                                             <VisualState.Setters>
-                                                <Setter Target="Box.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                <Setter Target="Box.Background" Value="{ThemeResource StudyHover}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Pressed">
                                             <VisualState.Setters>
-                                                <Setter Target="Box.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                <Setter Target="Box.Background" Value="{ThemeResource StudyDown}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                         <VisualState x:Name="Disabled">
                                             <VisualState.Setters>
-                                                <Setter Target="Content.Foreground" Value="{ThemeResource TextFillColorDisabledBrush}" />
+                                                <Setter Target="Content.Foreground" Value="{ThemeResource StudyOff}" />
                                             </VisualState.Setters>
                                         </VisualState>
                                     </VisualStateGroup>

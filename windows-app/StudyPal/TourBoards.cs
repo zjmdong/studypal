@@ -69,7 +69,7 @@ static partial class Tour
         App.Settings.Theme = "light";
         await Task.Delay(500);
         await Picture("93-files");
-        Find<SelectorBar>(root).SelectedItem = Find<SelectorBar>(root).Items[4];
+        Find<ListView>(Find<FileBoard>(root)).SelectedIndex = 4;
         await Until(() => shelf.Items is [{ Kind: "camera", Count: 3 }], "only the desk photos");
         _ = shelf.View(shelf.Items![0]);
         await Until(() => Dialogs.TourDialog?.Content is PhotoPages, "all photos of the conversation");
@@ -79,7 +79,7 @@ static partial class Tour
         await Task.Delay(500);
         await Picture("95-photo-large");
         await Shut();
-        Find<SelectorBar>(root).SelectedItem = Find<SelectorBar>(root).Items[0];
+        Find<ListView>(Find<FileBoard>(root)).SelectedIndex = 0;
         Find<AutoSuggestBox>(Find<FileBoard>(root)).Text = "笔记";
         await Until(() => shelf.Items is [{ Name: "笔记.txt" }], "found by its name");
         _ = shelf.View(shelf.Items![0]);

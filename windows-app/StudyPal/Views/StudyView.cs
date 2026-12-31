@@ -24,12 +24,12 @@ sealed partial class StudyPanel : UserControl
     private readonly Grid page = new();
     private readonly Border frame;
     private readonly TextBlock mode = Parts.Line("", 13, Palette.Secondary), time = Parts.Line("", 13, Palette.Secondary), microphone = Parts.Text("", 13, Palette.Secondary);
-    private readonly FontIcon sign = Parts.Icon("\uE720", 14, Palette.Secondary);
+    private readonly FontIcon sign = Parts.Icon("\uE720", 16, Palette.Secondary);
     private readonly LevelBar level = new();
     private readonly HyperlinkButton allow = new() { Padding = new(4, 0, 4, 1), VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid sound = Parts.Columns(8, GridLength.Auto, GridLength.Auto, GridLength.Auto, Parts.Rest);
     private readonly Viewfinder finder = new();
-    private readonly SwitchButton camera = new("\uE714"), voice = new("\uE720"), point = new(Drawn.Finger), speaker = new("\uE767");
+    private readonly SwitchButton camera = new("\uE714"), voice = new("\uE720"), point = new("\uEE02"), speaker = new("\uE767");
     private readonly DispatcherQueueTimer clock;
     private bool small;
 
@@ -60,7 +60,7 @@ sealed partial class StudyPanel : UserControl
         var end = new Button
         {
             Height = 38, CornerRadius = new(19), Padding = new(12, 0, 13, 1),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { new Drawn(Drawn.HangUp, 18, Palette.Wrong), Parts.Line(Tr("结束学习"), 14, Palette.Wrong) } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { Parts.Icon("\uEE03", 18, Palette.Wrong), Parts.Line(Tr("结束学习"), 14, Palette.Wrong) } },
         }.Named(Tr("结束学习"));
         end.Click += (_, _) => Study.End();
         row.Children.Add(end.At(5));
@@ -70,7 +70,7 @@ sealed partial class StudyPanel : UserControl
         page.Children.Add(finder.At(0, 1));
         page.Children.Add(sound.At(0, 2));
         page.Children.Add(row.At(0, 3));
-        Content = frame = new Border { Child = page, Background = Palette.Panel, BorderBrush = Palette.Divider, BorderThickness = new(1), CornerRadius = new(12) };
+        Content = frame = new Border { Child = page, Background = Palette.Panel, BorderBrush = Palette.Frame, BorderThickness = new(1), CornerRadius = new(18) };
         AutomationProperties.SetName(this, Tr("实时画面"));
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromSeconds(1);
@@ -157,45 +157,20 @@ sealed partial class StudyPanel : UserControl
 #endif
 }
 
-/// Outlines of the released app that the icons of Windows lack, or have only with something else beside them.
-sealed partial class Drawn : UserControl
-{
-    public const string
-        Finger = "M9 13V4.5a1.5 1.5 0 0 1 3 0V11l1-1 2 .6 1.2-.5 3.2 1.5c.9 .4 1.4 1.4 1.2 2.4l-1 6a2 2 0 0 1-2 1.5h-5a4 4 0 0 1-3.2-1.6l-5-6a1.5 1.5 0 0 1 2.2-2Z",
-        HangUp = "M3 12q9-8 18 0l-2 4-4-1v-3q-3-1-6 0v3l-4 1Z",
-        Bookmark = "M6 3h12v18l-6-4.5L6 21Z";
-    /// A glyph of the system, or one of these.
-    public static FrameworkElement Any(string look, double size, Brush ink) => look.Length == 1 ? Parts.Icon(look, size, ink) : new Drawn(look, size + 1, ink);
-    private readonly Microsoft.UI.Xaml.Shapes.Path path;
-    public Drawn(string outline, double size, Brush ink)
-    {
-        path = new()
-        {
-            Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), outline), Stroke = ink, StrokeThickness = 1.7,
-            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-        };
-        VerticalAlignment = VerticalAlignment.Center;
-        Content = new Viewbox { Width = size, Height = size, Child = new Canvas { Width = 24, Height = 24, Children = { path } } };
-    }
-    public Brush Ink { set => path.Stroke = value; }
-}
-
 /// A round button that is blue while something is on, and crossed out while it is off.
 sealed partial class SwitchButton : UserControl
 {
     private readonly ToggleButton button;
-    private readonly IconElement? icon;
-    private readonly Drawn? drawn;
+    private readonly FontIcon icon;
     private readonly Line slash = new() { X1 = 3, Y1 = 3, X2 = 21, Y2 = 21, StrokeThickness = 1.6, Stroke = Palette.Secondary, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
     public event RoutedEventHandler? Click;
 
-    /// A glyph of the system, or the outline of a drawing.
     public SwitchButton(string look)
     {
-        if (look.Length == 1) icon = Parts.Icon(look, 17); else drawn = new(look, 20, Palette.Brand);
+        icon = Parts.Icon(look, 19);
         button = new()
         {
-            Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = new Grid { Width = 24, Height = 24, Children = { icon as UIElement ?? drawn, slash } },
+            Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = new Grid { Width = 24, Height = 24, Children = { icon, slash } },
         };
         // The filled blue of the system is for one thing in a window, not for four.
         foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" })
@@ -209,9 +184,7 @@ sealed partial class SwitchButton : UserControl
     public void Show(bool on, string name, string help)
     {
         button.IsChecked = on;
-        var ink = on ? Palette.Brand : Palette.Secondary;
-        if (icon is not null) icon.Foreground = ink;
-        if (drawn is not null) drawn.Ink = ink;
+        icon.Foreground = on ? Palette.Brand : Palette.Secondary;
         slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         button.Named(name, tip: false);
         AutomationProperties.SetHelpText(button, help);
@@ -239,7 +212,7 @@ sealed partial class Viewfinder : UserControl
 {
     private static Study Study => App.Tutor.Study;
     private readonly Image screen = new() { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
-    private readonly Grid room = new() { Background = new SolidColorBrush(Color.FromArgb(255, 23, 25, 29)), CornerRadius = new(8), RequestedTheme = ElementTheme.Dark };
+    private readonly Grid room = new() { Background = new SolidColorBrush(Color.FromArgb(255, 23, 25, 29)), CornerRadius = new(12), RequestedTheme = ElementTheme.Dark };
     /// Side by side where there is little height.
     private readonly StackPanel choices;
     private readonly StackPanel empty = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -530,7 +503,7 @@ sealed partial class ListenLayer : UserControl
             Canvas.SetLeft(bars[i], 4 + i * (Wide - 8) / (bars.Length - 1) - 1.5);
             wave.Children.Add(bars[i]);
         }
-        var stop = new Button { Width = 34, Height = 34, CornerRadius = new(17), Padding = new(0), Content = Parts.Icon("\uE711", 13) }.Named(Tr("停止聆听并识别"));
+        var stop = new Button { Width = 34, Height = 34, CornerRadius = new(17), Padding = new(0), Content = Parts.Icon("\uE711", 15) }.Named(Tr("停止聆听并识别"));
         stop.Click += (_, _) => App.Tutor.Study.FinishListening();
         Content = new StackPanel
         {
@@ -575,7 +548,7 @@ sealed partial class SlowNote : UserControl
         words.Children.Add(Parts.Text(Tr("开启思考后，实时学习的回答会明显变慢。")).At(1));
         Content = new Border
         {
-            Background = Palette.Glass, BorderBrush = Palette.Edge, BorderThickness = new(1), CornerRadius = new(12), Padding = new(16, 12, 14, 10), Margin = new(0, 0, 0, 8),
+            Background = Palette.Field, BorderBrush = Palette.Edge, BorderThickness = new(1), CornerRadius = new(18), Padding = new(16, 12, 14, 10), Margin = new(0, 0, 0, 8),
             Child = new StackPanel { Spacing = 6, Children = { words, row } },
         };
     }

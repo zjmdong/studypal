@@ -69,6 +69,24 @@ sealed class FakeService : IDisposable
             await Whole("200 OK", "application/json", Encoding.UTF8.GetBytes("""{"text":"这一步怎么来的"}"""));
             return;
         }
+        if (path.StartsWith("/update/"))
+        {
+            if (path.EndsWith(".json")) await Whole("200 OK", "application/json", Encoding.UTF8.GetBytes(Json.Write(new JsonObject
+            {
+                ["version"] = "2.0.0", ["notes"] = "## 这个版本\n\n- 公式更清楚\n- 打开更快\n- 修好了几个小问题", ["pub_date"] = "2026-01-01T00:00:00Z",
+                ["platforms"] = new JsonObject { ["windows-x86_64"] = new JsonObject { ["signature"] = Signature, ["url"] = Origin + "/update/v2.0.0/StudyPal_2.0.0_x64-setup.exe" } },
+            })));
+            else
+            {
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: 4\r\nconnection: close\r\n\r\n"u8.ToArray());
+                foreach (var letter in "test"u8.ToArray())
+                {
+                    await stream.WriteAsync(new[] { letter });
+                    await Task.Delay(600);
+                }
+            }
+            return;
+        }
         var request = JsonNode.Parse(body);
         var question = Json.Write(request.At("messages").Items().LastOrDefault(m => m.At("role").Text() == "user").At("content"));
         lock (seen) seen.Add($"{request.At("model").Text()} {request.At("reasoning_effort").Text()} {question}");
@@ -105,6 +123,10 @@ sealed class FakeService : IDisposable
         });
         await stream.WriteAsync("data: [DONE]\n\n"u8.ToArray());
     }
+
+    /// The package of the updater's own tests, "test", signed for version 2.0.0 with a key made for them.
+    private const string Signature = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6cGF5bG9hZAl2ZXJzaW9uOjIuMC4wCkREcTJDTE9FbDVjUW1DMmVKUkhsblpQVlZpT1pzdTFDanBQS1FvZWk0QS9YQmZrRHFHTzBCK1FNcmNySGdFUTVxVjNtbmU3NXRkRldoSnBxVVhoOUFBPT0=";
+    public const string PublicKey = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0OUVGNDc0NkZBNkU2RDcKUldUWDVxWnZkUFNlcERHV2cyYno4bjZBclFuQk13Z1FLMWdlVm9zb3JjYkx6Y3VuRCtLSitjWWU=";
 
     /// The names are real, so that the backend knows how to talk to them.
     private const string Models = """

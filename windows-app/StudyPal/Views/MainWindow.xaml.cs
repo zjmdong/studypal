@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.System;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -32,8 +31,6 @@ public sealed partial class MainWindow : Window
         // As tall as the bar, which holds a button.
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "studypal.ico"));
-        // Windows 10 has no Mica. There the window has the plain colour of a page.
-        if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop(); else Root.Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"];
         // Chinese characters keep their Chinese shapes in the English interface too.
         Root.Language = "zh-CN";
 
@@ -48,8 +45,13 @@ public sealed partial class MainWindow : Window
         Translate();
         Place();
         Rest();
-        // The buttons of the window are to the right of the title.
-        Root.SizeChanged += (_, e) => Heading.MaxWidth = Math.Max(80, e.NewSize.Width - SideWidth - 16 - 210);
+        Root.SizeChanged += (_, e) => Resized(e.NewSize.Width);
+        Root.KeyDown += (_, e) =>
+        {
+            if (e.Key != VirtualKey.Escape || !floats || !above) return;
+            e.Handled = true;
+            PaneOpen = false;
+        };
         Activated += (_, e) => Heading.Opacity = e.WindowActivationState == WindowActivationState.Deactivated ? 0.6 : 1;
 
         Library.Changed += Show;
@@ -88,13 +90,21 @@ public sealed partial class MainWindow : Window
             _ => chat.Messages.Count == 0 ? "" : Library.Title(chat.Summary),
         };
         if (shown == (chat, Library.Board)) return;
+        var first = shown == default;
         shown = (chat, Library.Board);
-        Detail.Content = Library.Board == Board.Chat ? new ChatView(chat) : Library.Board == Board.Memory ? new MemoryBoard() : new FileBoard();
+        if (floats) PaneOpen = false;
+        var page = Library.Board == Board.Chat ? (UserControl)new ChatView(chat) : Library.Board == Board.Memory ? new MemoryBoard() : new FileBoard();
+        Detail.Content = page;
+        if (first) return;
+        Motion.Enter(page, 10);
+        // Without this the focus falls to the search field, the first thing in the window.
+        if (Library.Board != Board.Chat) page.Loaded += (_, _) => page.Focus(FocusState.Programmatic);
     }
     private void Translate()
     {
         Tools.Named(Tr("开发者面板"));
         NewChat.Named(Tr("新对话"));
+        NamePane();
         Side.Translate();
         shown = default;
         if (Library.Loaded) Show();
@@ -104,68 +114,102 @@ public sealed partial class MainWindow : Window
 
     // The sidebar
 
-    private const double SideWidth = 290;
+    private const double SideWidth = 280;
+    /// The desk around the page, and how far the page moves for the sidebar.
+    private const double Rim = 8, Span = SideWidth - Rim;
     /// Where the title begins, after the buttons, while there is no sidebar.
-    private const double AfterButtons = 100;
-    private bool paneOpen = true;
+    private const double AfterButtons = 104;
+    /// Below this width there is no room for both. The sidebar then lies over the page, and leaves again
+    /// once something has been chosen.
+    private const double Both = 900;
+    private bool floats, beside = true, above;
     private Storyboard? sliding;
     private EventHandler<object>? following;
-    private void TogglePane(TitleBar sender, object args) => PaneOpen = !PaneOpen;
+    private void NamePane() => Pane.Named(Tr(PaneOpen ? "收起侧边栏" : "打开侧边栏"));
+    private void TogglePane(object sender, RoutedEventArgs e) => PaneOpen = !PaneOpen;
+    private void ScrimPressed(object sender, PointerRoutedEventArgs e) => PaneOpen = false;
+    internal bool PaneOpen
+    {
+        get => floats ? above : beside;
+        set
+        {
+            if (PaneOpen == value) return;
+            if (floats) above = value; else beside = value;
+            Slide();
+            if (value && floats) Side.FocusSearch();
+        }
+    }
+    private void Resized(double width)
+    {
+        // The buttons of the window are to the right of the title.
+        Heading.MaxWidth = Math.Max(80, width - HeadingAt(floats || !beside ? 0 : Span) - 200);
+        if (floats == width < Both) return;
+        var wasOpen = PaneOpen;
+        (floats, above) = (!floats, false);
+        SideFrame.Background = floats ? Palette.Chrome : null;
+        Resized(width);
+        if (wasOpen != PaneOpen) Slide(); else Rest();
+    }
     /// Laying out a conversation takes too long for every step of a movement. So the page has its full
     /// width while it moves, reaching past the edge of the window, and is laid out once: at the start when
     /// the sidebar goes, at the end when it comes.
-    internal bool PaneOpen
+    private void Slide()
     {
-        get => paneOpen;
-        set
+        var open = PaneOpen;
+        // It may still be on its way.
+        var page = sliding is not null ? PageShift.X : Page.Margin.Left - Rim;
+        var side = SideFrame.Visibility == Visibility.Visible ? SideShift.X : -SideWidth;
+        var shade = Scrim.Opacity;
+        sliding?.Stop();
+        sliding = null;
+        CompositionTarget.Rendering -= following;
+        following = null;
+        if (Motion.Calm || Below.ActualWidth <= 0)
         {
-            if (paneOpen == value) return;
-            paneOpen = value;
-            // It may still be on its way.
-            var from = sliding is not null ? PageShift.X : following is not null ? Page.Margin.Left : value ? 0 : SideWidth;
-            sliding?.Stop();
-            sliding = null;
-            CompositionTarget.Rendering -= following;
-            following = null;
-            if (Motion.Calm)
-            {
-                Rest();
-                return;
-            }
-            Side.Visibility = Visibility.Visible;
-            if (App.Tutor.Study.Live)
-            {
-                Squeeze(from, value ? SideWidth : 0);
-                return;
-            }
-            Page.Margin = default;
-            Page.CornerRadius = new(8, 0, 0, 0);
-            // The left edge of the text stays where it is when the page gets another width.
-            var width = Below.ActualWidth;
-            var inner = TextLeft(width) - TextLeft(width - SideWidth);
-            var to = value ? SideWidth : 0;
-            var moves = sliding = new Storyboard();
-            void Move(TranslateTransform part, double start, double end)
-            {
-                part.X = start;
-                var step = new DoubleAnimation { From = start, To = end, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } };
-                Storyboard.SetTarget(step, part);
-                Storyboard.SetTargetProperty(step, "X");
-                moves.Children.Add(step);
-            }
-            Move(PageShift, from, to);
-            Move(SideShift, from - SideWidth, to - SideWidth);
-            Move(InnerShift, -inner * from / SideWidth, -inner * to / SideWidth);
-            Move(HeadingShift, HeadingAt(from), HeadingAt(to));
-            moves.Completed += (_, _) =>
-            {
-                if (sliding != moves) return;
-                moves.Stop();
-                sliding = null;
-                Rest();
-            };
-            moves.Begin();
+            Rest();
+            return;
         }
+        SideFrame.Visibility = Visibility.Visible;
+        var to = open && !floats ? Span : 0;
+        if (App.Tutor.Study.Live && page != to)
+        {
+            Squeeze(page, to);
+            return;
+        }
+        var moves = sliding = new Storyboard();
+        void Move(DependencyObject part, string what, double start, double end)
+        {
+            var step = new DoubleAnimation { From = start, To = end, Duration = TimeSpan.FromMilliseconds(280), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } };
+            Storyboard.SetTarget(step, part);
+            Storyboard.SetTargetProperty(step, what);
+            moves.Children.Add(step);
+        }
+        SideShift.X = side;
+        Move(SideShift, "X", side, open ? 0 : -SideWidth);
+        if (page != to)
+        {
+            Page.Margin = new(Rim, 0, 0, Rim);
+            // The left edge of the text stays where it is when the page gets another width.
+            var width = Below.ActualWidth - 2 * Rim;
+            var inner = TextLeft(width) - TextLeft(width - Span);
+            (PageShift.X, InnerShift.X, HeadingShift.X) = (page, -inner * page / Span, HeadingAt(page));
+            Move(PageShift, "X", page, to);
+            Move(InnerShift, "X", -inner * page / Span, -inner * to / Span);
+            Move(HeadingShift, "X", HeadingAt(page), HeadingAt(to));
+        }
+        if (floats || shade > 0)
+        {
+            Scrim.Visibility = Visibility.Visible;
+            Move(Scrim, "Opacity", shade, open && floats ? 0.6 : 0);
+        }
+        moves.Completed += (_, _) =>
+        {
+            if (sliding != moves) return;
+            moves.Stop();
+            sliding = null;
+            Rest();
+        };
+        moves.Begin();
     }
     /// The camera and the conversation beside it share the page. They get their new room step by step.
     private void Squeeze(double from, double to)
@@ -173,10 +217,10 @@ public sealed partial class MainWindow : Window
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
         CompositionTarget.Rendering += following = (_, _) =>
         {
-            var t = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds / 260);
+            var t = Math.Min(1, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds / 280);
             var x = from + (to - from) * (t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(2 - 2 * t, 3) / 2);
-            Page.Margin = new(x, 0, 0, 0);
-            (SideShift.X, HeadingShift.X) = (x - SideWidth, HeadingAt(x));
+            Page.Margin = new(Rim + x, 0, 0, Rim);
+            (SideShift.X, HeadingShift.X) = ((x / Span - 1) * SideWidth, HeadingAt(x));
             if (t < 1) return;
             CompositionTarget.Rendering -= following;
             following = null;
@@ -193,20 +237,35 @@ public sealed partial class MainWindow : Window
     internal void TourGo() => sliding?.Resume();
     internal bool TourSliding => sliding is not null || following is not null;
 #endif
-    private static double TextLeft(double width) => Math.Max(24, (width - ChatView.TextWidth) / 2);
-    private static double HeadingAt(double shift) => AfterButtons + (SideWidth + 16 - AfterButtons) * shift / SideWidth;
+    private static double TextLeft(double width) => Library.Board == Board.Chat ? Math.Max(24, (width - ChatView.TextWidth) / 2) : BoardFrame.TextLeft(width);
+    private static double HeadingAt(double shift) => AfterButtons + (SideWidth + 18 - AfterButtons) * shift / Span;
     private void Rest()
     {
-        (PageShift.X, SideShift.X, InnerShift.X, HeadingShift.X) = (0, 0, 0, HeadingAt(paneOpen ? SideWidth : 0));
-        Page.Margin = new(paneOpen ? SideWidth : 0, 0, 0, 0);
-        Side.Visibility = paneOpen ? Visibility.Visible : Visibility.Collapsed;
+        var open = PaneOpen;
+        NamePane();
+        var shift = open && !floats ? Span : 0;
+        (PageShift.X, SideShift.X, InnerShift.X, HeadingShift.X) = (0, 0, 0, HeadingAt(shift));
+        Page.Margin = new(Rim + shift, 0, 0, Rim);
+        // Above the middle of the page, not of the window.
+        ToastBox.Margin = new(shift + 24, 14, 24, 0);
+        SideFrame.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        (Scrim.Opacity, Scrim.Visibility) = (0.6, open && floats ? Visibility.Visible : Visibility.Collapsed);
+        Resized(Below.ActualWidth);
     }
 
+    private bool toasted;
     private void ShowToast()
     {
         toastTimer.Stop();
-        ToastBox.Visibility = Library.Toast is null ? Visibility.Collapsed : Visibility.Visible;
-        if (Library.Toast is not { } toast) return;
+        if (Library.Toast is not { } toast)
+        {
+            if (toasted) Motion.Leave(ToastBox, -14, () => { if (!toasted) ToastBox.Visibility = Visibility.Collapsed; });
+            toasted = false;
+            return;
+        }
+        ToastBox.Visibility = Visibility.Visible;
+        if (!toasted) Motion.Enter(ToastBox, -14);
+        toasted = true;
         ToastText.Text = UiError(toast.Text);
         ToastButton.Content = Tr(toast.Label);
         ToastButton.Visibility = toast.Action is null ? Visibility.Collapsed : Visibility.Visible;
@@ -229,7 +288,11 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredTheme = App.Settings.Theme switch { "dark" => TitleBarTheme.Dark, "light" => TitleBarTheme.Light, _ => TitleBarTheme.UseDefaultAppMode };
         ApplyColours();
     }
-    private void ApplyColours() => Palette.Apply(Root.ActualTheme == ElementTheme.Dark, contrast.HighContrast);
+    private void ApplyColours()
+    {
+        Palette.Apply(Root.ActualTheme == ElementTheme.Dark, contrast.HighContrast);
+        ThemeScale.Paint(AppWindow, Palette.Chrome.Color);
+    }
 
     // Shortcuts
 
@@ -328,5 +391,17 @@ static partial class ThemeScale
 {
     /// How many real pixels a unit has on the screen of the window. XAML knows only once it is shown.
     public static double For(AppWindow window) => GetDpiForWindow(Microsoft.UI.Win32Interop.GetWindowFromWindowId(window.Id)) / 96.0;
+    /// While the window grows, Windows fills the new part before the interface is drawn there. It takes this colour instead of black.
+    public static void Paint(AppWindow window, Windows.UI.Color colour)
+    {
+        var old = SetClassLongPtrW(Microsoft.UI.Win32Interop.GetWindowFromWindowId(window.Id), -10, CreateSolidBrush(colour.R | (uint)colour.G << 8 | (uint)colour.B << 16));
+        // The first one was not ours.
+        if (painted) DeleteObject(old);
+        painted = true;
+    }
+    private static bool painted;
     [System.Runtime.InteropServices.LibraryImport("user32.dll")] private static partial uint GetDpiForWindow(nint window);
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")] private static partial nint SetClassLongPtrW(nint window, int what, nint value);
+    [System.Runtime.InteropServices.LibraryImport("gdi32.dll")] private static partial nint CreateSolidBrush(uint colour);
+    [System.Runtime.InteropServices.LibraryImport("gdi32.dll")] [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] private static partial bool DeleteObject(nint thing);
 }

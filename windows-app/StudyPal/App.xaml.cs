@@ -16,6 +16,7 @@ public partial class App : Application
     public static Memories Memories { get; } = new(Library, Backend) { Ask = Dialogs.Ask };
     public static FileShelf Shelf { get; } = new(Library, Backend, Tutor.Space) { Ask = Dialogs.Ask, Show = Dialogs.Show, ShowPhotos = Dialogs.Show };
     public static Developer Developer { get; } = new(Library, Backend);
+    public static Updates Updates { get; } = new(Settings, Store, Backend, Tutor.Study) { Leave = () => Window!.Quit() };
     public static MainWindow Window { get; private set; } = null!;
 
     public App()
@@ -49,6 +50,8 @@ public partial class App : Application
         Tutor.Opened();
         _ = Tutor.Space.Load();
         Developer.Start();
+        Updates.Changed += () => _ = Dialogs.Update();
+        Updates.Start(TimeSpan.FromSeconds(10));
 #if TOUR
         Tour.RunIfAsked();
 #endif

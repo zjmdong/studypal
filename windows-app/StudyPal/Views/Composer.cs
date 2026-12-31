@@ -13,13 +13,13 @@ namespace StudyPal;
 /// The field for the next question, its files, and the buttons below it.
 sealed partial class Composer : UserControl
 {
-    public const double Radius = 16;
+    public const double Radius = 22;
     /// How much of it is below the entry.
     public const double Below = 30;
     private static Tutor Tutor => App.Tutor;
     private static Draft Draft => App.Tutor.Draft;
     private readonly Grid stack = new() { MaxWidth = 740 };
-    private readonly Grid inside = new() { RowSpacing = 8, Padding = new(12, 10, 10, 10) };
+    private readonly Grid inside = new() { RowSpacing = 8, Padding = new(14, 12, 12, 12) };
     private readonly Border box;
     private readonly TextBox entry;
     private readonly ScrollViewer strip = new() { HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -78,12 +78,12 @@ sealed partial class Composer : UserControl
             menu.Items.Add(Menus.Item(Tr("图片"), "\uEB9F", () => Pick(".png", ".jpg", ".jpeg", ".webp")));
             menu.Items.Add(Menus.Item(Tr("文件"), "\uE8A5", () => Pick(".pdf", ".txt", ".md", ".csv")));
         };
-        attach = Round(Parts.Icon("\uE710", 15), Tr("添加图片或文件"));
+        attach = Round(Parts.Icon("\uE710", 16), Tr("添加图片或文件"));
         ToolTipService.SetToolTip(attach, Tr("添加图片、PDF 或文本文件"));
         attach.Flyout = menu;
-        begin = Round(Parts.Icon("\uE722", 16), Tr("开始学习"));
+        begin = Round(Parts.Icon("\uE722", 18), Tr("开始学习"));
         begin.Click += (_, _) => Tutor.Study.Begin();
-        listen = Round(Parts.Icon("\uE720", 16), Tr("直接提问"));
+        listen = Round(Parts.Icon("\uE720", 18), Tr("直接提问"));
         listen.Click += (_, _) => Tutor.Study.Listen();
         send = Round(sign, Tr("发送消息"));
         send.Style = Parts.Style("AccentButtonStyle");
@@ -105,7 +105,7 @@ sealed partial class Composer : UserControl
         drop.Children.Add(Parts.Line(Tr("松开以添加附件"), 16, Palette.Brand, strong: true));
         desk = new() { Content = inside, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
         layers = new() { Children = { desk, drop } };
-        box = new() { Child = layers, CornerRadius = new(Radius), BorderThickness = new(1), BorderBrush = Palette.Edge, Background = Palette.Glass };
+        box = new() { Child = layers, CornerRadius = new(Radius), BorderThickness = new(1), BorderBrush = Palette.Edge, Background = Palette.Field };
         entry.GotFocus += (_, _) => box.BorderBrush = Palette.Brand;
         entry.LostFocus += (_, _) => box.BorderBrush = Palette.Edge;
         foreach (var height in new[] { GridLength.Auto, GridLength.Auto, new(Below) }) stack.RowDefinitions.Add(new() { Height = height });
@@ -201,7 +201,7 @@ sealed partial class Composer : UserControl
         attach.IsEnabled = Draft.AcceptsFiles;
         var stops = Tutor.Stops;
         // A full square, or an arrow.
-        (sign.Glyph, sign.FontSize) = stops ? ("\uE73B", 12) : ("\uE74A", 15);
+        (sign.Glyph, sign.FontSize) = stops ? ("\uE73B", 18) : ("\uE74A", 17);
         send.IsEnabled = stops || Tutor.CanSend;
         send.Named(Tr(stops ? "停止回答" : "发送消息"));
 
@@ -225,7 +225,7 @@ sealed partial class Composer : UserControl
     {
         var remove = new Button
         {
-            Width = 20, Height = 20, CornerRadius = new(10), Padding = new(0), BorderBrush = Palette.Edge, Background = Palette.Glass, Content = Parts.Icon("\uE711", 9),
+            Width = 20, Height = 20, CornerRadius = new(10), Padding = new(0), BorderBrush = Palette.Edge, Background = Palette.Field, Content = Parts.Icon("\uE711", 10),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, -6, -6, 0),
         }.Named(Tr("移除{name}", ("name", file.Name)));
         remove.Click += (_, _) => Draft.Remove(file.Id);

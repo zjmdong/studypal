@@ -42,7 +42,7 @@ sealed partial class MemoryBoard : UserControl
         menu.Items.Add(Menus.Item(Tr("导出为 JSON"), "\uE896", () => _ = Memories.Export("json")));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Menus.Item(Tr("清空全部记忆…"), "\uE74D", () => _ = Memories.Clear()));
-        more = new Button { Style = Parts.Style("QuietButton"), Width = 36, Height = 36, Padding = new(0), Content = Parts.Icon("\uE712", 16), Flyout = menu }.Named(Tr("更多"));
+        more = new Button { Style = Parts.Style("QuietButton"), Width = 36, Height = 36, Padding = new(0), Content = Parts.Icon("\uE712", 18), Flyout = menu }.Named(Tr("更多"));
         frame = new("小派从对话里记下的、关于你的事。以后讲题时会用到。", power, more);
         cards = Parts.Columns(16, Parts.Rest, Parts.Rest);
         for (var i = 0; i < 2; i++) cards.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -107,8 +107,8 @@ sealed partial class MemoryBoard : UserControl
         var focus = (XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot) as FrameworkElement)?.Tag as string;
         if (shown.None)
         {
-            list.Content = BoardFrame.Empty(Drawn.Bookmark, "还没有记忆", "多聊几次，小派会记下你容易卡住的地方和喜欢的学习方式。你也可以直接告诉它：",
-                new Border { Background = Palette.Bubble, CornerRadius = new(12), Padding = new(16, 9, 16, 10), HorizontalAlignment = HorizontalAlignment.Center, Child = Parts.Text(Tr("记住，我喜欢先看图再看公式。")) });
+            list.Content = BoardFrame.Empty("\uEE01", "还没有记忆", "多聊几次，小派会记下你容易卡住的地方和喜欢的学习方式。你也可以直接告诉它：",
+                new Border { Background = Palette.Bubble, CornerRadius = new(18, 18, 6, 18), Padding = new(16, 9, 16, 10), HorizontalAlignment = HorizontalAlignment.Center, Child = Parts.Text(Tr("记住，我喜欢先看图再看公式。")) });
             return;
         }
         if (Memories.Found.Count == 0)
@@ -171,11 +171,11 @@ sealed partial class MemoryRow : UserControl
         text.IsTextSelectionEnabled = true;
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         Add(note.Pinned ? "\uE841" : "\uE718", note.Pinned ? "取消置顶" : "置顶", "pin", () => _ = App.Memories.Pin(note), note.Pinned);
-        Add("\uE70F", "修改", "edit", () => App.Memories.Editing = note.Id);
+        Add("\uE8AC", "修改", "edit", () => App.Memories.Editing = note.Id);
         Add("\uE74D", "删除", "delete", () => _ = App.Memories.Remove(note));
         void Add(string glyph, string name, string tag, Action run, bool lit = false)
         {
-            var button = new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 32, Padding = new(0), Tag = tag + " " + note.Id, Content = Parts.Icon(glyph, 14, lit ? Palette.Brand : Palette.Secondary) }.Named(Tr(name));
+            var button = new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 32, Padding = new(0), Tag = tag + " " + note.Id, Content = Parts.Icon(glyph, 16, lit ? Palette.Brand : Palette.Secondary) }.Named(Tr(name));
             AutomationProperties.SetHelpText(button, note.Text);
             button.Click += (_, _) => run();
             Buttons.Add(button);
@@ -216,7 +216,7 @@ sealed partial class MemoryRow : UserControl
             var menu = new MenuFlyout();
             foreach (var source in sources) menu.Items.Add(Menus.Item(library.Title(source.Chat) + " · " + Sidebar.DayText(source.Chat.Updated), "\uE8BD", () => App.Memories.Visit(source)));
             var words = Tr("来自 {n} 个对话", ("n", sources.Count));
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { Parts.Line(words, 13, Palette.Brand), Parts.Icon("\uE70D", 9, Palette.Brand) } };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { Parts.Line(words, 13, Palette.Brand), Parts.Icon("\uE70D", 11, Palette.Brand) } };
             var link = new HyperlinkButton { Padding = new(0), MinHeight = 0, Content = row }.Named(words, tip: false);
             link.Click += (_, _) => menu.ShowAt(link);
             facts.Children.Add(link);

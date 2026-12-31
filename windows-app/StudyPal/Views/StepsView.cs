@@ -16,7 +16,7 @@ sealed partial class FoldLine : Button
     private readonly TextBlock label = Parts.Line("", ink: Palette.Secondary);
     private readonly ContentPresenter icon = new() { Width = 18, VerticalAlignment = VerticalAlignment.Center };
     private readonly ContentPresenter meta = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly FontIcon arrow = Parts.Icon("\uE76C", 10, Palette.Secondary);
+    private readonly FontIcon arrow = Parts.Icon("\uE76C", 11, Palette.Secondary);
     private readonly RotateTransform turn = new();
 
     public FoldLine(Action toggle)
@@ -120,8 +120,8 @@ sealed partial class StepsView : UserControl
         {
             var hidden = current ? steps.Count - 2 : steps.Count;
             var failed = steps.Any(step => step.State(current) == StepState.Fail);
-            head.Show(Summary(steps, hidden, current), open, steps.Any(step => step.IsThought) ? new FlowDots(false) : Parts.Icon("\uE9E9", 14, Palette.Secondary),
-                failed ? Parts.Icon("\uE711", 11, Palette.Wrong) : null, failed ? Tr("有工具没有成功") : "");
+            head.Show(Summary(steps, hidden, current), open, steps.Any(step => step.IsThought) ? new FlowDots(false) : Parts.Icon("\uE9E9", 15, Palette.Secondary),
+                failed ? Parts.Icon("\uE711", 12, Palette.Wrong) : null, failed ? Tr("有工具没有成功") : "");
         }
         if (shown == (steps.Count, current, open)) return;
         shown = (steps.Count, current, open);
@@ -158,7 +158,7 @@ sealed partial class StepView : UserControl
 {
     private static readonly Dictionary<string, string> Glyphs = new()
     {
-        ["read_pdf"] = "\uE8A5", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = Drawn.Bookmark, ["remember"] = Drawn.Bookmark, ["forget"] = Drawn.Bookmark,
+        ["read_pdf"] = "\uE8A5", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = "\uEE01", ["remember"] = "\uEE01", ["forget"] = "\uEE01",
     };
     private readonly Step step;
     private readonly ChatMessage message;
@@ -212,13 +212,13 @@ sealed partial class StepView : UserControl
         if (drawn != state)
         {
             drawn = state;
-            sign = step.IsThought ? new FlowDots(runs) : Drawn.Any(Glyphs.GetValueOrDefault(step.Name) ?? "\uE9E9", 14, Palette.Secondary);
+            sign = step.IsThought ? new FlowDots(runs) : Parts.Icon(Glyphs.GetValueOrDefault(step.Name) ?? "\uE9E9", 15, Palette.Secondary);
             mark = step.IsThought ? runs ? seconds : null : state switch
             {
                 StepState.Run => new ProgressRing { Width = 12, Height = 12, IsActive = true },
-                StepState.Done => Parts.Icon("\uE73E", 11, Palette.Secondary),
-                StepState.Fail => Parts.Icon("\uE711", 11, Palette.Wrong),
-                _ => Parts.Icon("\uE738", 11, Palette.Secondary),
+                StepState.Done => Parts.Icon("\uE73E", 13, Palette.Secondary),
+                StepState.Fail => Parts.Icon("\uE711", 12, Palette.Wrong),
+                _ => Parts.Icon("\uE738", 12, Palette.Secondary),
             };
             if (step.IsThought && runs) clock.Start(); else clock.Stop();
         }
@@ -270,7 +270,7 @@ sealed partial class CompactionRow : UserControl
         var facts = new ContentPresenter { MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Center };
         void Show()
         {
-            head.Show(compaction.Label, open, Parts.Icon("\uE82D", 14, Palette.Secondary), compaction.Running ? new ProgressRing { Width = 12, Height = 12, IsActive = true } : null);
+            head.Show(compaction.Label, open, Parts.Icon("\uE82D", 15, Palette.Secondary), compaction.Running ? new ProgressRing { Width = 12, Height = 12, IsActive = true } : null);
             facts.Content = open ? Parts.Facts(compaction.Rows(App.Tutor.Usage.Context?.Limit ?? 256_000)) : null;
         }
         head = new(() =>

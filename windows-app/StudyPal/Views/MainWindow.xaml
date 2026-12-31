@@ -4,17 +4,22 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:StudyPal"
     Title="StudyPal">
-    <Grid x:Name="Root">
+    <Grid x:Name="Root" Background="{StaticResource StudyChrome}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition />
         </Grid.RowDefinitions>
 
-        <TitleBar x:Name="Bar" IsPaneToggleButtonVisible="True" PaneToggleRequested="TogglePane">
+        <TitleBar x:Name="Bar" Background="Transparent">
             <TitleBar.LeftHeader>
-                <Button x:Name="NewChat" Style="{StaticResource QuietButton}" Width="40" Height="32" Click="StartChat">
-                    <FontIcon Glyph="&#xE70F;" FontSize="16" />
-                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="2" Margin="6,0,0,0">
+                    <Button x:Name="Pane" Style="{StaticResource QuietButton}" Width="40" Height="34" Click="TogglePane">
+                        <FontIcon Glyph="&#xE700;" FontSize="17" />
+                    </Button>
+                    <Button x:Name="NewChat" Style="{StaticResource QuietButton}" Width="40" Height="34" Click="StartChat">
+                        <FontIcon Glyph="&#xE70F;" FontSize="17" />
+                    </Button>
+                </StackPanel>
             </TitleBar.LeftHeader>
             <TitleBar.RightHeader>
                 <Button x:Name="Tools" Style="{StaticResource QuietButton}" Width="40" Height="32" Visibility="Collapsed" Click="OpenDeveloper">
@@ -32,38 +37,47 @@
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="HeadingText" FontSize="13" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.HeadingLevel="Level1" />
+            <TextBlock x:Name="HeadingText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.HeadingLevel="Level1" />
             <TextBlock x:Name="HeadingNote" Grid.Column="1" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" />
         </Grid>
 
         <Grid x:Name="Below" Grid.Row="1">
-            <local:SidebarView x:Name="Side" Width="290" HorizontalAlignment="Left">
-                <local:SidebarView.RenderTransform>
-                    <TranslateTransform x:Name="SideShift" />
-                </local:SidebarView.RenderTransform>
-            </local:SidebarView>
-            <Border x:Name="Page" Margin="290,0,0,0" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+            <!-- The page is a sheet of paper on the desk. It reaches past its place at the right, where the corners
+                 of the desk lie over it, so that nothing is seen there while it moves. -->
+            <Border x:Name="Page" Margin="280,0,0,8" Background="{StaticResource StudyPaper}" CornerRadius="16,0,0,16">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="PageShift" />
                 </Border.RenderTransform>
-                <Grid>
+                <Grid Margin="0,0,8,0">
                     <Grid.RenderTransform>
                         <TranslateTransform x:Name="InnerShift" />
                     </Grid.RenderTransform>
                     <ContentControl x:Name="Detail" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
-                    <Border x:Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="24,14,24,0" Padding="18,8,10,8" MinHeight="44"
-                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1"
-                            CornerRadius="8" Visibility="Collapsed" Translation="0,0,32" AutomationProperties.LiveSetting="Polite">
-                        <Border.Shadow>
-                            <ThemeShadow />
-                        </Border.Shadow>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock x:Name="ToastText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" Margin="0,0,8,0" />
-                            <Button x:Name="ToastButton" Style="{StaticResource QuietButton}" Foreground="{StaticResource StudyBrand}" Padding="10,5" Click="ToastClicked" />
-                        </StackPanel>
-                    </Border>
                 </Grid>
+            </Border>
+            <Grid HorizontalAlignment="Right" Width="24" Margin="0,0,0,8" IsHitTestVisible="False">
+                <Rectangle Width="8" HorizontalAlignment="Right" Fill="{StaticResource StudyChrome}" />
+                <Path Data="M0 0H17V16H16A16 16 0 0 0 0 0Z" HorizontalAlignment="Left" VerticalAlignment="Top" Fill="{StaticResource StudyChrome}" />
+                <Path Data="M16 0H17V16H0A16 16 0 0 0 16 0Z" HorizontalAlignment="Left" VerticalAlignment="Bottom" Fill="{StaticResource StudyChrome}" />
+            </Grid>
+            <!-- Only below a sidebar that lies over the page. -->
+            <Border x:Name="Scrim" Background="{StaticResource StudySmoke}" Opacity="0" Visibility="Collapsed" PointerPressed="ScrimPressed" />
+            <Border x:Name="SideFrame" Width="280" HorizontalAlignment="Left" CornerRadius="0,16,16,0">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="SideShift" />
+                </Border.RenderTransform>
+                <local:SidebarView x:Name="Side" />
+            </Border>
+            <Border x:Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="24,14,24,0" Padding="20,6,8,6" MinHeight="46"
+                    Background="{ThemeResource StudyPop}" BorderBrush="{ThemeResource StudyPopEdge}" BorderThickness="1"
+                    CornerRadius="23" Visibility="Collapsed" Translation="0,0,32" AutomationProperties.LiveSetting="Polite">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock x:Name="ToastText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" Margin="0,0,8,0" />
+                    <Button x:Name="ToastButton" Style="{StaticResource QuietButton}" CornerRadius="16" Foreground="{StaticResource StudyBrand}" Padding="12,6" Click="ToastClicked" />
+                </StackPanel>
             </Border>
         </Grid>
         <local:SettingsView Grid.RowSpan="2" />

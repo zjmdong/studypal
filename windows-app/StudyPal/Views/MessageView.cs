@@ -71,7 +71,7 @@ sealed partial class MessageView : UserControl
             if (text is null)
             {
                 text = new(words);
-                if (message.Role == "user") body.Children.Add(bubble = new() { Child = text, Background = Palette.Bubble, CornerRadius = new(12), Padding = new(16, 9, 16, 9), HorizontalAlignment = HorizontalAlignment.Right });
+                if (message.Role == "user") body.Children.Add(bubble = new() { Child = text, Background = Palette.Bubble, CornerRadius = new(18, 18, 6, 18), Padding = new(16, 10, 16, 10), HorizontalAlignment = HorizontalAlignment.Right });
                 else
                 {
                     text.Margin = new(0, 2, 0, 0);
@@ -108,7 +108,7 @@ sealed partial class MessageView : UserControl
             }, enabled: message.ShownText.Length > 0));
             menu.Items.Add(Menus.Item(Tr("查看耗时"), "\uE916", () => _ = Dialogs.Timing(message.Body.At("timing"))));
         };
-        return new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 26, Margin = new(-8, -4, 0, 0), Flyout = menu, Content = Parts.Icon("\uE712", 16) }.Named(Tr("回复选项"));
+        return new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 26, Margin = new(-8, -4, 0, 0), Flyout = menu, Content = Parts.Icon("\uE712", 18) }.Named(Tr("回复选项"));
     }
 #if TOUR
     internal ChatMessage Message => message;
@@ -146,7 +146,7 @@ sealed partial class FileChip : Button
     public FileChip(FileData file, Action open)
     {
         Style = Parts.Style("QuietButton");
-        (Width, Height, CornerRadius) = (Side, Side, new(8));
+        (Width, Height, CornerRadius) = (Side, Side, new(12));
         var kind = System.IO.Path.GetExtension(file.Name).TrimStart('.').ToLowerInvariant();
         var inside = new Grid { Width = Side, Height = Side };
         if (kind != "pdf" && file.Images.FirstOrDefault() is { } address && Pictures.Show(address, 128) is { } picture)
@@ -157,9 +157,9 @@ sealed partial class FileChip : Button
             var name = Parts.Text(kind switch { "pdf" => "PDF", "txt" => "TXT", "md" => "MD", "csv" => "CSV", _ => "FILE" }, 10, ink, strong: true);
             name.HorizontalAlignment = HorizontalAlignment.Center;
             inside.Background = Palette.Tint;
-            inside.Children.Add(new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { Parts.Icon("\uE8A5", 20, ink), name } });
+            inside.Children.Add(new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { Parts.Icon("\uE8A5", 22, ink), name } });
         }
-        Content = new Border { Child = inside, CornerRadius = new(8), BorderBrush = Palette.Divider, BorderThickness = new(1) };
+        Content = new Border { Child = inside, CornerRadius = new(12), BorderBrush = Palette.Divider, BorderThickness = new(1) };
         this.Named(Tr("查看附件 {name}", ("name", file.Name)));
         ToolTipService.SetToolTip(this, file.Name);
         Click += (_, _) => open();
@@ -177,7 +177,7 @@ sealed partial class MessageFiles(string chat) : StackPanel
         shown = ids;
         (Orientation, Spacing) = (Orientation.Horizontal, 8);
         Children.Clear();
-        var places = refs.Select(item => new Border { Width = FileChip.Side, Height = FileChip.Side, CornerRadius = new(8), Background = Palette.Tint }.Named(item.At("name").Text() ?? "")).ToList();
+        var places = refs.Select(item => new Border { Width = FileChip.Side, Height = FileChip.Side, CornerRadius = new(12), Background = Palette.Tint }.Named(item.At("name").Text() ?? "")).ToList();
         foreach (var place in places) Children.Add(place);
         foreach (var (id, place) in ids.Zip(places))
         {

@@ -195,7 +195,7 @@ sealed partial class ModelButton : UserControl
         button = new()
         {
             Height = 34, CornerRadius = new(17), Padding = new(13, 0, 12, 0), Flyout = panel, HorizontalAlignment = HorizontalAlignment.Left,
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { name, level, Parts.Icon("\uE70D", 9, Palette.Secondary) } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { name, level, Parts.Icon("\uE70D", 11, Palette.Secondary) } },
         };
         Content = button;
         Show();
@@ -245,7 +245,7 @@ sealed partial class ModelButton : UserControl
         int? moving = null;
         int Place() => Math.Max(0, levels.ToList().IndexOf(Models.Effort));
         var title = Parts.Line("", 15, strong: true);
-        var reset = new Button { Style = Parts.Style("QuietButton"), Width = 28, Height = 24, Content = Parts.Icon("\uE7A7", 13) }.Named(Tr(Models.Model?.Always == true ? "恢复默认：最少" : "恢复默认：关闭"));
+        var reset = new Button { Style = Parts.Style("QuietButton"), Width = 28, Height = 24, Content = Parts.Icon("\uE7A7", 15) }.Named(Tr(Models.Model?.Always == true ? "恢复默认：最少" : "恢复默认：关闭"));
         reset.Click += (_, _) => _ = Models.Save(effort: "none");
         var hint = Parts.Text("", 12, Palette.Secondary);
         var slider = new LevelSlider(levels.Count, Place()) { IsEnabled = Models.Adjustable };
@@ -276,7 +276,7 @@ sealed partial class ModelButton : UserControl
         foreach (var part in new UIElement[] { head, slider, hint, Parts.Rule() }) page.Children.Add(part);
         var row = Parts.Columns(8, Parts.Rest, GridLength.Auto);
         row.Children.Add(About(Models.Model));
-        row.Children.Add(Parts.Icon("\uE76C", 11, Palette.Secondary).At(1));
+        row.Children.Add(Parts.Icon("\uE76C", 12, Palette.Secondary).At(1));
         var choose = Parts.Row(row, () => { }).Named(Tr("选择模型") + Tr("，") + Models.Model?.Label, tip: false);
         choose.Margin = new(-10, -5, -10, -5);
         choose.Flyout = list = Parts.Panel(270, 8, FlyoutPlacementMode.RightEdgeAlignedBottom, List);
@@ -309,7 +309,7 @@ sealed partial class ModelButton : UserControl
             var about = About(model);
             if (blind) about.Children.Add(Parts.Text(Tr("看不了图，实时学习时不能用"), 12, Palette.Secondary));
             row.Children.Add(about);
-            if (chosen) row.Children.Add(Parts.Icon("\uE73E", 13, Palette.Brand).At(1));
+            if (chosen) row.Children.Add(Parts.Icon("\uE73E", 16, Palette.Brand).At(1));
             var line = Parts.Row(row, () =>
             {
                 list?.Hide();
@@ -319,7 +319,7 @@ sealed partial class ModelButton : UserControl
             line.IsEnabled = !blind;
             rows.Children.Add(line);
         }
-        var gear = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { Parts.Icon("\uE713", 14), Parts.Line(Tr("前往配置页")) } };
+        var gear = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { Parts.Icon("\uE713", 16), Parts.Line(Tr("前往配置页")) } };
         var settings = Parts.Row(gear, () =>
         {
             list?.Hide();

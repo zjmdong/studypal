@@ -29,3 +29,7 @@ A development build is called `com.studypal.windows`. Its data (`%APPDATA%\com.s
 ## Texts
 
 The code uses the Chinese text as the key: `Tr("新对话")`. `Core/Strings/en.json` is made from the Mac app's catalogue with `build.ps1 strings`; texts that only this app has go into `en.windows.json`. A test fails when one is missing.
+
+## Icons and typeface
+
+`icons.txt` holds the outlines of the icons, under the codes of Segoe Fluent Icons. `dotnet run fonts.cs` makes the icon font from it, and unpacks Bricolage Grotesque from `frontend/fonts`. Run it after a change and commit both fonts.

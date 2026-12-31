@@ -82,6 +82,21 @@ static partial class Tour
             return;
         }
 
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "sizes")
+        {
+            await Sizes(root);
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "update")
+        {
+            await Update(root);
+            return;
+        }
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "speed")
+        {
+            await Speed(root);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_PART") == "wave")
         {
             await Waves(root);
