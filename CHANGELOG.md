@@ -4,7 +4,7 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
-## [0.4.0] - unreleased
+## [0.4.0] - 2026-12-31
 
 ### Added
 
