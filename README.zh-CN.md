@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="frontend/assets/logo-reverse.svg">
-  <img src="frontend/assets/logo-primary.svg" alt="StudyPal" height="72">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-reverse.svg">
+  <img src="assets/logo-primary.svg" alt="StudyPal" height="72">
 </picture>
 
 ### 指着那一步，开口问，就讲这一步。
@@ -15,7 +15,8 @@
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github&cacheSeconds=3600)](https://github.com/zjmdong/studypal/stargazers)
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri%202-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
+[![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/swiftui/)
+[![WinUI 3](https://img.shields.io/badge/WinUI%203-0078D4?style=flat-square)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)](https://opencv.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 
@@ -101,20 +102,20 @@
 
 <table>
 <tr>
-<td><img src="docs/assets/live-zh.png" alt="实时辅导：纸面画面、指尖进度圈和回答"></td>
-<td><img src="docs/assets/chat-zh.png" alt="对话里显示思考过程、读取 PDF 页面和带公式的回答"></td>
+<td width="50%"><img src="docs/assets/live-zh.png" alt="macOS 上的实时辅导：纸面画面、指尖进度圈和回答"></td>
+<td width="50%"><img src="docs/assets/chat-zh.png" alt="macOS 上的对话：侧边栏里的项目、思考过程、读取 PDF 页面和带公式的回答"></td>
 </tr>
 <tr>
-<td align="center"><sub>实时辅导：纸面、指尖和回答并排显示</sub></td>
-<td align="center"><sub>先显示思考和工具步骤，再给出带公式的回答</sub></td>
+<td align="center"><sub>macOS · 实时辅导：纸面、指尖和回答并排显示</sub></td>
+<td align="center"><sub>macOS · 先显示思考和工具步骤，再给出带公式的回答</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/memory-zh.png" alt="记忆页：置顶、分类和统计"></td>
-<td><img src="docs/assets/projects-zh.png" alt="侧边栏中的项目和对话"></td>
+<td><img src="docs/assets/memory-zh.png" alt="macOS 上的记忆页：置顶、分类和统计"></td>
+<td><img src="docs/assets/windows-zh.png" alt="Windows 上的对话：侧边栏里的项目和带公式的回答"></td>
 </tr>
 <tr>
-<td align="center"><sub>记忆页：小派记住的事，都可以修改</sub></td>
-<td align="center"><sub>按项目整理各科对话</sub></td>
+<td align="center"><sub>macOS · 记忆页：小派记住的事，都可以修改</sub></td>
+<td align="center"><sub>Windows · 按项目整理对话，回答带公式</sub></td>
 </tr>
 </table>
 
@@ -153,7 +154,7 @@ flowchart LR
 
 每个问题都经过 harness。它先在模型的容量内组好上下文：辅导规则、你的记忆、之前的问答（最早的部分会整理成摘要）、纸面和这次的问题；再带着工具运行模型，把回答同时送到屏幕和扬声器。每轮结束后，它在后台更新记忆。记忆检索同时用关键词和本机向量（multilingual E5），学生的文字不会为此离开电脑。
 
-采集和推理运行在同一个 Rust 程序的独立子进程中，摄像头或驱动出问题时不会卡住窗口。
+采集和推理运行在同一个程序的独立子进程中，摄像头或驱动出问题时不会卡住窗口。
 
 ## 📦 安装
 
@@ -165,8 +166,8 @@ flowchart LR
 **Windows x64**
 
 1. 从 [Releases](https://github.com/zjmdong/studypal/releases/latest) 下载最新的 **`StudyPal_x.y.z_x64-setup.exe`**。
-2. 双击运行。安装程序会请求管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时和全部离线模型；缺少 WebView2 时会自动联网补装。
-3. 打开 **设置 → API 配置**，填写 API Key（或设置 Windows 用户环境变量 `DEEPSEEK_API_KEY`），点击 **保存设置**。
+2. 双击运行。安装程序会请求管理员权限，默认安装到 `%ProgramFiles%\StudyPal`，供本机所有用户使用。安装包已包含采集运行时和全部离线模型。
+3. 打开 **设置 → API 配置**，填写 API Key（或设置 Windows 用户环境变量 `DEEPSEEK_API_KEY`），设置会自动保存。
 4. 点击输入框里的摄像头图标，开始学习。
 
 > [!NOTE]
@@ -181,27 +182,39 @@ flowchart LR
 
 ## 🛠️ 从源码构建
 
-```powershell
+```sh
 git clone https://github.com/zjmdong/studypal.git
 cd studypal
-.\setup.ps1          # 下载并校验模型、构建精简版 OpenCV、编译程序
-.\start.cmd          # 运行 Debug 版本
-.\setup.ps1 -Package # 生成 NSIS 安装包到 target\release\bundle\nsis\
 ```
 
-需要 Rust MSVC 工具链、带 Windows SDK 的 Visual Studio 2022 C++ 生成工具、CMake、LLVM/Clang 19 或以上、Git，以及 Node.js 和 pnpm。完整步骤、视觉实验台和回归测试见[开发说明](docs/development.zh-CN.md)。
+**macOS**（Xcode 26 或以上、Rust、CMake、Ninja）
+
+```sh
+bash setup.sh             # 只需一次：下载并校验模型，编译精简版 OpenCV
+bash macos-app/build.sh   # 编译应用并输出路径
+```
+
+**Windows**（带 WinUI、.NET 和 C++ 工作负载的 Visual Studio 2026、Rust、LLVM/Clang 19 或以上、Python 3）
+
+```powershell
+.\setup.ps1                    # 只需一次：下载并校验模型，编译精简版 OpenCV
+.\windows-app\build.ps1 run    # 编译并启动应用
+```
+
+测试、打包和发布见[开发说明](docs/development.zh-CN.md)。
 
 ## 🗂️ 目录结构
 
 ```text
-src/                 Rust 后端（Tauri 命令、对话管理、凭据管理）
-src/sensors/         原生采集进程：摄像头、音频、视觉、手部、唤醒词
+src/                 Rust 后端：对话、实时学习、凭据、更新
+src/sensors/         采集进程：摄像头、音频、视觉、手部、唤醒词
 crates/harness/      模块化 harness 底座：上下文、模型调用、工具、记忆、语音、存储
-frontend/            WebView 界面（原生 JS + Material Web，无需构建）
-richtext/            打包 Markdown/KaTeX/Material 前端依赖的源码
-tests/               驱动真实应用的端到端回归测试
+crates/host/         后端与界面之间的命令和事件
+crates/updater/      带签名的更新
+macos-app/           Mac 界面（SwiftUI）
+windows-app/         Windows 界面（WinUI 3、C#）和安装程序
+assets/、icons/      两个界面共用的图片、字体和图标
 licenses/            随附第三方组件和模型的许可声明
-setup.ps1            一站式构建、测试和打包脚本
 ```
 
 ## 🗺️ 路线图
@@ -225,6 +238,7 @@ setup.ps1            一站式构建、测试和打包脚本
 - [x] 思考模式，工具步骤可见
 - [x] 按需读取整本 PDF
 - [x] 长期记忆和记忆页
+- [x] macOS 和 Windows 原生界面
 - [ ] 跨多行的连续手写推导
 - [ ] 跨次学习的错题回顾
 - [ ] 实时情绪和专注度识别
@@ -239,7 +253,7 @@ setup.ps1            一站式构建、测试和打包脚本
 
 ## 🙏 致谢
 
-StudyPal 基于这些优秀的项目：[Tauri](https://tauri.app/)、[OpenCV](https://opencv.org/) 与 [OpenCV Zoo](https://github.com/opencv/opencv_zoo)（MediaPipe 手部模型）、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[ONNX Runtime](https://onnxruntime.ai/)、[PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx)（纸面方向）、训练纸面模型所用的 [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) 照片和 [Poly Haven](https://polyhaven.com) 纹理、[KaTeX](https://katex.org/)、[markdown-it](https://github.com/markdown-it/markdown-it)、[Material Web](https://github.com/material-components/material-web) 和 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage)。完整声明见 [`licenses/`](licenses/SOURCES.txt)。
+StudyPal 基于这些优秀的项目：[OpenCV](https://opencv.org/) 与 [OpenCV Zoo](https://github.com/opencv/opencv_zoo)（MediaPipe 手部模型）、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[ONNX Runtime](https://onnxruntime.ai/)、[PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx)（纸面方向）、训练纸面模型所用的 [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) 照片和 [Poly Haven](https://polyhaven.com) 纹理、[KaTeX](https://katex.org/)、[markdown-it](https://github.com/markdown-it/markdown-it)、[RaTeX](https://github.com/erweixin/RaTeX)、[Tauri](https://tauri.app/) 的更新器和安装程序，以及 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage)。完整声明见 [`licenses/`](licenses/SOURCES.txt)。
 
 ## ⭐ Star 趋势
 
@@ -252,7 +266,7 @@ StudyPal 基于这些优秀的项目：[Tauri](https://tauri.app/)、[OpenCV](ht
 
 ## 📄 许可证
 
-StudyPal 以 [Apache License 2.0](LICENSE) 开源。随附的第三方组件保留各自的许可证，详见 [`licenses/`](licenses/SOURCES.txt) 和 [`frontend/vendor/LICENSES.txt`](frontend/vendor/LICENSES.txt)。
+StudyPal 以 [Apache License 2.0](LICENSE) 开源。随附的第三方组件保留各自的许可证，详见 [`licenses/`](licenses/SOURCES.txt)。
 
 <div align="center">
 <sub>献给习惯拿着笔学习的每一位同学。✏️</sub>

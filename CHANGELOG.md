@@ -4,6 +4,35 @@ All notable changes to StudyPal are documented here. The format is based on [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - unreleased
+
+### Added
+
+- A native app for each system: SwiftUI with Liquid Glass on macOS, WinUI 3 on Windows. Both have the features of 0.3.2.
+- Keyboard shortcuts for a new chat, stopping an answer, the pages and the settings.
+- StudyPal's own icons, the same in both apps.
+
+### Changed
+
+- Settings save themselves. There is no save button any more.
+- StudyPal uses much less memory when idle: about 100 MB instead of 710 MB on a Mac with memory search on, and about 45 MB instead of 130 MB on a Windows PC. The memory search model is loaded when it is first needed and released again when idle.
+- Windows no longer needs WebView2.
+- An update that breaks off because the connection is lost says so.
+
+### Upgrading
+
+- Update from within the app. Conversations, files, memories, settings, keys and trained wake words of 0.3.2 are kept.
+- macOS asks once more for access to the camera, the microphone and the Keychain.
+
+### Removed
+
+- The web interface and the vision workbench, a tool for developers.
+
+### Development
+
+- The backend is one Rust library that both apps share. `setup.sh` and `setup.ps1` only prepare the models and libraries; `macos-app/build.sh` and `windows-app/build.ps1` build, test and package.
+- Pushes to `dev` build and test both apps too.
+
 ## [0.3.2] - 2026-12-17
 
 ### Added
@@ -187,7 +216,8 @@ First open-source release under the Apache License 2.0.
 - Spoken math that reads fractions, derivatives and chain rules naturally.
 - Vision workbench for inspecting each stage of the capture pipeline.
 
-[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/zjmdong/studypal/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/zjmdong/studypal/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/zjmdong/studypal/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/zjmdong/studypal/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zjmdong/studypal/compare/v0.2.0...v0.3.0

@@ -8,7 +8,7 @@ By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to contribute
 
-- **Report a bug** — use the [bug report form](https://github.com/zjmdong/studypal/issues/new/choose). Include your Windows version, StudyPal version, camera/microphone model and exact steps.
+- **Report a bug** — use the [bug report form](https://github.com/zjmdong/studypal/issues/new/choose). Include your system and its version, StudyPal version, camera/microphone model and exact steps.
 - **Suggest a feature** — open a feature request and describe the study situation it helps with.
 - **Improve the docs** — typo fixes and clearer explanations are always appreciated. Please keep the English and Chinese versions in sync, or say in the PR which one still needs updating.
 - **Write code** — pick an issue labelled `good first issue` or `help wanted`, or open an issue first for larger changes so we can agree on the approach.
@@ -18,7 +18,7 @@ By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-Follow the [development guide](docs/development.md) to install the toolchain, build with `.\setup.ps1` and run with `.\start.cmd`.
+Follow the [development guide](docs/development.md) to install the tools and build the app for your system.
 
 ## Branches
 
@@ -30,15 +30,14 @@ Follow the [development guide](docs/development.md) to install the toolchain, bu
 1. Fork the repository and create a branch from `dev`, e.g. `fix/wake-word-timeout`.
 2. Keep each PR focused on one change. Separate refactors from behaviour changes.
 3. Make sure it builds and the relevant checks pass:
-   ```powershell
+   ```sh
    cargo fmt --all --check
-   cargo clippy --locked
    cargo test --locked -p studypal-harness
-   .\setup.ps1 -Test
-   node tests/smoke.mjs settings   # and any suite related to your change
+   bash macos-app/build.sh test        # on a Mac
+   .\windows-app\build.ps1 test        # on Windows
    ```
-4. For UI changes, add screenshots (light and dark if relevant) and provide both Chinese and English strings (`frontend/locale.js`).
-5. Don't add remote resources to the frontend — the Content Security Policy only allows local files.
+4. For UI changes, add screenshots (light and dark if relevant) and provide both Chinese and English strings. A change to one app that people can see usually belongs in the other as well; say in the PR if it is still missing there.
+5. Keep behaviour in the shared Rust backend where you can, so both apps stay the same.
 6. Update the docs when behaviour or setup changes.
 7. Fill in the pull request template.
 
@@ -56,7 +55,7 @@ Common types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore
 
 ## Third-party code and models
 
-If you add a dependency, model or asset, make sure its license is compatible with Apache-2.0 and add its notice to `licenses/` (native and models) or `frontend/vendor/LICENSES.txt` (frontend). Pin downloads to an exact version and SHA-256, as `setup.ps1` does.
+If you add a dependency, model or asset, make sure its license is compatible with Apache-2.0 and add its notice to `licenses/`. Pin downloads to an exact version and SHA-256, as `setup.sh` and `setup.ps1` do.
 
 ## License
 

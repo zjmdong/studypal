@@ -8,7 +8,7 @@
 
 ## 参与方式
 
-- **反馈问题**：使用[问题反馈表单](https://github.com/zjmdong/studypal/issues/new/choose)，写明 Windows 版本、StudyPal 版本、摄像头和麦克风型号以及具体复现步骤。
+- **反馈问题**：使用[问题反馈表单](https://github.com/zjmdong/studypal/issues/new/choose)，写明系统及版本、StudyPal 版本、摄像头和麦克风型号以及具体复现步骤。
 - **建议功能**：提交功能建议，并说明它能帮助哪种学习场景。
 - **改进文档**：错别字修正和更清楚的说明都很有价值。请尽量同步更新中英文版本，或在 PR 中注明哪一版还需要更新。
 - **编写代码**：可以从标记为 `good first issue` 或 `help wanted` 的 Issue 开始；较大的改动请先开 Issue 讨论方案。
@@ -18,7 +18,7 @@
 
 ## 开发环境
 
-按照[开发说明](docs/development.zh-CN.md)安装工具链，用 `.\setup.ps1` 构建，用 `.\start.cmd` 运行。
+按照[开发说明](docs/development.zh-CN.md)安装工具，编译适合你系统的应用。
 
 ## 分支
 
@@ -30,15 +30,14 @@
 1. Fork 仓库，从 `dev` 创建分支，例如 `fix/wake-word-timeout`。
 2. 每个 PR 只做一件事，重构和行为变更请分开提交。
 3. 确认可以构建，且相关检查通过：
-   ```powershell
+   ```sh
    cargo fmt --all --check
-   cargo clippy --locked
    cargo test --locked -p studypal-harness
-   .\setup.ps1 -Test
-   node tests/smoke.mjs settings   # 以及与你的改动相关的测试
+   bash macos-app/build.sh test        # 在 Mac 上
+   .\windows-app\build.ps1 test        # 在 Windows 上
    ```
-4. 界面改动请附截图（如涉及，请同时提供浅色和深色），并提供中英文文字（`frontend/locale.js`）。
-5. 不要在前端引入远程资源，内容安全策略（CSP）只允许本地文件。
+4. 界面改动请附截图（如涉及，请同时提供浅色和深色），并提供中英文文字。用户能看到的改动通常两个应用都需要；如果另一个还没有，请在 PR 中说明。
+5. 行为尽量写在共用的 Rust 后端里，让两个应用保持一致。
 6. 行为或安装步骤有变化时，请同步更新文档。
 7. 填写 Pull Request 模板。
 
@@ -56,7 +55,7 @@ docs: explain camera rotation
 
 ## 第三方代码和模型
 
-新增依赖、模型或素材时，请确认其许可证与 Apache-2.0 兼容，并把许可声明加入 `licenses/`（原生依赖和模型）或 `frontend/vendor/LICENSES.txt`（前端）。下载地址请固定到具体版本和 SHA-256，与 `setup.ps1` 的做法一致。
+新增依赖、模型或素材时，请确认其许可证与 Apache-2.0 兼容，并把许可声明加入 `licenses/`。下载地址请固定到具体版本和 SHA-256，与 `setup.sh`、`setup.ps1` 的做法一致。
 
 ## 许可证
 
