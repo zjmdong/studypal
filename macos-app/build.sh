@@ -18,7 +18,10 @@ sherpa=$native/sherpa-onnx-v2.0.3-osx-arm64-shared-lib/lib
 kws=sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20
 
 rust() {
-  export PATH=$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  # Rust from rustup's installer, from Homebrew, or wherever the caller has it.
+  local found
+  found=$(command -v cargo || true)
+  export PATH=$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/rustup/bin${found:+:${found%/*}}
   export MACOSX_DEPLOYMENT_TARGET=13.0 CARGO_TARGET_DIR=$STUDYPAL_BUILD_CACHE/cargo CARGO_INCREMENTAL=0
   export CARGO_PROFILE_DEV_DEBUG=line-tables-only
   export SHERPA_ONNX_LIB_DIR=$sherpa OPENCV_INCLUDE_PATHS=$opencv/include/opencv4
