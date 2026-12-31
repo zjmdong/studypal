@@ -22,6 +22,7 @@ static partial class Tour
         var chat = Library.Chats.Values.First(chat => chat.Title == "二次函数在闭区间上的最值").Id;
         var english = Environment.GetEnvironmentVariable("STUDYPAL_TOUR_ENGLISH") == "1";
         if (english) App.Settings.Language = "en";
+        if (Environment.GetEnvironmentVariable("STUDYPAL_TOUR_DARK") == "1") App.Settings.Theme = "dark";
         async Task Look(string page)
         {
             foreach (var (width, height) in Windows)
@@ -89,6 +90,9 @@ static partial class Tour
                 var name = $"{shown.GetType().Name} '{(shown as TextBlock)?.Text ?? Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(shown)}'";
                 if (place.Left < room.Left - 1.5 || place.Right > room.Right + 1.5) wrong.Add($"{name} reaches out: {place.Left:0}..{place.Right:0} of {room.Left:0}..{room.Right:0}");
                 parts.Add((shown, place));
+                // Narrator has to say what it is.
+                if (part is Control { IsEnabled: true, IsTabStop: true } && string.IsNullOrWhiteSpace(Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(shown)?.GetName() ?? "?"))
+                    wrong.Add($"{shown.GetType().Name} at {place.Left:0},{place.Top:0} has no name");
                 if (part is not ButtonBase and not TextBlock) return;
             }
             if (part is ScrollViewer or SettingsView or ContentControl { Name: "Detail" })
@@ -207,8 +211,9 @@ static partial class Tour
         App.Store["updateCheckedAt"] = 0;
         await updates.Check(automatic: true);
         Check(updates.Phase == UpdatePhase.Idle && updates.Notice!.Skipped, "and is not offered by itself any more");
-        App.Settings.Language = "en";
         App.Dialog.Close();
+        await Task.Delay(300);
+        App.Settings.Language = "en";
         await updates.Check(automatic: false);
         await Task.Delay(700);
         await Picture("125-offer-english");

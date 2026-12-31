@@ -29,6 +29,11 @@ sealed partial class EdgeLight : Grid
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
     private readonly DispatcherQueueTimer waiting;
     private bool rests, tired;
+    private List<double> turns = [];
+    private ScalarKeyFrameAnimation? travel;
+    private bool moves;
+    /// How far around the light was when it came to rest.
+    private float reached = 6f / Parts;
 
     public EdgeLight(double radius)
     {
@@ -148,7 +153,7 @@ sealed partial class EdgeLight : Grid
         light.Scale = new((float)(Math.Sqrt(w * w + h * h) / Side * 1.42));
         // Angles that move the light along the outline at an even pace, although it is much wider than high.
         var (width, height) = (w - 2 * Reach, h - 2 * Reach);
-        List<double> turns = [];
+        turns = [];
         for (var i = 0; i <= Parts; i++)
         {
             var s = 2 * (width + height) * i / Parts;
@@ -158,19 +163,36 @@ sealed partial class EdgeLight : Grid
             while (i > 0 && angle < turns[^1] - 1e-9) angle += 2 * Math.PI;
             turns.Add(angle);
         }
-        light.StopAnimation("RotationAngle");
-        light.RotationAngle = (float)turns[6];
+        Stop();
+        travel = null;
         if (Motion.Calm) return;
-        var travel = compositor.CreateScalarKeyFrameAnimation();
+        travel = compositor.CreateScalarKeyFrameAnimation();
         for (var i = 0; i <= Parts; i++) travel.InsertKeyFrame((float)i / Parts, (float)turns[i], compositor.CreateStepEasingFunction(Steps));
         travel.Duration = TimeSpan.FromSeconds(Round);
         travel.IterationBehavior = AnimationIterationBehavior.Forever;
-        light.StartAnimation("RotationAngle", travel);
         Rest();
+    }
+    /// A paused animation would still have the window drawn with every frame of the screen, so there is none at rest.
+    private void Stop()
+    {
+        if (moves && light.TryGetAnimationController("RotationAngle") is { } motion) reached = motion.Progress;
+        moves = false;
+        light.StopAnimation("RotationAngle");
+        light.RotationAngle = (float)turns[Math.Clamp((int)(reached * Parts), 0, Parts)];
     }
     private void Rest()
     {
+        if (travel is null || moves != (rests || tired)) return;
+        if (moves)
+        {
+            Stop();
+            return;
+        }
+        light.StartAnimation("RotationAngle", travel);
+        moves = true;
         if (light.TryGetAnimationController("RotationAngle") is not { } motion) return;
-        if (rests || tired) motion.Pause(); else motion.Resume();
+        motion.Pause();
+        motion.Progress = reached;
+        motion.Resume();
     }
 }

@@ -278,6 +278,7 @@ public sealed partial class SettingsView : UserControl
         form.Row("请求地址（也可填写 Base URL）", form.Text(() => Draft.Api.Url, Draft.SetUrl, Preferences.Official, wide: true));
         var models = form.Choose(() => [.. Draft.GoModels.Any(m => m.Id == Draft.Api.Model) ? [] : new[] { (Draft.Api.Model, Tr("{name}（已选）", ("name", Draft.Api.Model))) },
             .. Draft.GoModels.Select(m => (m.Id, m.Image ? m.Name : m.Name + " · " + Tr("只能看文字")))], () => Draft.Api.Model, id => { if (Going()) Draft.SetModel(id, typing: false); });
+        AutomationProperties.SetName(models, Tr("模型"));
         var again = Close("刷新模型列表", "\uE72C", () => Draft.LoadGoModels(force: true));
         form.Row("模型", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { again, models } }, () => Draft.GoNote, Going);
         var fixedName = Parts.Line("", ink: Palette.Secondary);
@@ -288,7 +289,7 @@ public sealed partial class SettingsView : UserControl
         form.Row("模型名称", Model(), when: () => !Going() && !Draft.BuiltIn && !Resource());
         form.Row("资源 ID", Model(), when: Resource);
 
-        var key = new PasswordBox { Width = 296, PasswordRevealMode = PasswordRevealMode.Hidden };
+        var key = new PasswordBox { Width = 260, PasswordRevealMode = PasswordRevealMode.Hidden };
         AutomationProperties.SetName(key, "API Key");
         key.PasswordChanging += (_, _) => Draft.SetKey(key.Password);
         key.KeyDown += Form.SaveOnEnter;
@@ -526,7 +527,7 @@ sealed class Form
     }
     public TextBox Text(Func<string> value, Action<string> set, string hint = "", int limit = 0, bool wide = false)
     {
-        var box = new TextBox { Width = wide ? double.NaN : 260, MaxLength = limit, PlaceholderText = Tr(hint) };
+        var box = new TextBox { Width = wide ? double.NaN : 260, MinWidth = 260, MaxLength = limit, PlaceholderText = Tr(hint) };
         box.KeyDown += SaveOnEnter;
         // Done with this field. Only now is a new wake word worth a question.
         box.LostFocus += (_, _) => App.Dialog.Save();

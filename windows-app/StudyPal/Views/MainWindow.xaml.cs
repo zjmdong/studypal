@@ -341,8 +341,12 @@ public sealed partial class MainWindow : Window
         var scale = Scale;
         SizeInt32 Real(double width, double height) => new((int)(width * scale), (int)(height * scale));
         var presenter = Presenter;
-        var least = Real(760, 520);
-        (presenter.PreferredMinimumWidth, presenter.PreferredMinimumHeight) = (least.Width, least.Height);
+        var least = Least();
+        // Each screen may have a scale of its own.
+        Root.Loaded += (_, _) => Root.XamlRoot.Changed += (_, _) =>
+        {
+            if (Scale != scale) (scale, _) = (Scale, Least());
+        };
         int Saved(string key) => (int)(App.Store["window"].At(key).Number() ?? 0);
         var place = new RectInt32(Saved("x"), Saved("y"), Saved("width"), Saved("height"));
         // Only where a screen still is.
@@ -364,6 +368,14 @@ public sealed partial class MainWindow : Window
         last = new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
     }
     private RectInt32 last;
+    /// The smallest window, in real pixels. On a small screen with a large scale it is not larger than the screen.
+    private SizeInt32 Least()
+    {
+        var (scale, area) = (Scale, DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea);
+        var least = new SizeInt32(Math.Min((int)(760 * scale), area.Width), Math.Min((int)(520 * scale), area.Height));
+        (Presenter.PreferredMinimumWidth, Presenter.PreferredMinimumHeight) = (least.Width, least.Height);
+        return least;
+    }
 
     /// Everything that is queued is saved, and the backend closes its own work, before the program ends.
     public async void Quit()

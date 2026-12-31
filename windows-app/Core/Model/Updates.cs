@@ -29,7 +29,7 @@ public sealed class Updates
 
     /// Development builds never look for updates, except in a test with a source on this computer.
     public static bool Possible => Identity.Official
-#if DEBUG
+#if DEBUG || STUDYPAL_TRIAL
         || Environment.GetEnvironmentVariable("STUDYPAL_UPDATE_ENDPOINT") is { Length: > 0 }
 #endif
         ;
@@ -168,7 +168,9 @@ public sealed class Updates
         failure = string.Join(" · ", error.Message.Split(" · ").Select(part =>
         {
             var gap = part.IndexOf(": ", StringComparison.Ordinal);
-            return gap > 0 && part[..gap].All(char.IsAsciiLetter) ? part[..(gap + 2)] + UiError(part[(gap + 2)..]) : UiError(part);
+            // The connection was lost in the middle of the download.
+            static string Say(string error) => error.Contains("error decoding response body") ? Tr("网络连接失败，请检查网络后重试。") : UiError(error);
+            return gap > 0 && part[..gap].All(char.IsAsciiLetter) ? part[..(gap + 2)] + Say(part[(gap + 2)..]) : Say(part);
         }));
         Changed?.Invoke();
     }
