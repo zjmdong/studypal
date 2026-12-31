@@ -119,7 +119,7 @@ pub fn adjustable(id: &str) -> bool {
     id == DEFAULT_MODEL || opencode::models().iter().any(|m| m.id == id)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn chat_models(url: Option<String>, model: Option<String>) -> Result<Vec<Value>, String> {
     let url = url.unwrap_or_default();
     if let Some(origin) = go_origin(&url) {
@@ -129,7 +129,7 @@ pub async fn chat_models(url: Option<String>, model: Option<String>) -> Result<V
 }
 
 /// The list for the settings page. `live` is false when it is only the built-in one.
-#[tauri::command]
+#[host::command]
 pub async fn opencode_models(url: String, force: bool) -> Result<Value, String> {
     let origin = go_origin(&url).ok_or("服务地址无效")?;
     let live = refresh(&origin, force).await;

@@ -62,6 +62,38 @@ fn make_sheet() -> anyhow::Result<()> {
     writer.release()?;
     Ok(())
 }
+/// Against plain area averaging, on pictures of the sizes cameras give.
+#[test]
+fn shrinking_in_steps_changes_nothing_visible() -> anyhow::Result<()> {
+    for (width, height) in [(1280, 720), (1920, 1080), (2592, 1944), (3840, 2160)] {
+        let mut frame = Mat::default();
+        imgproc::resize(
+            &sheet()?,
+            &mut frame,
+            Size::new(width, height),
+            0.,
+            0.,
+            imgproc::INTER_CUBIC,
+        )?;
+        for limit in [192., 480., 1400.] {
+            let size = vision::scaled(&frame, (limit / width as f64).min(1.));
+            let mut plain = Mat::default();
+            imgproc::resize(&frame, &mut plain, size, 0., 0., imgproc::INTER_AREA)?;
+            let fast = vision::shrink(&frame, size)?;
+            let off = plain
+                .data_bytes()?
+                .iter()
+                .zip(fast.data_bytes()?)
+                .map(|(a, b)| a.abs_diff(*b) as f64);
+            let (worst, mean) = (
+                off.clone().fold(0., f64::max),
+                off.sum::<f64>() / plain.data_bytes()?.len() as f64,
+            );
+            assert!(mean < 0.5 && worst < 16., "{width} {limit}: {mean} {worst}");
+        }
+    }
+    Ok(())
+}
 #[test]
 fn partial_finger_and_covered_corner() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
@@ -148,13 +180,12 @@ fn desk(angle: f64, width: i32) -> anyhow::Result<(Mat, core::Point2f)> {
 #[test]
 fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
-    flow.lab = true;
     for (i, angle) in (0..360).step_by(20).enumerate() {
         // Far enough apart in time that each angle is a new page. Every third frame is 4K.
         let width = if i % 3 == 0 { 3840 } else { 1920 };
         let (frame, corner) = desk(angle as f64, width)?;
         let (_, _, image) = flow.analyze(&frame, 5. * i as f64, true)?;
-        let page = image.expect("page").lab.unwrap();
+        let page = image.expect("page");
         let off = vision::dist(page.corners[0], corner) / width as f32;
         assert!(
             off < 0.02,
@@ -166,7 +197,6 @@ fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
 #[test]
 fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
-    flow.lab = true;
     // Two degrees per frame, resting for ten frames every 60 degrees.
     let mut step = 0;
     for stop in 1..=6 {
@@ -177,7 +207,7 @@ fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
             let (_, _, image) = flow.analyze(&frame, 0.05 * step as f64, true)?;
             let image = image.expect("page");
             assert_eq!(image.turned, 0, "flipped at {angle} degrees");
-            let off = vision::dist(image.lab.unwrap().corners[0], corner) / 1920.;
+            let off = vision::dist(image.corners[0], corner) / 1920.;
             // The outline may trail a moving page, but never by a whole corner.
             let limit = if i == 40 { 0.02 } else { 0.1 };
             assert!(off < limit, "{angle} degrees, frame {i}: off by {off}");
@@ -413,6 +443,6 @@ fn open_palm_landmarks() -> anyhow::Result<()> {
     assert!(hands
         .skeletons
         .iter()
-        .any(|(points, _)| vision::dist(points[8], vision::pt(257., 120.)) < 24.));
+        .any(|points| vision::dist(points[8], vision::pt(257., 120.)) < 24.));
     Ok(())
 }

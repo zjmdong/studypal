@@ -1,7 +1,7 @@
 //! StudyPal's AI harness: the context, tools, memory and model protocol client behind
 //! the tutor. The app (the root crate) depends on it and supplies the native pieces.
 //!
-//! This crate must stay free of native libraries (OpenCV, sherpa-onnx, ort, Tauri) so
+//! This crate must stay free of native libraries (OpenCV, sherpa-onnx, ort) so
 //! that its tests run in PR CI on Linux.
 
 pub mod agent;

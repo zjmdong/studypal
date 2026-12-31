@@ -1,12 +1,12 @@
-//! Measuring the harness's own overhead (harness.md §12): the time from receiving the
-//! student's input to calling `Provider::chat()`. H-14 uses it for the CI gate of at most
+//! Measuring the harness's own overhead: the time from receiving the
+//! student's input to calling `Provider::chat()`. It serves the CI gate of at most
 //! 20 ms, with a [`FakeProvider`](super::FakeProvider) so no network time is counted.
 
 use super::fake::FakeProvider;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-/// The CI gate H-14 applies to the median overhead.
+/// The CI gate for the median overhead.
 pub const OVERHEAD_LIMIT: Duration = Duration::from_millis(20);
 
 /// Started when the input arrives; read when the provider was called.

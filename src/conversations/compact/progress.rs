@@ -37,7 +37,7 @@ pub(super) fn completed(c: &Connection, chat: &str) -> DbResult<Vec<Value>> {
     Ok(events)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn conversation_compactions(db: State<'_, Database>, id: String) -> Cmd<Vec<Value>> {
     db.db().await?.read(move |c| completed(c, &id)).await
 }

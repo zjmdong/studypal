@@ -1,4 +1,4 @@
-//! `read_aloud` (harness.md §1.1 item 3, H-15): the model reads a text aloud on purpose,
+//! `read_aloud`: the model reads a text aloud on purpose,
 //! such as a passage read slowly or words for dictation.
 //!
 //! Answers are spoken anyway by the speech channel; this tool is only for what the

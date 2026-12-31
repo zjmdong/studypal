@@ -1,4 +1,4 @@
-//! A scripted model source for deterministic tests (harness.md §12).
+//! A scripted model source for deterministic tests.
 //!
 //! Each `chat()` call plays the next [`Script`] in the queue: text pieces, tool calls
 //! (arguments in fragments), usage, the finish reason, errors, and delays between them.
@@ -162,12 +162,6 @@ impl FakeProvider {
             fake.push(script);
         }
         fake
-    }
-
-    /// The catalog `catalog()` returns.
-    pub fn with_catalog(mut self, catalog: Catalog) -> FakeProvider {
-        self.catalog = catalog;
-        self
     }
 
     /// Queues the reply to a later `chat()` call.

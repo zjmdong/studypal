@@ -493,8 +493,7 @@ pub struct ModelInfo {
     pub replaced_by: Option<String>,
 }
 
-/// The models a provider offers and its default for each purpose. Choosing among them
-/// is H-05.
+/// The models a provider offers and its default for each purpose.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
     pub models: Vec<ModelInfo>,

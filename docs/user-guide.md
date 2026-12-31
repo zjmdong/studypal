@@ -24,9 +24,9 @@
 1. Download `StudyPal_<version>_x64-setup.exe` from the [latest release](https://github.com/zjmdong/studypal/releases/latest).
 2. Optional: check the file against the SHA-256 shown in the release notes:
    ```powershell
-   Get-FileHash .\StudyPal_0.3.2_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\StudyPal_0.4.0_x64-setup.exe -Algorithm SHA256
    ```
-3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded — except Microsoft Edge WebView2 on the rare PC that doesn't have it yet.
+3. Run the installer. It needs administrator rights and installs to `%ProgramFiles%\StudyPal` for every user on the PC. The camera runtime, vision models and bilingual wake-word models are included, so nothing else needs to be downloaded.
 
 > [!NOTE]
 > The installer isn't code-signed. If SmartScreen shows *“Windows protected your PC”*, choose **More info → Run anyway**.
@@ -60,15 +60,15 @@ StudyPal uses three cloud services you control:
 
 ### Use DeepSeek (quickest)
 
-Open **Settings → API**, paste your key into **API Key** for the chat model and click **Save**. Alternatively set a Windows *user* environment variable named `DEEPSEEK_API_KEY` and restart StudyPal.
+Open **Settings → API services**, paste your key into **API Key** for the chat model. Settings save themselves. Alternatively set a Windows *user* environment variable named `DEEPSEEK_API_KEY` and restart StudyPal.
 
 ### Use an OpenCode Go subscription
 
 [OpenCode Go](https://opencode.ai/docs/go/) is one subscription covering many models. To use it for chat:
 
-1. Open **Settings → API**, choose **Chat model** as the service and **OpenCode Go** as the **Model provider**.
+1. Open **Settings → API services**, choose **Chat model** as the service and **OpenCode Go** as the **Model provider**.
 2. Choose a model from the **Model** menu. The list is fetched from OpenCode; the button beside it refreshes it. Models marked *Text only* can't see images, so they can't be used in a live session.
-3. Enter your OpenCode API key, click **Test connection**, then **Save**.
+3. Enter your OpenCode API key and click **Test connection**.
 
 You can also switch models under the message box. Models differ in their thinking levels, so the slider shows only the ones a model supports. A few always think a little; their lowest level reads *Minimal thinking*.
 
@@ -76,7 +76,7 @@ OpenCode Go has no speech recognition or speech synthesis, so keep another provi
 
 ### Choose speech providers
 
-In **Settings → API**, pick a provider separately for **Speech recognition** and **Speech synthesis**. Choosing a provider fills in its URL and default model; add that provider's key and click **Test connection** (recognition uploads a built-in clip, synthesis says a short phrase). **Settings → Voice** previews the voices of the selected synthesis service.
+In **Settings → API services**, pick a provider separately for **Speech recognition** and **Speech synthesis**. Choosing a provider fills in its URL and default model; add that provider's key and click **Test connection** (recognition uploads a built-in clip, synthesis says a short phrase). **Settings → Voice & audio** previews the voices of the selected synthesis service.
 
 | Provider | Default ASR model | Default TTS model / voice | Notes |
 | --- | --- | --- | --- |
@@ -98,17 +98,17 @@ A custom speech-recognition service must accept a multipart WAV upload and retur
 
 Remote services must use **HTTPS**. Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`, which makes self-hosted models easy to try. URLs can't contain credentials, query strings or fragments. Use **Test connection** to check a service before saving.
 
-Keys are stored per service and per server origin in **Windows Credential Manager** or the **macOS login Keychain** for your user account — never in plain-text files. Clearing the field and saving removes the stored key.
+Keys are stored per service and per server origin in **Windows Credential Manager** or the **macOS login Keychain** for your user account — never in plain-text files. Clearing the field removes the stored key.
 
 ## Ask in text, with photos or PDFs
 
-- Type into **Message StudyPal** and press Enter.
+- Type into **Message Pal** and press Enter.
 - Click **+** (or drag files onto the window) to attach images, PDFs (up to 20 MB) or text files. For a PDF, the tutor reads the pages it needs, so a whole handout or textbook works; you can also name a page, e.g. *“page 57, question 2”*.
 - Answers appear as they are written. When the content calls for it they use headings, bold, highlights, lists and tables, and formulas are rendered with KaTeX. Long formulas shrink to fit; only a very wide table scrolls sideways.
 - While StudyPal answers, the send button becomes **Stop answering**. Click it to end the answer and its speech, then ask again.
 - The three chips on the start screen — **Try an example**, **Find a starting point** and **Practice another** — load a sample worksheet so you can see how it works without a camera.
-- Turn on **Settings → Voice → Read text replies aloud** if you'd like typed answers spoken too.
-- Your conversations appear in the sidebar (☰) so you can return to them later. Each chat remembers its own history.
+- Turn on **Settings → Voice & audio → Read text chat replies aloud** if you'd like typed answers spoken too.
+- Your conversations appear in the sidebar, where you can search them and return to them later. Each chat remembers its own history.
 
 ## Models and thinking
 
@@ -123,7 +123,7 @@ With thinking on, replies in a live session are noticeably slower. StudyPal tell
 
 ## Projects and files
 
-Open the sidebar (☰) to find **Chat**, **Memory** and **Files**, and your chats grouped by **project**.
+The sidebar has a search field, the **Memory** and **Files** pages, and your chats grouped by **project**. The button at the top left hides it.
 
 - **Projects.** Click **+** next to *Projects* to make one, e.g. one per subject. Every chat belongs to a project; new chats go to *Default project*. Use **⋯** on a project to start a new chat in it, rename it or archive it. Archived projects and their chats are kept and can be restored from *Archived projects*.
 - **Moving chats.** Drag a chat onto a project, or choose **⋯ → Move to a project…**. A toast lets you undo the move.
@@ -157,7 +157,7 @@ Pal rereads the whole chat before every reply. The bar next to the usage numbers
 3. **Point and ask.** Hold your index finger still on a spot for **1.5 seconds**. A ring fills around your fingertip, turns green and you hear a chime — now just ask your question, e.g. *“Why can these cancel?”*.
 4. **Or use a wake word.** Say *“小派，这一步怎么来的？”* or *“Hey Pal, why is this step true?”*.
 5. When you stop talking, StudyPal stops listening and transcribes your question. Pausing to think, taking a breath or speaking slowly won't cut you off. To finish sooner, click the **×** next to the waveform; what you have said so far is transcribed.
-6. To ask a follow-up right after an answer without pointing or saying the wake word again, turn on **Listen for a follow-up after each reply** in **Settings → Voice** (off by default).
+6. To ask a follow-up right after an answer without pointing or saying the wake word again, turn on **Listen for a follow-up after each reply** in **Settings → Voice & audio** (off by default).
 
 The full page and the fingertip crop are attached above your question in the conversation, so you can always see what the tutor looked at.
 
@@ -171,7 +171,7 @@ The full page and the fingertip crop are attached above your question in the con
 | 🔊 Speaker | Read answers aloud or keep them silent |
 | **End session** | Stop the camera and microphone |
 
-No camera yet? Click **View sample page** in the empty paper view to try the flow with a built-in worksheet.
+No camera yet? Click **Show sample worksheet** in the empty paper view to try the flow with a built-in worksheet.
 
 **Camera orientation and resolution.** Place the paper at any angle and mount the camera any way round: StudyPal flattens the page and turns it upright by its text. On a page with little text it follows the previous page or your hand. The camera opens at 1080p. If yours is sharper, pick a higher mode under **Settings → General → Resolution**. The actual resolution and frame rate are shown above the live view.
 
@@ -190,27 +190,38 @@ No camera yet? Click **View sample page** in the empty paper view to try the flo
 
 The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They're detected offline by an on-device keyword-spotting model.
 
-**Add your own wake word.** In **Settings → Voice**, enter a Chinese or English phrase under *Custom wake word*. While it is set, only your custom word wakes StudyPal and the two built-in words are greyed out; clear the field to bring them back. The built-in words are shown for reference and cannot be edited. After you save a new custom word, StudyPal offers to train it.
+**Add your own wake word.** In **Settings → Voice & audio**, enter a Chinese or English phrase under *Custom wake word*. While it is set, only your custom word wakes StudyPal and the two built-in words are greyed out; clear the field to bring them back. The built-in words are shown for reference and cannot be edited. After you enter a new custom word, StudyPal offers to train it.
 
-**Train a wake word.** Click **Start training** and pick one of the active wake words. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to Voice settings; click **Save** to apply it. Training is stored on this PC per wake word and per microphone, and the recordings are discarded after verification. Once trained, Voice settings lists *Trained wake words* and the button becomes **Retrain wake words**: after you confirm, it clears all training, restores the defaults and starts training again.
+**Train a wake word.** Click **Start training** and pick one of the active wake words. The training page listens automatically — say the phrase five times as prompted. After the fifth sample passes verification you return to the voice settings and the training applies. Training is stored on this PC per wake word and per microphone, and the recordings are discarded after verification. Once trained, Voice settings lists *Trained wake words* and the button becomes **Retrain wake words**: after you confirm, it clears all training, restores the defaults and starts training again.
 
 **Reading aloud.** Answers are spoken while they are still being written. Fractions, roots, powers and subscripts, derivatives, integrals, vectors, units and chemical equations in maths, physics and chemistry are read the way a teacher would say them, in Chinese or English. Voice wake pauses while StudyPal speaks, so its own voice can't wake it; to interrupt, click the stop button.
 
-**Ask for a reading or dictation.** Ask StudyPal to read something to you, e.g. *“Read this sentence, then explain the grammar”* or *“Dictate these words”*. It reads the text, then goes on to speak the explanation. Speech must be on (the speaker button in a live session, or **Read text replies aloud** for typed questions). This currently needs a chat model from DeepSeek or OpenCode Go, and reading slowly works only with SiliconFlow or a custom OpenAI-compatible speech service.
+**Ask for a reading or dictation.** Ask StudyPal to read something to you, e.g. *“Read this sentence, then explain the grammar”* or *“Dictate these words”*. It reads the text, then goes on to speak the explanation. Speech must be on (the speaker button in a live session, or **Read text chat replies aloud** for typed questions). This currently needs a chat model from DeepSeek or OpenCode Go, and reading slowly works only with SiliconFlow or a custom OpenAI-compatible speech service.
 
 **Voice.** Pick a voice (*Service default*, *Stella*, *Tide*, or a custom voice ID for compatible services), a tone (*Natural*, *Lively*, *Calm*), speed and volume. Click **Preview voice** to hear it.
 
 ## Settings reference
 
+Settings save themselves; there is no save button.
+
 | Page | Options |
 | --- | --- |
 | **General** | Interface language (简体中文 / English), default camera and microphone, appearance (system / light / dark), motion (system / reduced), local nickname |
-| **Conversation** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model. The default **Pal tutor** picks a style for each question: a hint, finding the mistake, the answer to the part you point at, an explanation, or a review. **Hints only**, **Find mistakes only**, **Give the answer** (only the part you point at), **Teach** and **Review** keep to one style. Every profile can be edited or deleted (at least one stays) |
-| **Voice** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
-| **API** | Request URL, model and key for the chat, ASR and TTS services; test connection |
+| **Chat** | *My learning preferences* (e.g. “I'm in grade 8, explain in short steps”), tutor profiles, and the system prompt — you can view the full prompt sent to the model. The default **Pal tutor** picks a style for each question: a hint, finding the mistake, the answer to the part you point at, an explanation, or a review. **Hints only**, **Find mistakes only**, **Give the answer** (only the part you point at), **Teach** and **Review** keep to one style. Every profile can be edited or deleted (at least one stays) |
+| **Voice & audio** | Wake words, custom wake word and training, voice, tone, speed, volume, read text replies aloud |
+| **API services** | Request URL, model and key for the chat, ASR and TTS services; test connection |
 | **Storage** | How much space files and desk photos may use, and cleaning up old files |
 | **Software updates** | Automatic checks, preferred download source and manual update checks |
 | **About** | Version information, and **Export diagnostic log** |
+
+**Keyboard shortcuts**
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| New chat | `⌘N` | `Ctrl+N` |
+| Stop answering | `⌘.` | `Ctrl+.` |
+| Current chat / Memory / Files | `⌘1` / `⌘2` / `⌘3` | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Settings | `⌘,` | `Ctrl+,` |
 
 ## Privacy and your data
 
@@ -221,10 +232,10 @@ The built-in wake words are **小派** (Chinese) and **Hey Pal** (English). They
   | What | Windows | macOS |
   | --- | --- | --- |
   | Conversations, attachments and memory | `%APPDATA%\com.studypal.tutor` | `~/Library/Application Support/com.studypal.tutor` |
-  | Preferences | `%LOCALAPPDATA%\com.studypal.tutor` | `~/Library/WebKit/com.studypal.tutor` |
+  | Preferences | `%APPDATA%\com.studypal.tutor\interface.json` | `~/Library/Preferences/com.studypal.tutor.plist` |
 
   Conversations and memory are not encrypted: anyone who can use your computer account can read them.
-- **Upgrading from 0.2.0 or earlier:** your conversations are imported automatically the first time you open 0.3.0 or later. The old copy stays in the preferences folder for now so you can go back to 0.2.0, so deleting an imported conversation does not remove it from that copy.
+- **Upgrading from 0.2.0 or earlier:** your conversations are imported automatically the first time you open 0.3.0 or later. Settings of versions before 0.4.0 are taken over the same way. The old copy stays in `%LOCALAPPDATA%\com.studypal.tutor` or `~/Library/WebKit/com.studypal.tutor`, so deleting an imported conversation does not remove it from that copy.
 - Wake-word training recordings are released right after verification.
 - The memory search model is downloaded from Hugging Face (or its mirror) and runs on your computer. No student text is sent to download it.
 
@@ -242,7 +253,7 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 
 | Problem | What to try |
 | --- | --- |
-| *“Please configure a DeepSeek API key”* | Add a key in **Settings → API** or set `DEEPSEEK_API_KEY`, then restart |
+| *“Please configure a DeepSeek API key”* | Add a key in **Settings → API services** or set `DEEPSEEK_API_KEY`, then restart |
 | Remote service rejected | Make sure the URL starts with `https://` (only localhost may use `http://`) |
 | Camera stays black | Close other apps using the camera, pick it explicitly in **Settings → General**, and check *Windows Settings → Privacy → Camera* or *macOS System Settings → Privacy & Security → Camera* |
 | Paper isn't detected | Keep most of the sheet in view and avoid strong glare. With several sheets, point at the one you mean. Otherwise choose **Settings → General → Camera view → Whole picture** |
@@ -250,7 +261,7 @@ If you have 0.1.10 or earlier, manually download and install [0.1.11](https://gi
 | Earlier conversations are missing after upgrading to 0.3.0 | Quit and reopen StudyPal to import them again. If they are still missing, do not delete app data; export the diagnostic log and open an issue |
 | StudyPal doesn't read a passage when asked | Turn speech on, and use a chat model from DeepSeek or OpenCode Go |
 | Wake word triggers poorly | Run wake-word training for your microphone, and speak at a normal distance |
-| No sound | Check the speaker button in the session and the volume in **Settings → Voice** |
+| No sound | Check the speaker button in the session and the volume in **Settings → Voice & audio** |
 | Small writing is blurry in the page picture | Move the camera closer or pick a higher mode in **Settings → General → Resolution**, and set **Page image** to *Enhanced* |
 | *“The answer was too long and got cut off”* | What was shown is kept. Ask StudyPal to continue, or split the question into smaller ones |
 | *“The memory model couldn’t be downloaded or verified”* | Check your network and disk space, then click **Download failed. Retry** on the Memory page. Memory still works meanwhile, less precisely |

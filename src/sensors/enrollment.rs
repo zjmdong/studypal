@@ -1,14 +1,13 @@
 pub use super::audio::WakeProfile;
 use super::audio::{energy, Input, Keywords, Samples, Wake, BLOCK};
 use anyhow::{ensure, Context, Result};
+use host::{ipc::Channel, State};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::{
-    path::PathBuf,
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, State};
 use tokio_util::sync::CancellationToken;
 use webrtc_vad::{SampleRate, Vad, VadMode};
 
@@ -23,7 +22,7 @@ impl Recordings {
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn validate_wake_words(zh: String, en: String, custom: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || Keywords::new(&zh, &en, &custom).map(|_| ()))
         .await
@@ -31,7 +30,7 @@ pub async fn validate_wake_words(zh: String, en: String, custom: String) -> Resu
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[host::command]
 pub fn cancel_wake_training(state: State<'_, Recordings>, id: u32) {
     if let Some((_, token)) = state
         .0
@@ -133,7 +132,7 @@ fn utterance(
     input: &mut Input,
     gate: &mut SpeechGate,
     cancel: &CancellationToken,
-    status: impl Fn(&'static str) -> tauri::Result<()>,
+    status: impl Fn(&'static str) -> host::Result<()>,
 ) -> Result<Utterance> {
     let mut pre = VecDeque::with_capacity(16);
     let (mut idle, mut pause) = (0, 0);
@@ -246,7 +245,7 @@ fn train(
     let tag = keywords
         .tag(&request.phrase)
         .context("请选择要训练的唤醒词")?;
-    let replay = std::env::var_os("STUDYPAL_TEST_WAV").map(PathBuf::from);
+    let replay = crate::test_mode::path("STUDYPAL_TEST_WAV");
     let mut input = Input::open(&request.microphone, replay.as_deref(), None)?;
     let mut ambient = Vec::with_capacity(25);
     for _ in 0..25 {
@@ -325,7 +324,7 @@ fn train(
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn train_wake_word(
     state: State<'_, Recordings>,
     id: u32,

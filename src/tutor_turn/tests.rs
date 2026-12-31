@@ -3,8 +3,8 @@
 //! captions with their separators, audio, order and the end, with `ms` only checked to
 //! never go back. The new path talks to a local mock chat and speech service.
 //!
-//! The old path's events were recorded in `tests/fixtures/text-events-0.2.0.json` (H-14a)
-//! before the old path was removed (H-14b).
+//! The old path's events were recorded in `tests/fixtures/text-events-0.2.0.json`
+//! before the old path was removed.
 
 use super::*;
 use crate::test_server::*;

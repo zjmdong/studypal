@@ -1,2 +1,3 @@
-src/tutors/*.txt text eol=lf
-crates/harness/src/modules/tutor/prompts/*.txt text eol=lf
+# The same bytes on every system: tests compare recorded requests, and prompts are part of them.
+* text=auto eol=lf
+*.sln -text

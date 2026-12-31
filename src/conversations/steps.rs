@@ -224,7 +224,7 @@ fn read(c: &Connection, id: &str) -> DbResult<Vec<Value>> {
     Ok(results)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn turn_steps(db: State<'_, Database>, turn_id: String) -> Cmd<Vec<Value>> {
     db.db().await?.read(move |c| read(c, &turn_id)).await
 }

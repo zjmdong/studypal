@@ -1,0 +1,23 @@
+{
+  "Windows 没有允许桌面应用使用摄像头。请在 Windows 设置的隐私页面中打开，再回来开启。": "Windows doesn’t let desktop apps use the camera. Allow it on the privacy page of Windows Settings, then turn the camera on here.",
+  "Windows 没有允许桌面应用使用麦克风。请在 Windows 设置的隐私页面中打开，再回来开启。": "Windows doesn’t let desktop apps use the microphone. Allow it on the privacy page of Windows Settings, then turn the mic on here.",
+  "没有找到摄像头。请接好摄像头，再开启。": "No camera found. Connect one, then turn it on.",
+  "没有找到麦克风。请接好麦克风，再开启。": "No microphone found. Connect one, then turn it on.",
+  "摄像头连接已断开。请重新接好，再开启。": "The camera was disconnected. Reconnect it, then turn it on.",
+  "麦克风连接已断开。请重新接好，再开启。": "The microphone was disconnected. Reconnect it, then turn it on.",
+  "没有找到设置里选的摄像头。请接好它，或在设置里换一个。": "The camera chosen in Settings isn’t there. Connect it, or choose another one.",
+  "没有找到设置里选的麦克风。请接好它，或在设置里换一个。": "The microphone chosen in Settings isn’t there. Connect it, or choose another one.",
+  "摄像头打不开，可能正被其他应用使用。请关掉那个应用，再开启。": "The camera won’t open. Another app may be using it. Close that app, then turn the camera on.",
+  "麦克风打不开，可能正被其他应用占用。请关掉那个应用，再开启。": "The microphone won’t open. Another app may be using it. Close that app, then turn the mic on.",
+  "打开 Windows 设置": "Open Windows Settings",
+  "摄像头": "Camera",
+  "麦克风": "Microphone",
+  "全选": "Select all",
+  "无法读写设置文件，请检查磁盘空间。": "The settings file can’t be read or written. Check your disk space.",
+  "开发版不检查更新。": "This development build does not look for updates.",
+  "复制": "Copy",
+  "已保存": "Saved",
+  "已折叠": "collapsed",
+  "问答": "Q&A",
+  "自动整理和记忆": "Summaries and memory"
+}

@@ -1,4 +1,4 @@
-//! The tool framework (H-09).
+//! The tool framework.
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -10,7 +10,7 @@ use studypal_harness::llm::types::{
     new_request_id, ChatRequest, Purpose, Reasoning, ToolCall, ToolChoice, Wire,
 };
 use studypal_harness::registry::executor::{Executor, RegisterError};
-use studypal_harness::registry::schema::{openai_tool, tool_schema, ArgsValidator, SpecError};
+use studypal_harness::registry::schema::{tool_schema, ArgsValidator, SpecError};
 use studypal_harness::registry::tool::{
     MemoryResults, Permission, ResultStore, Tool, ToolContext, ToolError, ToolResult, ToolSpec,
     DEFAULT_RESULT_LIMIT,
@@ -319,10 +319,7 @@ async fn a_long_result_is_cut_and_the_whole_can_be_fetched_by_id() {
     assert!(full.starts_with(result.content.split('\n').next().unwrap()));
     assert_eq!(h.results.load(id).await.unwrap(), Some(full));
 
-    assert_eq!(
-        DEFAULT_RESULT_LIMIT, 4000,
-        "the default from harness.md §6.1"
-    );
+    assert_eq!(DEFAULT_RESULT_LIMIT, 4000, "the default");
 }
 
 #[tokio::test]
@@ -484,12 +481,8 @@ fn bad_specs_and_duplicates_are_refused() {
 fn tools_become_openai_definitions_as_requests_send_them() {
     let tool = echo();
     let spec = tool.spec();
-    let def = openai_tool(spec);
-    assert_eq!(
-        def,
-        json!({"type": "function", "function": {
-            "name": "echo", "description": "Repeats the text.", "parameters": text_params()}})
-    );
+    let def = json!({"type": "function", "function": {
+        "name": "echo", "description": "Repeats the text.", "parameters": text_params()}});
     let mut ex = Executor::new();
     ex.register(tool.clone()).unwrap();
     let schemas = ex.schemas(&["echo", "missing"]);

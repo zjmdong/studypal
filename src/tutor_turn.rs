@@ -1,8 +1,8 @@
-//! Questions through the harness (H-14a text, H-14b live): the tutor capability run by
+//! Questions through the harness, text and live: the tutor capability run by
 //! the turn runner, with its turn events translated back into the events the page has
-//! always received (harness.md §5, §6.4).
+//! always received.
 //!
-//! | Turn event | Frontend event |
+//! | Turn event | Interface event |
 //! |---|---|
 //! | `Started` | `stage` "正在思考" |
 //! | `Sentence` | `answer` `{text, ms}`, the caption joined with the 0.2.0 separators |
@@ -52,7 +52,7 @@ use studypal_harness::registry::tool::MemoryResults;
 use studypal_harness::runtime::turn::{SpeechOutput, TurnInput, TurnRunner};
 use tokio_util::sync::CancellationToken;
 
-/// Sends one frontend event: its kind and payload.
+/// Sends one interface event: its kind and payload.
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
 /// The tutor's system prompt for these settings.
@@ -64,7 +64,7 @@ pub fn system_prompt(options: &Options) -> String {
     )
 }
 
-/// The chat model and request format for these settings (H-05).
+/// The chat model and request format for these settings.
 pub fn selection(options: &Options) -> Result<Selection, String> {
     let chat = &options.apis.chat;
     let settings = ChatSettings {
@@ -101,7 +101,7 @@ fn tutor_error(error: &LlmError) -> String {
         .to_owned()
 }
 
-/// Translates turn events into the frontend events of 0.2.0. Called while the bus
+/// Translates turn events into the interface events of 0.2.0. Called while the bus
 /// holds its lock: it only formats and sends.
 struct Bridge {
     omissions: Option<Omissions>,
@@ -142,8 +142,7 @@ impl Bridge {
     }
 }
 
-pub fn global_event(app: &tauri::AppHandle, kind: &str, data: &Value) -> bool {
-    use tauri::Emitter;
+pub fn global_event(app: &host::AppHandle, kind: &str, data: &Value) -> bool {
     let event = match kind {
         "compaction" => "compaction",
         "background_usage" => "background_usage",
@@ -172,7 +171,7 @@ impl Drop for Bridge {
             question: std::mem::take(&mut self.question),
             answer: self.captions.get_mut().unwrap().text().to_owned(),
         };
-        tauri::async_runtime::spawn(async move {
+        host::async_runtime::spawn(async move {
             let report = studypal_harness::runtime::turn::TurnReport {
                 turn_id,
                 status: TurnStatus::Cancelled,

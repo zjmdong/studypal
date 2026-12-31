@@ -35,18 +35,8 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
-#[path = "agenda_grid.rs"]
-mod agenda_grid;
-#[path = "board_sample.rs"]
-mod board_sample;
-#[path = "crowded.rs"]
-mod crowded;
 #[path = "diagnostics.rs"]
 mod diagnostics;
-#[path = "replay_board.rs"]
-mod replay_board;
-#[path = "weekday.rs"]
-mod weekday;
 
 // Only for isolated, synthetic evaluation. Never record provider error bodies.
 struct Meter<'a> {
@@ -321,7 +311,7 @@ async fn decision_development_recall() -> Result<()> {
         )?);
     }
     ensure!(super::super::MODEL
-        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .set(Arc::new(super::super::LocalModel::new(dir)))
         .is_ok());
     let cases: Vec<Case> = serde_json::from_str(include_str!("development.json"))?;
     let (mut found, mut total) = (0, 0);
@@ -510,7 +500,7 @@ async fn ordinary_memory_latency() -> Result<()> {
         )?);
     }
     ensure!(super::super::MODEL
-        .set(Arc::new(super::super::LocalModel::open(&dir)?))
+        .set(Arc::new(super::super::LocalModel::new(dir)))
         .is_ok());
     let cases: Vec<Case> = serde_json::from_str(include_str!("holdout.json"))?;
     let (_dir, mut active) = isolated().await?;

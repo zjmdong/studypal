@@ -340,7 +340,7 @@ pub fn without_request(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-/// H-90 notes may still contain the whole request. Match these without
+/// Notes of an earlier version may still contain the whole request. Match these without
 /// rewriting old rows or changing their identity, history or embeddings.
 pub fn matching_active(
     c: &Connection,
@@ -1506,7 +1506,7 @@ mod tests {
 
     #[tokio::test]
     async fn previous_schedule_holdout_separates_added_slots_from_all_real_moves() {
-        // Synthetic H-103 inputs, including actual omissions by the model.
+        // Synthetic inputs, including actual omissions by the model.
         // Neither the outcome nor any old model answer is fed to the writer.
         let cases: Vec<Value> = serde_json::from_str(include_str!(
             "../../../tests/memory_eval_real/holdout_v4.json"

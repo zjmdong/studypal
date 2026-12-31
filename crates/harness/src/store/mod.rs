@@ -1,4 +1,4 @@
-//! The local SQLite store (harness.md §3).
+//! The local SQLite store.
 //!
 //! - One database file, its path chosen by the caller (the app passes its data
 //!   directory). WAL mode.

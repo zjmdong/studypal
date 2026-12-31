@@ -1,12 +1,12 @@
-//! The turn event bus (harness.md §5).
+//! The turn event bus.
 //!
 //! Everything a turn does becomes a [`TurnEvent`], wrapped in an [`Envelope`] with the
 //! conversation, the turn and the milliseconds since the turn started. Events reach two
 //! kinds of listeners:
 //!
 //! - [`EventSink`]s, called synchronously and in order for every event. The app's bridge
-//!   is one: in 0.3.0 it translates turn events into the frontend events 0.2.0 already
-//!   sends (table below), so the frontend does not change. A sink never misses an event.
+//!   is one: it translates turn events into the interface events 0.2.0 already
+//!   sends (table below), so the interface does not depend on the harness. A sink never misses an event.
 //! - [`Subscriber`]s on a `tokio::sync::broadcast` channel: the developer panel, modules.
 //!   A subscriber that falls behind gets [`Received::Lagged`], which says how many events
 //!   it missed and hands back every `Finished` among them, so no one waits forever on a
@@ -20,13 +20,13 @@
 //! Domain events between modules (for example `AttemptRecorded`) are separate and do
 //! not travel on this bus.
 //!
-//! # From turn events to the frontend events of 0.2.0
+//! # From turn events to the interface events of 0.2.0
 //!
-//! The app's bridge (H-14) does this translation. `ms` in the frontend payloads is
+//! The app's bridge does this translation. `ms` in those payloads is
 //! `at_ms` plus the turn's offset (the speech endpoint, `endpoint_ms`, for spoken
 //! questions), as 0.2.0 computes it.
 //!
-//! | Frontend event (`kind`) | Payload | Comes from |
+//! | Interface event (`kind`) | Payload | Comes from |
 //! |---|---|---|
 //! | `stage` "正在思考" | `{text}` | `Started` |
 //! | `answer` | `{text, ms}` | `Sentence` (`display`, joined with the 0.2.0 separators) |
@@ -63,7 +63,7 @@ pub enum TurnStatus {
 }
 
 /// Something a tool shows the student beside the answer (a mistake entry, an exercise).
-/// Its kinds belong to the modules that send them (H-09, H-11).
+/// Its kinds belong to the modules that send them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     pub kind: String,
@@ -140,7 +140,7 @@ pub enum TurnEvent {
         usage: crate::llm::Usage,
         requested_at: i64,
     },
-    /// Token counts only; quota fields come with H-60.
+    /// Token counts only.
     Usage {
         input: u32,
         cached: u32,

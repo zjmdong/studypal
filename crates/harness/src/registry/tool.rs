@@ -1,4 +1,4 @@
-//! What a tool is (harness.md §6.1): its spec, the context it runs in, and its result.
+//! What a tool is: its spec, the context it runs in, and its result.
 //! Running one goes through the [`Executor`](super::executor::Executor), which checks
 //! arguments and permission, applies the time limit, cancellation and truncation.
 
@@ -307,8 +307,7 @@ impl ToolContext {
     }
 }
 
-/// A tool. `dyn Tool` uses `async-trait` (already a dependency, and what H-04's
-/// provider trait uses) so tools can be stored as `Arc<dyn Tool>`.
+/// A tool. The trait uses `async-trait` so tools can be stored as `Arc<dyn Tool>`.
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;

@@ -10,12 +10,12 @@ const artifacts = new Map([
   [`StudyPal_${version}_x64-setup.exe`, "windows-x86_64"],
   [`StudyPal_${version}_aarch64.app.tar.gz`, "darwin-aarch64"],
 ]);
-const config = JSON.parse(await readFile("tauri.conf.json", "utf8"));
+const pubkey = await readFile("src/update_key.pub", "utf8");
 
 // Tauri wraps the minisign public key and detached signature in base64.
 // Check both the installer signature and the signed version in its trusted comment.
 const lines = (encoded) => Buffer.from(encoded, "base64").toString("utf8").trimEnd().split(/\r?\n/);
-const key = Buffer.from(lines(config.plugins.updater.pubkey)[1], "base64");
+const key = Buffer.from(lines(pubkey)[1], "base64");
 const ed25519 = createPublicKey({
   key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key.subarray(10)]),
   format: "der", type: "spki",

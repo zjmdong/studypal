@@ -1,16 +1,16 @@
-//! The golden question set (H-17): about 30 typical questions across subjects,
+//! The golden question set: about 30 typical questions across subjects,
 //! languages, entry points (live and text), tutor styles and histories, with the chat
 //! request the app sends for each. `scripts/golden-run.mjs` sends these requests with your
 //! own key and reports latency, tokens, the answers and how many parse as sentence JSON,
 //! so a new version can be compared side by side with this one.
 //!
 //! Each case is a pair of files in `tests/golden/`: `<case>.input.json` (same format as
-//! the H-00 baseline inputs) and `<case>.request.json` (the body, byte for byte). To keep
+//! the 0.2.0 baseline inputs) and `<case>.request.json` (the body, byte for byte). To keep
 //! the inputs readable, a picture is written as its file name, `images/<name>.jpg`; it
 //! becomes a data URL when the request is built. The pictures are synthetic, drawn by
 //! `scripts/golden-images.py`.
 //!
-//! The requests are recorded, not a contract like the H-00 baseline: after an intended
+//! The requests are recorded, not a contract like the 0.2.0 baseline: after an intended
 //! change, run `STUDYPAL_BLESS_GOLDEN=1 cargo test golden` and review the diff.
 
 use super::baseline::{first_difference, preset, wire, Case};

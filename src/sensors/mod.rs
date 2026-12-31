@@ -6,7 +6,6 @@ mod enhance;
 pub mod enrollment;
 mod exposure;
 mod hands;
-pub mod lab;
 mod orientation;
 mod paper;
 #[cfg(test)]
@@ -126,7 +125,6 @@ pub fn run() -> Result<()> {
             whole.parse().ok(),
             (enhance::Style::parse(style), exposure != "off"),
             path("--video").map(Path::to_owned),
-            arg("--rotation").parse().ok(),
             origin,
         )
     };
@@ -174,7 +172,7 @@ pub fn run() -> Result<()> {
     let mut quiet_from = 0.;
     let mut was_muted = false;
     let mut gesture_enabled = arg("--gesture-wake") == "on";
-    let mut preview_visible = true;
+    let mut preview = camera::PREVIEW_SIDE;
     let mut pointed_scene = None;
     if let Some(cam) = &camera {
         cam.set_gesture(gesture_enabled && mic.is_some(), clock());
@@ -234,7 +232,7 @@ pub fn run() -> Result<()> {
                         let mut next = || part.next().unwrap_or("");
                         let cam = start_camera(next(), next(), next(), next(), next());
                         cam.set_gesture(gesture_enabled && mic.is_some(), now);
-                        cam.set_preview(preview_visible);
+                        cam.set_preview(preview);
                         camera = Some(cam);
                     } else {
                         emit("camera_off", json!({}));
@@ -259,11 +257,17 @@ pub fn run() -> Result<()> {
                         emit("mic_off", json!({}));
                     }
                 }
-                // The window is hidden or shown again.
+                // The window is hidden, or shown again. The value is the size to show the
+                // picture at, in pixels.
                 "preview_on" | "preview_off" => {
-                    preview_visible = cmd == "preview_on";
+                    preview = match cmd {
+                        "preview_on" => value
+                            .parse()
+                            .map_or(camera::PREVIEW_SIDE, |side: i32| side.clamp(320, 4096)),
+                        _ => 0,
+                    };
                     if let Some(cam) = &camera {
-                        cam.set_preview(preview_visible);
+                        cam.set_preview(preview);
                     }
                 }
                 "gesture_on" | "gesture_off" => {

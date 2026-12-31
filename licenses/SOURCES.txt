@@ -20,4 +20,15 @@ https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models
 ONNX Runtime, Microsoft, MIT license. Speech and vision share the CPU runtime.
 https://github.com/microsoft/onnxruntime
 
-Frontend distribution notices are included in frontend/vendor/LICENSES.txt and frontend/fonts/OFL-BricolageGrotesque.txt in the source repository.
+Native Windows app: windows-app-libraries.txt lists the libraries that read Markdown and draw formulas,
+and the KaTeX fonts (SIL Open Font License 1.1). Its interface is the Windows App SDK (WinUI) 2.7.2 of Microsoft, see windows-app-sdk.txt.
+Its typeface is Bricolage Grotesque, SIL Open Font License 1.1, see OFL-BricolageGrotesque.txt.
+https://github.com/ateliertriay/bricolage
+.NET 10 and C#/WinRT, .NET Foundation and Contributors, MIT license
+https://github.com/dotnet/runtime
+https://github.com/microsoft/CsWinRT
+Its setup program is made with NSIS and parts of Tauri, see windows-installer.txt.
+
+Mac app: web-libraries.txt lists the libraries that read Markdown and draw formulas, and their fonts
+(macos-app/richtext/dist/LICENSES.txt in the source repository). Its typeface is Bricolage Grotesque as well.
+Its updater and that of the Windows app are taken from tauri-plugin-updater, MIT or Apache-2.0, https://github.com/tauri-apps/plugins-workspace.

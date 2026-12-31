@@ -1,20 +1,19 @@
+use host::{AppHandle, State};
 use std::sync::Arc;
 use studypal_harness::agent::devlog::{DevLog, Recorder, TurnRecord};
-use tauri::{AppHandle, Emitter, Manager, State};
 
-#[tauri::command]
+#[host::command]
 pub fn set_developer_mode(log: State<'_, DevLog>, enabled: bool) -> bool {
     log.set_enabled(enabled);
     cfg!(debug_assertions)
 }
 
-#[tauri::command]
+#[host::command]
 pub fn developer_turns(log: State<'_, DevLog>) -> Vec<TurnRecord> {
     log.records()
 }
 
-/// H-14 can attach this sink to the real turn bus and wrap the selected provider.
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
+/// Records a turn for the developer page, while developer mode is on.
 pub fn recorder(app: &AppHandle, keys: &[&str]) -> Option<Arc<Recorder>> {
     let recorder = app.state::<DevLog>().recorder(keys)?;
     let app = app.clone();
@@ -24,7 +23,7 @@ pub fn recorder(app: &AppHandle, keys: &[&str]) -> Option<Arc<Recorder>> {
 }
 
 #[cfg(debug_assertions)]
-#[tauri::command]
+#[host::command]
 pub async fn developer_demo(app: AppHandle) -> Result<(), String> {
     let recorder = recorder(&app, &[]).ok_or("开发者模式已关闭")?;
     studypal_harness::agent::devlog::demo::run(recorder)
@@ -32,7 +31,7 @@ pub async fn developer_demo(app: AppHandle) -> Result<(), String> {
         .map_err(|_| "演示回合失败".to_owned())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn export_developer_turn(app: AppHandle, turn_id: String) -> Result<String, String> {
     let record = app
         .state::<DevLog>()
@@ -40,7 +39,7 @@ pub async fn export_developer_turn(app: AppHandle, turn_id: String) -> Result<St
         .ok_or("找不到该回合")?;
     let folder = app.path().download_dir().map_err(|_| "找不到下载目录")?;
     let folder = crate::test_mode::data_dir().unwrap_or(folder);
-    tauri::async_runtime::spawn_blocking(move || {
+    host::async_runtime::spawn_blocking(move || {
         use std::io::Write;
         let bytes = serde_json::to_vec_pretty(&record).map_err(|_| "导出失败")?;
         let mut file = tempfile::Builder::new()

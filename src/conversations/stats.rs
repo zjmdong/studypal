@@ -196,7 +196,7 @@ pub(super) fn usage(c: &Connection, id: &str, en: bool) -> DbResult<Value> {
     Ok(total)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn conversation_usage(
     db: State<'_, Database>,
     id: String,
@@ -207,7 +207,7 @@ pub async fn conversation_usage(
         .read(move |c| usage(c, &id, language.as_deref() == Some("en")))
         .await
 }
-#[tauri::command]
+#[host::command]
 pub async fn conversation_context(db: State<'_, Database>, id: String) -> Cmd<Value> {
     db.db()
         .await?
@@ -242,7 +242,7 @@ pub async fn conversation_context(db: State<'_, Database>, id: String) -> Cmd<Va
         })
         .await
 }
-#[tauri::command]
+#[host::command]
 pub async fn conversation_settings(db: State<'_, Database>, id: String) -> Cmd<turn::Settings> {
     db.db()
         .await?

@@ -3,7 +3,6 @@ use super::*;
 use serde_json::json;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::Manager;
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "desktop/0085_storage",
@@ -235,7 +234,7 @@ impl HistoryDb {
         backfill(self).await?;
         self.read(stats).await
     }
-    pub(super) async fn report_space(&self, app: &tauri::AppHandle) {
+    pub(super) async fn report_space(&self, app: &AppHandle) {
         if let Ok(s) = self.totals().await {
             let event = self.storage.state.lock().unwrap().event(s);
             if let Some(data) = event {
@@ -245,7 +244,7 @@ impl HistoryDb {
     }
 }
 
-pub async fn startup(app: tauri::AppHandle) {
+pub async fn startup(app: AppHandle) {
     if let Ok(db) = app.state::<Database>().db().await {
         db.report_space(&app).await
     }
@@ -300,7 +299,7 @@ impl Database {
             .await
             .map_err(|_| STORAGE_ERROR.into())
     }
-    pub async fn end_live(&self, app: &tauri::AppHandle) {
+    pub async fn end_live(&self, app: &AppHandle) {
         if let Ok(db) = self.db().await {
             db.storage.state.lock().unwrap().live = None;
             db.report_space(app).await;
@@ -341,23 +340,19 @@ pub(super) async fn used_by(
         .await
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn storage_stats(db: State<'_, Database>) -> Cmd<Stats> {
     db.db().await?.totals().await
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn storage_check(db: State<'_, Database>, bytes: i64) -> Cmd<Value> {
     let s = storage_stats(db).await?;
     Ok(json!({"ok":s.allows(bytes),"used":s.used,"limit":s.limit}))
 }
 
-#[tauri::command]
-pub async fn set_storage_limit(
-    db: State<'_, Database>,
-    app: tauri::AppHandle,
-    bytes: i64,
-) -> Cmd<()> {
+#[host::command]
+pub async fn set_storage_limit(db: State<'_, Database>, app: AppHandle, bytes: i64) -> Cmd<()> {
     validate(bytes)?;
     let data = db.db().await?;
     data.store
@@ -450,7 +445,7 @@ fn plan(c: &Connection, tracker: &Tracker, limit: Option<i64>, now: i64) -> DbRe
         "bytes":s.used-remaining,"enough":remaining<=target}))
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn storage_plan(db: State<'_, Database>, limit: Option<i64>) -> Cmd<Value> {
     let limit = limit.map(validate).transpose()?;
     let db = db.db().await?;
@@ -459,12 +454,8 @@ pub async fn storage_plan(db: State<'_, Database>, limit: Option<i64>) -> Cmd<Va
     db.read(move |c| plan(c, &tracker, limit, now_ms())).await
 }
 
-type Removed = Vec<(String, String)>;
-
-async fn cleaned(data: &HistoryDb, window: &WebviewWindow, rows: Removed) -> Cmd<()> {
-    let mut changed = HashSet::new();
-    for (chat, key) in rows {
-        changed.insert(chat);
+async fn cleaned(data: &HistoryDb, app: &AppHandle, keys: Vec<String>) -> Cmd<()> {
+    for key in keys {
         if let Ok(path) = file_path(data.staging.path(), &key) {
             for ext in ["pdf", "idx"] {
                 let _ = fs::remove_file(path.with_extension(ext));
@@ -472,15 +463,12 @@ async fn cleaned(data: &HistoryDb, window: &WebviewWindow, rows: Removed) -> Cmd
         }
     }
     data.clean().await.map_err(|_| STORAGE_ERROR)?;
-    for chat in changed {
-        notify(window, &chat, "save");
-    }
-    data.report_space(window.app_handle()).await;
+    data.report_space(app).await;
     Ok(())
 }
-pub(super) async fn delete(data: HistoryDb, window: WebviewWindow, ids: Vec<String>) -> Cmd<()> {
+pub(super) async fn delete(data: HistoryDb, app: AppHandle, ids: Vec<String>) -> Cmd<()> {
     let tracker = data.storage.clone();
-    let rows = data
+    let keys = data
         .store
         .write(move |tx| {
             let mut active = tx.prepare(
@@ -501,7 +489,7 @@ pub(super) async fn delete(data: HistoryDb, window: WebviewWindow, ids: Vec<Stri
         .await
         .map_err(|_| "附件不存在或无法删除")?
         .ok_or("请等本轮回答或实时学习结束后再删除附件。")?;
-    cleaned(&data, &window, rows).await
+    cleaned(&data, &app, keys).await
 }
 
 /// None if the list is unknown, already used or too old.
@@ -509,7 +497,7 @@ fn consume(
     tx: &Transaction<'_>,
     tracker: &Tracker,
     token: String,
-) -> DbResult<Option<(Removed, i64)>> {
+) -> DbResult<Option<(Vec<String>, i64)>> {
     let mut state = tracker.state.lock().unwrap();
     let Some(proposal) = state
         .proposals
@@ -543,7 +531,7 @@ fn consume(
     Ok(Some((removal::remove_many(tx, &ids)?, bytes)))
 }
 
-async fn confirmed(data: &HistoryDb, token: String) -> Result<(Removed, i64), CommandError> {
+async fn confirmed(data: &HistoryDb, token: String) -> Result<(Vec<String>, i64), CommandError> {
     let tracker = data.storage.clone();
     data.store
         .write(move |tx| consume(tx, &tracker, token))
@@ -552,16 +540,16 @@ async fn confirmed(data: &HistoryDb, token: String) -> Result<(Removed, i64), Co
         .ok_or(PLAN_EXPIRED)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn storage_clean(
     db: State<'_, Database>,
-    window: WebviewWindow,
+    app: AppHandle,
     token: String,
 ) -> Result<Value, CommandError> {
     let data = db.db().await?;
-    let (rows, bytes) = confirmed(&data, token).await?;
-    let count = rows.len();
-    cleaned(&data, &window, rows).await?;
+    let (keys, bytes) = confirmed(&data, token).await?;
+    let count = keys.len();
+    cleaned(&data, &app, keys).await?;
     Ok(json!({"count":count,"bytes":bytes}))
 }
 

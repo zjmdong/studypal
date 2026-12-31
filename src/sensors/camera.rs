@@ -19,8 +19,8 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicI32, Ordering},
+        mpsc, Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -168,12 +168,13 @@ pub struct Camera {
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
     scenes: Arc<Mutex<Scenes>>,
-    preview: Arc<AtomicBool>,
+    preview: Arc<AtomicI32>,
 }
 impl Camera {
-    /// Whether anyone can see the camera picture. Without a viewer no preview is encoded.
-    pub fn set_preview(&self, visible: bool) {
-        self.preview.store(visible, Ordering::Release);
+    /// The long side of the picture shown to the person, in pixels. 0 while nobody can see
+    /// it: then no preview is encoded.
+    pub fn set_preview(&self, side: i32) {
+        self.preview.store(side, Ordering::Release);
     }
     pub fn set_gesture(&self, enabled: bool, now: f64) {
         let mut scenes = self.scenes.lock().unwrap();
@@ -199,7 +200,6 @@ impl Camera {
         whole: Option<usize>,
         (style, auto_exposure): (Style, bool),
         video: Option<PathBuf>,
-        rotation: Option<usize>,
         origin: Instant,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -207,13 +207,13 @@ impl Camera {
             style,
             ..Default::default()
         }));
-        let preview = Arc::new(AtomicBool::new(true));
+        let preview = Arc::new(AtomicI32::new(PREVIEW_SIDE));
         let (end, history, shown) = (stop.clone(), scenes.clone(), preview.clone());
         let thread = thread::spawn(move || {
             if let Err(e) = capture(
                 (&name, size),
                 video,
-                (rotation, whole, auto_exposure),
+                (whole, auto_exposure),
                 origin,
                 (&end, &shown),
                 history,
@@ -424,6 +424,8 @@ const AUTOMATIC: f64 = -5.;
 const IDLE_PERIOD: f64 = 0.2;
 /// Seconds between stored page shots.
 const SCENE_PERIOD: f64 = 0.3;
+/// Long side of a preview when the interface does not ask for a size.
+pub const PREVIEW_SIDE: i32 = 768;
 /// Seconds between preview pictures: smooth enough to aim the camera.
 const PREVIEW_PERIOD: f64 = 1. / 15.;
 #[derive(Clone, Default)]
@@ -437,9 +439,9 @@ struct Overlay {
 fn capture(
     (name, size): (&str, Option<(i32, i32)>),
     video: Option<PathBuf>,
-    (rotation, whole, auto_exposure): (Option<usize>, Option<usize>, bool),
+    (whole, auto_exposure): (Option<usize>, bool),
     origin: Instant,
-    (stop, shown): (&Arc<AtomicBool>, &Arc<AtomicBool>),
+    (stop, shown): (&Arc<AtomicBool>, &Arc<AtomicI32>),
     scenes: Arc<Mutex<Scenes>>,
 ) -> Result<()> {
     let (mut cap, name) = open(name, size, &video)?;
@@ -449,9 +451,21 @@ fn capture(
     let meter: Arc<Mutex<Option<Meter>>> = Default::default();
     let (frames, marked, done) = (latest.clone(), overlay.clone(), stop.clone());
     let metered = meter.clone();
+    // Compressing a large preview takes longer than everything else done with a frame here.
+    let (pictures, queue) = mpsc::sync_channel::<(Mat, Value)>(1);
+    let encoder = thread::spawn(move || {
+        for (canvas, mut facts) in queue {
+            match vision::jpeg(&canvas, i32::MAX) {
+                Ok(image) => {
+                    facts["image"] = image.into();
+                    emit("preview", facts);
+                }
+                Err(e) => eprintln!("preview: {e:#}"),
+            }
+        }
+    });
     let analysis = thread::spawn(move || -> Result<()> {
         let mut flow = vision::Flow::new()?;
-        flow.rotation = rotation;
         flow.whole = whole;
         let mut next_scene = 0.;
         let mut next_frame = 0.;
@@ -554,19 +568,23 @@ fn capture(
                 );
                 (counted, since) = (0, Instant::now());
             }
-            let s = (768. / frame.cols().max(frame.rows()) as f64).min(1.);
+            let side = shown.load(Ordering::Acquire);
+            let long = frame.cols().max(frame.rows());
+            let s = (side as f64 / long as f64).min(1.);
+            // Lines and marks keep their size on screen, however fine the picture is.
+            let thick = (long as f64 * s / PREVIEW_SIDE as f64).max(1.);
+            let wide = |pixels: i32| (pixels as f64 * thick).round() as i32;
             let mut canvas = Mat::default();
-            let show = now >= next_preview && shown.load(Ordering::Acquire);
+            let show = side > 0 && now >= next_preview;
             if show {
                 next_preview = (next_preview + PREVIEW_PERIOD).max(now - PREVIEW_PERIOD);
-                imgproc::resize(
-                    &frame,
-                    &mut canvas,
-                    Size::default(),
-                    s,
-                    s,
-                    imgproc::INTER_LINEAR,
-                )?;
+                let size = vision::scaled(&frame, s);
+                // Plain interpolation skips pixels when it shrinks, which breaks up thin strokes.
+                if side > PREVIEW_SIDE {
+                    canvas = vision::shrink(&frame, size)?;
+                } else {
+                    imgproc::resize(&frame, &mut canvas, size, 0., 0., imgproc::INTER_LINEAR)?;
+                }
             }
             *latest.0.lock().unwrap() = Some((now, frame));
             latest.1.notify_one();
@@ -592,7 +610,7 @@ fn capture(
                         &poly,
                         true,
                         Scalar::new(107., 227., 114., 0.),
-                        1,
+                        wide(1),
                         imgproc::LINE_AA,
                         0,
                     )?;
@@ -603,9 +621,9 @@ fn capture(
                         imgproc::circle(
                             &mut canvas,
                             center,
-                            15,
+                            wide(15),
                             Scalar::all(172.),
-                            3,
+                            wide(3),
                             imgproc::LINE_AA,
                             0,
                         )?;
@@ -613,12 +631,12 @@ fn capture(
                             imgproc::ellipse(
                                 &mut canvas,
                                 center,
-                                Size::new(15, 15),
+                                Size::new(wide(15), wide(15)),
                                 -90.,
                                 0.,
                                 360. * fraction,
                                 Scalar::new(98., 210., 51., 0.),
-                                3,
+                                wide(3),
                                 imgproc::LINE_AA,
                                 0,
                             )?;
@@ -629,8 +647,8 @@ fn capture(
                         pix(t),
                         Scalar::new(0., 55., 255., 0.),
                         imgproc::MARKER_CROSS,
-                        13,
-                        1,
+                        wide(13),
+                        wide(1),
                         imgproc::LINE_AA,
                     )?;
                 }
@@ -646,11 +664,14 @@ fn capture(
                 core::rotate(&canvas, &mut upright, *code)?;
                 canvas = upright;
             }
-            emit(
-                "preview",
-                json!({"image":vision::jpeg(&canvas,768)?,"page":current&&mark.quad.is_some(),"point":current&&mark.tip.is_some(),
-                    "gesture_progress":mark.progress.filter(|_|current)}),
-            );
+            let facts = json!({"page":current&&mark.quad.is_some(),"point":current&&mark.tip.is_some(),
+                "gesture_progress":mark.progress.filter(|_|current)});
+            if video.is_some() {
+                let _ = pictures.send((canvas, facts));
+            } else {
+                // A picture the encoder has no time for is skipped: the camera never waits.
+                let _ = pictures.try_send((canvas, facts));
+            }
             if video.is_some() {
                 thread::sleep(Duration::from_secs_f64(1. / 30.).saturating_sub(tick.elapsed()));
             }
@@ -669,6 +690,8 @@ fn capture(
     let processing = analysis
         .join()
         .map_err(|_| anyhow::anyhow!("图像处理线程退出"))?;
+    drop(pictures);
+    let _ = encoder.join();
     result.and(processing)
 }
 

@@ -1,4 +1,4 @@
-//! Tools, capabilities and modules (harness.md §6). H-09 adds the tool framework.
+//! Tools, capabilities and modules.
 
 pub mod capability;
 pub mod executor;

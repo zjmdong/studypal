@@ -470,7 +470,7 @@ fn live_evaluation(output: &str) -> Result<Evaluation> {
     }
     ensure!(
         super::MODEL
-            .set(Arc::new(super::LocalModel::open(&dir)?))
+            .set(Arc::new(super::LocalModel::new(dir)))
             .is_ok(),
         "run this evaluation in its own process"
     );

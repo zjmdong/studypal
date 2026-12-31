@@ -107,16 +107,3 @@ pub fn tool_schema(spec: &ToolSpec) -> ToolSchema {
         parameters: spec.parameters.clone(),
     }
 }
-
-/// The OpenAI-compatible tool definition:
-/// `{"type": "function", "function": {"name", "description", "parameters"}}`.
-pub fn openai_tool(spec: &ToolSpec) -> Value {
-    json!({
-        "type": "function",
-        "function": {
-            "name": spec.name,
-            "description": spec.description,
-            "parameters": spec.parameters,
-        }
-    })
-}

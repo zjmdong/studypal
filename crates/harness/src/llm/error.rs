@@ -1,6 +1,5 @@
-//! One error type for every model source. The codes are the protocol's
-//! (model-protocol.md §5) plus three local ones; providers' own errors are mapped onto
-//! them so the app handles a single set.
+//! One error type for every model source. Providers' own errors are
+//! mapped onto it, and three codes are local, so the app handles a single set.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -64,7 +63,7 @@ impl ErrorCode {
         Self::ALL.into_iter().find(|c| c.as_str() == code)
     }
 
-    /// Whether the client retries it on its own (harness.md §4.4).
+    /// Whether the client retries it on its own.
     pub fn retryable(self) -> bool {
         matches!(
             self,

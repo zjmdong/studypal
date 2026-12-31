@@ -1,4 +1,4 @@
-//! Runs tool calls the same way for every tool (harness.md §6.1): look up the tool →
+//! Runs tool calls the same way for every tool: look up the tool →
 //! check the arguments → check permission → run with a time limit and the cancel
 //! signal → truncate the result. Nothing here panics or returns early with an error: every
 //! problem becomes a [`ToolResult`] with an error, for the model to read.

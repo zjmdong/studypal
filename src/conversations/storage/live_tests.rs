@@ -1,4 +1,4 @@
-//! Use real SQLite saves and begin_live. Only the final WebView notification
+//! Use real SQLite saves and begin_live. Only the final notification of the interface
 //! is simulated so this also runs headlessly.
 use super::*;
 use futures_util::FutureExt;

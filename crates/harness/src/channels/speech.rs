@@ -1,9 +1,9 @@
-//! The speech channel (harness.md §6.4): every whole sentence of an answer is turned
+//! The speech channel: every whole sentence of an answer is turned
 //! into what a teacher would say and synthesized, one sentence after another, with the
 //! audio streamed out as it arrives. Interrupting stops it at once.
 //!
 //! Speech is an output channel, not a tool: the runtime hands it each sentence as soon
-//! as the output channel has cut it out of the reply (harness.md §1.1, item 2).
+//! as the output channel has cut it out of the reply.
 
 pub mod math;
 mod tts;
@@ -56,7 +56,7 @@ pub enum Spoken {
 /// Speaks texts one at a time, in the order they were queued.
 ///
 /// The answer's sentences are queued one after another as they are cut out of the
-/// reply; anything else (H-15's `read_aloud`) takes the next place in line, after the
+/// reply; anything else (`read_aloud`) takes the next place in line, after the
 /// sentences already queued, so it never interrupts them. Audio of one text is never
 /// mixed with another's.
 #[derive(Debug)]

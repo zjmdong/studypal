@@ -1,4 +1,4 @@
-//! CI gate (H-14b): the harness may add at most `OVERHEAD_LIMIT` (20 ms, median) between a
+//! CI gate: the harness may add at most `OVERHEAD_LIMIT` (20 ms, median) between a
 //! student's question arriving and the chat request going out. Measured through the full
 //! turn runner with the tutor capability and a live question as the app sends it: the
 //! tutor's prompt, the last five turns, the page and a photo, against a fake provider.

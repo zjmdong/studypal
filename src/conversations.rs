@@ -4,6 +4,7 @@ use futures_util::{
     future::{BoxFuture, Shared},
     FutureExt,
 };
+use host::{AppHandle, State};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,7 +17,6 @@ use studypal_harness::registry::module::{module_migrations, Module, ModuleRegist
 use studypal_harness::store::{
     new_id, now_ms, Migration, Result as DbResult, Store, StoreError, CORE_MIGRATIONS,
 };
-use tauri::{Emitter, Manager, State, WebviewWindow};
 use tempfile::TempDir;
 
 const MIGRATION: Migration = Migration {
@@ -63,7 +63,7 @@ struct HistoryDb {
     store: Store,
     files: PathBuf,
     staging: Arc<TempDir>,
-    /// The modules (H-11) on the same database: their tables are made with the rest, and
+    /// The modules on the same database: their tables are made with the rest, and
     /// their tools and settings use this same `Store`.
     #[allow(dead_code)] // Read by modules' settings and events, which come later.
     modules: Arc<ModuleRegistry>,
@@ -130,9 +130,9 @@ impl From<&str> for CommandError {
 }
 
 impl Database {
-    pub fn open(path: tauri::Result<PathBuf>) -> Self {
+    pub fn open(path: host::Result<PathBuf>) -> Self {
         let path = crate::test_mode::data_dir().map_or(path, Ok);
-        let opening = tauri::async_runtime::spawn_blocking(move || {
+        let opening = host::async_runtime::spawn_blocking(move || {
             let path = path.map_err(|_| UNAVAILABLE.to_string())?;
             let db = HistoryDb::open(&path).map_err(|error| {
                 if let OpenError::Modules(reason) = &error {
@@ -408,7 +408,7 @@ impl HistoryDb {
         f: impl FnOnce(&Connection) -> DbResult<T> + Send + 'static,
     ) -> Cmd<T> {
         let store = self.store.clone();
-        tauri::async_runtime::spawn_blocking(move || store.read(f))
+        host::async_runtime::spawn_blocking(move || store.read(f))
             .await
             .map_err(|_| STORAGE_ERROR.to_string())?
             .map_err(|_| STORAGE_ERROR.into())
@@ -416,7 +416,7 @@ impl HistoryDb {
 
     fn refresh(&self, model: Arc<crate::embedding::LocalModel>) {
         let (store, index) = (self.store.clone(), self.vectors.clone());
-        tauri::async_runtime::spawn_blocking(move || {
+        host::async_runtime::spawn_blocking(move || {
             if modules::memory::vectors::rebuild(&store, &index, model.as_ref()).is_err() {
                 crate::diag!("memory", "vector refresh deferred");
             }
@@ -684,21 +684,14 @@ fn write_chat(tx: &Transaction<'_>, project: &str, dir: &Path, data: Save) -> Db
     Ok(())
 }
 
-fn notify(window: &WebviewWindow, id: &str, action: &str) {
-    let _ = window.emit(
-        "conversation-changed",
-        serde_json::json!({"id":id,"action":action,"source":window.label()}),
-    );
-}
-
-#[tauri::command]
+#[host::command]
 pub async fn stage_legacy_file(
     db: State<'_, Database>,
     file: FileData,
     chat: String,
 ) -> Cmd<Staged> {
     let dir = db.db().await?.staging;
-    tauri::async_runtime::spawn_blocking(move || {
+    host::async_runtime::spawn_blocking(move || {
         let token = new_id();
         let path = file_path(dir.path(), &token)?;
         let mut writer = std::io::BufWriter::new(fs::File::create_new(path)?);
@@ -715,10 +708,9 @@ pub async fn stage_legacy_file(
     .map_err(|_| STORAGE_ERROR.into())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn import_legacy_history(
     db: State<'_, Database>,
-    window: WebviewWindow,
     chats: Vec<Value>,
     files: Vec<Staged>,
 ) -> Cmd<Imported> {
@@ -728,16 +720,13 @@ pub async fn import_legacy_history(
         .import(chats, files)
         .await
         .map_err(|_| STORAGE_ERROR.to_string())?;
-    if report.imported > 0 {
-        notify(&window, "", "import");
-    }
     if report.skipped > 0 {
         crate::diag!("history", "skipped {} malformed entries", report.skipped);
     }
     Ok(report)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
     db.db()
         .await?
@@ -768,7 +757,7 @@ pub async fn list_conversations(db: State<'_, Database>) -> Cmd<Vec<Summary>> {
         .await
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn read_conversation(db: State<'_, Database>, id: String) -> Cmd<Vec<Row>> {
     db.db().await?.read(move |conn| read_rows(conn, &id)).await
 }
@@ -800,32 +789,28 @@ fn read_rows(conn: &Connection, id: &str) -> DbResult<Vec<Row>> {
     Ok(out)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn save_conversation(
     db: State<'_, Database>,
-    window: WebviewWindow,
+    app: AppHandle,
     data: Save,
 ) -> Result<(), CommandError> {
-    let id = data.id.clone();
     let data_db = db.db().await?;
     let has_files = !data.files.is_empty();
     let result = storage::save_result(&data_db, data).await;
     if has_files {
-        data_db.report_space(window.app_handle()).await;
+        data_db.report_space(&app).await;
     }
-    notify(&window, &id, "save");
     result
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn rename_conversation(
     db: State<'_, Database>,
-    window: WebviewWindow,
     id: String,
     title: String,
     updated: i64,
 ) -> Cmd<()> {
-    let key = id.clone();
     db.db()
         .await?
         .store
@@ -833,7 +818,7 @@ pub async fn rename_conversation(
             if tx.execute(
                 "UPDATE conversations SET title=?,named=1,updated_at=max(updated_at,?)
              WHERE client_id=?",
-                params![title, updated, key],
+                params![title, updated, id],
             )? == 0
             {
                 return Err(invalid());
@@ -842,23 +827,17 @@ pub async fn rename_conversation(
         })
         .await
         .map_err(|_| STORAGE_ERROR.to_string())?;
-    notify(&window, &id, "rename");
     Ok(())
 }
 
-#[tauri::command]
-pub async fn delete_conversation(
-    db: State<'_, Database>,
-    window: WebviewWindow,
-    id: String,
-) -> Cmd<()> {
+#[host::command]
+pub async fn delete_conversation(db: State<'_, Database>, app: AppHandle, id: String) -> Cmd<()> {
     db.db()
         .await?
-        .delete(id.clone())
+        .delete(id)
         .await
         .map_err(|_| STORAGE_ERROR.to_string())?;
-    db.db().await?.report_space(window.app_handle()).await;
-    notify(&window, &id, "delete");
+    db.db().await?.report_space(&app).await;
     Ok(())
 }
 
@@ -881,7 +860,7 @@ fn load_file(conn: &Connection, dir: &Path, chat: &str, id: &str) -> DbResult<Op
     .transpose()
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn read_attachment(
     db: State<'_, Database>,
     chat: String,

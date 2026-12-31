@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="frontend/assets/logo-reverse.svg">
-  <img src="frontend/assets/logo-primary.svg" alt="StudyPal" height="72">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-reverse.svg">
+  <img src="assets/logo-primary.svg" alt="StudyPal" height="72">
 </picture>
 
 ### Point at the step. Ask out loud. Get a hint for *that* step.
@@ -15,7 +15,8 @@ A nonintrusive multi-modal AI tutor that looks at the paper you are working on.
 [![Stars](https://img.shields.io/github/stars/zjmdong/studypal?style=flat-square&color=f5c518&logo=github&cacheSeconds=3600)](https://github.com/zjmdong/studypal/stargazers)
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri%202-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://tauri.app/)
+[![SwiftUI](https://img.shields.io/badge/SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](https://developer.apple.com/swiftui/)
+[![WinUI 3](https://img.shields.io/badge/WinUI%203-0078D4?style=flat-square)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat-square&logo=opencv&logoColor=white)](https://opencv.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-005CED?style=flat-square&logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 
@@ -101,20 +102,20 @@ Camera and microphone are processed on your computer. Conversations, files and m
 
 <table>
 <tr>
-<td><img src="docs/assets/live-en.png" alt="Live tutoring: paper view with fingertip ring and answer"></td>
-<td><img src="docs/assets/chat-en.png" alt="A chat showing a thinking step, a PDF page being read and an answer with rendered math"></td>
+<td width="50%"><img src="docs/assets/live-en.png" alt="Live tutoring on macOS: paper view with fingertip ring and answer"></td>
+<td width="50%"><img src="docs/assets/chat-en.png" alt="A chat on macOS: projects in the sidebar, a thinking step, a PDF page being read and an answer with rendered math"></td>
 </tr>
 <tr>
-<td align="center"><sub>Live tutoring — the paper, your fingertip and the answer side by side</sub></td>
-<td align="center"><sub>Thinking and tool steps, then an answer with rendered math</sub></td>
+<td align="center"><sub>macOS · Live tutoring: the paper, your fingertip and the answer side by side</sub></td>
+<td align="center"><sub>macOS · Thinking and tool steps, then an answer with rendered math</sub></td>
 </tr>
 <tr>
-<td><img src="docs/assets/memory-en.png" alt="The Memory board with pinned notes, groups and statistics"></td>
-<td><img src="docs/assets/projects-en.png" alt="The sidebar with projects and their chats"></td>
+<td><img src="docs/assets/memory-en.png" alt="The Memory page on macOS with pinned notes, groups and statistics"></td>
+<td><img src="docs/assets/windows-en.png" alt="The start page on Windows"></td>
 </tr>
 <tr>
-<td align="center"><sub>The Memory board — what Pal knows about you, all editable</sub></td>
-<td align="center"><sub>Projects keep chats for each subject together</sub></td>
+<td align="center"><sub>macOS · The Memory page: what Pal knows about you, all editable</sub></td>
+<td align="center"><sub>Windows · The start page</sub></td>
 </tr>
 </table>
 
@@ -153,7 +154,7 @@ flowchart LR
 
 Every question goes through the harness. It builds the context within the model's budget: the tutoring rules, your memory, earlier turns (or a summary of the oldest), the page and the question. Then it runs the model with its tools and streams the answer to the screen and the speaker. After each turn it updates memory in the background. Memory search mixes keywords with on-device vectors (multilingual E5), so no student text leaves your computer for it.
 
-Capture and inference run in a separate native process of the same Rust binary, so a camera or driver hiccup never freezes the window.
+Capture and inference run in a separate process of the same program, so a camera or driver hiccup never freezes the window.
 
 ## 📦 Installation
 
@@ -165,8 +166,8 @@ Capture and inference run in a separate native process of the same Rust binary, 
 **Windows x64**
 
 1. Download the latest **`StudyPal_x.y.z_x64-setup.exe`** from [Releases](https://github.com/zjmdong/studypal/releases/latest).
-2. Run it. The installer asks for administrator rights and installs to `%ProgramFiles%\StudyPal` for all users. It bundles the capture runtime and all offline models; WebView2 is downloaded automatically if it's missing.
-3. Open **Settings → API** and enter your API key (or set the `DEEPSEEK_API_KEY` user environment variable), then click **Save**.
+2. Run it. The installer asks for administrator rights and installs to `%ProgramFiles%\StudyPal` for all users. It bundles the capture runtime and all offline models.
+3. Open **Settings → API services** and enter your API key (or set the `DEEPSEEK_API_KEY` user environment variable). Settings save themselves.
 4. Click the camera icon in the input box and start studying.
 
 > [!NOTE]
@@ -181,27 +182,39 @@ See the [user guide](docs/user-guide.md) for wake-word training, gesture control
 
 ## 🛠️ Build from source
 
-```powershell
+```sh
 git clone https://github.com/zjmdong/studypal.git
 cd studypal
-.\setup.ps1          # fetch & verify models, build a trimmed OpenCV, build the app
-.\start.cmd          # run the debug build
-.\setup.ps1 -Package # build the NSIS installer into target\release\bundle\nsis\
 ```
 
-You'll need the Rust MSVC toolchain, Visual Studio 2022 C++ Build Tools with the Windows SDK, CMake, LLVM/Clang 19+, Git and Node.js with pnpm. Full details, the vision workbench and the regression suite are in the [development guide](docs/development.md).
+**macOS** (Xcode 26+, Rust, CMake, Ninja)
+
+```sh
+bash setup.sh             # once: fetch and verify models, build a trimmed OpenCV
+bash macos-app/build.sh   # build the app and print its path
+```
+
+**Windows** (Visual Studio 2026 with the WinUI, .NET and C++ workloads, Rust, LLVM/Clang 19+, Python 3)
+
+```powershell
+.\setup.ps1                    # once: fetch and verify models, build a trimmed OpenCV
+.\windows-app\build.ps1 run    # build and start the app
+```
+
+Tests, packaging and releasing are in the [development guide](docs/development.md).
 
 ## 🗂️ Project layout
 
 ```text
-src/                 Rust backend (Tauri commands, conversations, credentials)
-src/sensors/         Native capture process: camera, audio, vision, hands, wake words
+src/                 Rust backend: conversations, live sessions, credentials, updates
+src/sensors/         Capture process: camera, audio, vision, hands, wake words
 crates/harness/      Modular harness: context, model client, tools, memory, speech, storage
-frontend/            WebView UI (vanilla JS + Material Web), no build step
-richtext/            Source for the bundled Markdown/KaTeX/Material vendor files
-tests/               End-to-end regression suite driving the real app
+crates/host/         Commands and events between the backend and the interfaces
+crates/updater/      Signed updates
+macos-app/           Mac interface (SwiftUI)
+windows-app/         Windows interface (WinUI 3, C#) and setup program
+assets/, icons/      Pictures, typeface and icons both interfaces share
 licenses/            Notices for bundled third-party components and models
-setup.ps1            One-stop build, test and packaging script
 ```
 
 ## 🗺️ Roadmap
@@ -225,6 +238,7 @@ setup.ps1            One-stop build, test and packaging script
 - [x] Thinking mode with visible tool steps
 - [x] Reading whole PDFs on demand
 - [x] Long-term memory with a Memory board
+- [x] Native interfaces for macOS and Windows
 - [ ] Continuous handwritten derivations across lines
 - [ ] Mistake review across study sessions
 - [ ] Real-time emotion and focus recognition
@@ -239,7 +253,7 @@ Contributions of all kinds are welcome — bug reports, docs, translations and c
 
 ## 🙏 Acknowledgements
 
-StudyPal stands on the shoulders of [Tauri](https://tauri.app/), [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (MediaPipe hand models), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai/), [PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx) (page orientation), the [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) photos and [Poly Haven](https://polyhaven.com) textures our page model was trained on, [KaTeX](https://katex.org/), [markdown-it](https://github.com/markdown-it/markdown-it), [Material Web](https://github.com/material-components/material-web) and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage). Full notices are in [`licenses/`](licenses/SOURCES.txt).
+StudyPal stands on the shoulders of [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo) (MediaPipe hand models), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [ONNX Runtime](https://onnxruntime.ai/), [PaddlePaddle PP-LCNet](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx) (page orientation), the [SmartDoc 2015](https://github.com/jchazalon/smartdoc15-ch1-dataset) photos and [Poly Haven](https://polyhaven.com) textures our page model was trained on, [KaTeX](https://katex.org/), [markdown-it](https://github.com/markdown-it/markdown-it), [RaTeX](https://github.com/erweixin/RaTeX), the updater and setup program of [Tauri](https://tauri.app/), and [Bricolage Grotesque](https://github.com/ateliertriay/bricolage). Full notices are in [`licenses/`](licenses/SOURCES.txt).
 
 ## ⭐ Star history
 
@@ -252,7 +266,7 @@ StudyPal stands on the shoulders of [Tauri](https://tauri.app/), [OpenCV](https:
 
 ## 📄 License
 
-StudyPal is released under the [Apache License 2.0](LICENSE). Bundled third-party components keep their own licenses; see [`licenses/`](licenses/SOURCES.txt) and [`frontend/vendor/LICENSES.txt`](frontend/vendor/LICENSES.txt).
+StudyPal is released under the [Apache License 2.0](LICENSE). Bundled third-party components keep their own licenses; see [`licenses/`](licenses/SOURCES.txt).
 
 <div align="center">
 <sub>Made for students who learn best with a pencil in hand. ✏️</sub>

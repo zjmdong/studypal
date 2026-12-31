@@ -31,9 +31,9 @@ fn items(c: &Connection, kind: Option<&str>, project: Option<&str>) -> DbResult<
     Ok(result)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[host::command(rename_all = "snake_case")]
 pub async fn memory_list(
-    app: tauri::AppHandle,
+    app: AppHandle,
     db: State<'_, Database>,
     r#type: Option<String>,
     query: Option<String>,
@@ -168,15 +168,15 @@ async fn edit(db: HistoryDb, id: String, op: Edit) -> Cmd<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn memory_update(db: State<'_, Database>, id: String, text: String) -> Cmd<()> {
     edit(db.db().await?, id, Edit::Text(text.trim().into())).await
 }
-#[tauri::command]
+#[host::command]
 pub async fn memory_pin(db: State<'_, Database>, id: String, pinned: bool) -> Cmd<()> {
     edit(db.db().await?, id, Edit::Pin(pinned)).await
 }
-#[tauri::command]
+#[host::command]
 pub async fn memory_delete(db: State<'_, Database>, id: String) -> Cmd<()> {
     edit(db.db().await?, id, Edit::Delete).await
 }
@@ -184,7 +184,7 @@ pub async fn memory_delete(db: State<'_, Database>, id: String) -> Cmd<()> {
 pub(crate) async fn delete_for_probe(db: &Database, id: String) -> Cmd<()> {
     edit(db.db().await?, id, Edit::Delete).await
 }
-#[tauri::command]
+#[host::command]
 pub async fn memory_enabled(db: State<'_, Database>) -> Cmd<bool> {
     db.db().await?.read(|c| Ok(enabled(c)?)).await
 }
@@ -205,12 +205,8 @@ fn skip_past(tx: &Transaction<'_>) -> DbResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn set_memory_enabled(
-    app: tauri::AppHandle,
-    db: State<'_, Database>,
-    enabled: bool,
-) -> Cmd<()> {
+#[host::command]
+pub async fn set_memory_enabled(app: AppHandle, db: State<'_, Database>, enabled: bool) -> Cmd<()> {
     let data = db.db().await?;
     data.store
         .write(move |tx| {
@@ -245,7 +241,7 @@ async fn clear(db: HistoryDb) -> Cmd<()> {
     *db.vectors.write().unwrap_or_else(|p| p.into_inner()) = Flat::default();
     Ok(())
 }
-#[tauri::command]
+#[host::command]
 pub async fn memory_clear(db: State<'_, Database>) -> Cmd<()> {
     clear(db.db().await?).await
 }
@@ -283,21 +279,12 @@ fn export(c: &Connection, format: &str) -> DbResult<String> {
         _ => Err(invalid()),
     }
 }
-#[tauri::command]
-pub async fn memory_export(db: State<'_, Database>, format: String) -> Cmd<String> {
-    db.db().await?.read(move |c| export(c, &format)).await
-}
-
 /// Writes the export to the Downloads folder and returns the new file's name.
-#[tauri::command]
-pub async fn memory_save(
-    app: tauri::AppHandle,
-    db: State<'_, Database>,
-    format: String,
-) -> Cmd<String> {
+#[host::command]
+pub async fn memory_save(app: AppHandle, db: State<'_, Database>, format: String) -> Cmd<String> {
     use std::io::Write;
-    use tauri::Manager;
-    let text = memory_export(db, format.clone()).await?;
+    let kind = format.clone();
+    let text = db.db().await?.read(move |c| export(c, &kind)).await?;
     let folder = match crate::test_mode::data_dir() {
         Some(folder) => folder,
         None => app.path().download_dir().map_err(|_| "找不到下载目录")?,
@@ -339,7 +326,7 @@ fn sources(c: &Connection, id: &str) -> DbResult<Vec<Value>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn memory_sources(db: State<'_, Database>, id: String) -> Cmd<Vec<Value>> {
     db.db().await?.read(move |c| sources(c, &id)).await
 }

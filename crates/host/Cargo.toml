@@ -1,0 +1,17 @@
+[package]
+name = "studypal-host"
+version = "0.1.0"
+edition = "2021"
+description = "Commands, events and paths between the backend and a native interface"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+studypal-host-macros = { path = "../host-macros" }
+reqwest = { version = "0.12", default-features = false }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell"] }

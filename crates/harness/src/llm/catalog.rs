@@ -1,5 +1,5 @@
 //! Which model each purpose uses and how its service expects the request
-//! (harness.md §4.3).
+//!.
 //!
 //! 0.3.0 adds no settings: the chat service's address and model (`Options.apis.chat`)
 //! decide everything. The address names the provider; each built-in provider's preset
@@ -18,7 +18,6 @@ use super::types::{
     Catalog, Effort, InputKind, JsonRule, ModelInfo, ModelStatus, Purpose, Reasoning,
     ReasoningField, ReasoningSupport, RequiredCall, ToolChoice, Wire,
 };
-use std::collections::HashMap;
 
 /// The model 0.2.0 used when the chat model was left empty.
 pub const DEFAULT_MODEL: &str = "deepseek-flash";
@@ -315,16 +314,6 @@ pub fn preset(id: ProviderId) -> Preset {
     }
 }
 
-/// The catalog under the existing settings: no model list (presets describe the
-/// request format, not models), and the chat model as every purpose's default.
-pub fn catalog_for(settings: &ChatSettings) -> Catalog {
-    let model = chat_model(settings);
-    Catalog {
-        models: Vec::new(),
-        defaults: PURPOSES.iter().map(|p| (*p, model.to_owned())).collect(),
-    }
-}
-
 fn chat_model(settings: &ChatSettings) -> &str {
     let model = settings.model.trim();
     if model.is_empty() {
@@ -421,14 +410,6 @@ fn opencode_selection(mut model: ModelInfo, need: ModelNeed) -> Result<Selection
         tool_choices: profile.tool_choices,
         efforts: profile.efforts,
     })
-}
-
-/// Every purpose's selection under the existing settings, with no special needs.
-pub fn selections(settings: &ChatSettings) -> Result<HashMap<Purpose, Selection>, LlmError> {
-    PURPOSES
-        .iter()
-        .map(|p| Ok((*p, select_for_settings(settings, *p, ModelNeed::default())?)))
-        .collect()
 }
 
 /// A model the student typed. It is taken to do what 0.2.0 asked of every model (read

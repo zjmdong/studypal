@@ -1,4 +1,4 @@
-//! The turn event bus (H-07).
+//! The turn event bus.
 
 use serde_json::json;
 use std::sync::{Arc, Mutex};

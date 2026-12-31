@@ -1,4 +1,4 @@
-//! Assemble one tutor request from the seven context blocks (harness.md §7).
+//! Assemble one tutor request from the seven context blocks.
 use crate::channels::scene::{self, Attachment, Scene, SceneError};
 use crate::llm::catalog::Selection;
 use crate::llm::tokens::TokenEstimator;
@@ -239,7 +239,7 @@ impl Context<'_> {
         if let (Some(hint), Some(Part::Text(text))) = (self.extras.turn_hint, current.first_mut()) {
             text.insert_str(0, hint);
         }
-        // H-71 joins the scene line, language hint and question in one text part.
+        // The scene channel joins the scene line, language hint and question in one text part.
         // Attribute its question (and the attachment parts) to block 7; block 6
         // gets the remainder and the page/ROI. This counts the shared text only once.
         let attachment_start =

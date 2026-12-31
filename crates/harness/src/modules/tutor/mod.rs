@@ -1,4 +1,4 @@
-//! The tutor (harness.md §1.1 items 4 and 5): answering a question about the paper,
+//! The tutor: answering a question about the paper,
 //! in live sessions and in the text chat, as sentence JSON that is shown and spoken.
 //!
 //! A tutor style is only a system prompt. The settings page offers the built-in ones

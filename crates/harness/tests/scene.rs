@@ -1,4 +1,4 @@
-//! The scene channel against the 0.2.0 request baseline (H-71): for every recorded
+//! The scene channel against the 0.2.0 request baseline: for every recorded
 //! input, this turn's user message is byte for byte the last message of the recorded
 //! request.
 
