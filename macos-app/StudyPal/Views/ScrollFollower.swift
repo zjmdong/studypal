@@ -5,6 +5,7 @@ import SwiftUI
     private weak var scroll: NSScrollView?
     private var following = true
     private var moving = false
+    private var slid = Date.distantPast
     private var observers: [NSObjectProtocol] = []
 
     func attach(_ view: NSView) {
@@ -26,6 +27,9 @@ import SwiftUI
             center.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.settle() }
             },
+            center.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.slid = Date() }
+            },
         ]
         settle()
     }
@@ -44,6 +48,9 @@ import SwiftUI
         // Only the person's own scrolling changes whether the end is followed.
         if !moving, let type = NSApp.currentEvent?.type, [.scrollWheel, .leftMouseDragged, .leftMouseDown, .keyDown].contains(type) {
             following = distance < 40
+        } else if !moving, slid.timeIntervalSinceNow > -0.5 {
+            // When the sidebar has slid, SwiftUI moves the text a little up by itself.
+            settle()
         }
     }
     private func settle() {

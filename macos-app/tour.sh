@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Walks through the debug app on throwaway data and a local stand-in service, and saves
-# pictures of its window. Usage: tour.sh <folder for the pictures> [main|live|boards]
+# pictures of its window. Usage: tour.sh <folder for the pictures> [main|live|boards|sidebar]
 # STUDYPAL_TOUR_GLASS=0…1 shows the glass as clear or as solid as that system setting would.
 # The parts are independent and can run at the same time. The live part needs a recorded
 # desk in STUDYPAL_TOUR_VIDEO.
@@ -9,7 +9,7 @@ out=$(mkdir -p "$1" && cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 app=${STUDYPAL_BUILD_CACHE:-$HOME/Library/Caches/StudyPal-build}/xcode/Build/Products/Debug/StudyPal.app
 part=${2:-main}
-case $part in live) port=18766;; boards) port=18767;; *) port=18765;; esac
+case $part in live) port=18766;; boards) port=18767;; sidebar) port=18768;; *) port=18765;; esac
 port=${STUDYPAL_TOUR_PORT:-$port}
 data=$(mktemp -d)
 python3 "$here/StudyPalTests/service.py" $port & service=$!

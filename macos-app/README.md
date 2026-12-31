@@ -11,14 +11,14 @@ macos-app/build.sh debug     # or release; prints the path of the app
 macos-app/build.sh package <folder>   # a checked disk image with the release build
 macos-app/build.sh test      # backend tests on the native host, then the Swift tests
 macos-app/build.sh cargo …   # any cargo command with the settings of this build
-macos-app/tour.sh <folder> [main|live|boards]   # walks through the debug app on test data, saves pictures of it
+macos-app/tour.sh <folder> [main|live|boards|sidebar]   # walks through the debug app on test data, saves pictures of it
 macos-app/update-test.sh <folder> [earlier Tauri test app]   # updates copies of the debug app from a local release server
 macos-app/build.sh clean     # deletes ~/Library/Caches/StudyPal-build
 ```
 
 The tour stays in the background. `STUDYPAL_TOUR_FRONT=1` brings it to the front, which its pictures of
 popovers and active colours need. A synthetic voice stands in for the microphone while a wake word is trained.
-The live part needs a recorded desk in `STUDYPAL_TOUR_VIDEO`. The three parts can run at the same time.
+The live part needs a recorded desk in `STUDYPAL_TOUR_VIDEO`. The parts can run at the same time.
 
 - `StudyPal/Backend`: calls into Rust. `StudyPal/Model`: state. `StudyPal/Views`: windows.
 - `StudyPal/RichText`, `web/`: Markdown and formulas. The web interface's parser runs in a hidden

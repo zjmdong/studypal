@@ -147,6 +147,9 @@ import SwiftUI
         case "live":
             try await live(folder)
             return print("TOUR DONE")
+        case "sidebar":
+            try await sidebar(folder)
+            return print("TOUR DONE")
         case "boards":
             try await boards(folder)
             return print("TOUR DONE")

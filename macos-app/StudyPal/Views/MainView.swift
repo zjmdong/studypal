@@ -16,6 +16,7 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .studyBackground))
+            .background(SteadySidebar())
             .toolbar {
                 ToolbarItem {
                     if developer.enabled {
@@ -27,6 +28,22 @@ struct MainView: View {
         .overlay(alignment: .top) { ToastView() }
         .background(PlainTitlebar())
     }
+}
+
+/// The conversation makes room while the sidebar opens. By default macOS keeps its width and wants a wider window
+/// instead, which SwiftUI does not allow: everything slid out at the right and jumped back at the end, and the toolbar
+/// put its buttons away meanwhile.
+private struct SteadySidebar: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            var view: NSView? = self
+            while let next = view, !(next is NSSplitView) { view = next.superview }
+            ((view as? NSSplitView)?.delegate as? NSSplitViewController)?.splitViewItems.first?.collapseBehavior = .useConstraints
+        }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 /// Content softens below the toolbar instead of ending at a line.
