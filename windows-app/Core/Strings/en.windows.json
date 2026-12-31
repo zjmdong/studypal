@@ -13,6 +13,7 @@
   "摄像头": "Camera",
   "麦克风": "Microphone",
   "全选": "Select all",
+  "无法读写设置文件，请检查磁盘空间。": "The settings file can’t be read or written. Check your disk space.",
   "开发版不检查更新。": "This development build does not look for updates.",
   "复制": "Copy",
   "已保存": "Saved",

@@ -46,6 +46,8 @@ public sealed class SettingsTests
             Draft.Unsaved += Unsaved.Add;
         }
         public JsonNode? Kept => new Store(folder.Path)["prefs"];
+        /// A folder with this name keeps the settings from being saved.
+        public string Blocked => Path.Combine(folder.Path, "interface.json.new");
         public int Count(string command) => Fake.Commands.Count(name => name == command);
         public void Dispose() => folder.Dispose();
     }
@@ -54,6 +56,17 @@ public sealed class SettingsTests
         for (var i = 0; i < 400 && !done(); i++) await Task.Delay(5);
         Assert.IsTrue(done());
     }
+
+    [TestMethod]
+    public void The_dialog_says_when_the_file_cannot_be_written() => Pump.Run(async () =>
+    {
+        using var room = new Room();
+        Directory.CreateDirectory(room.Blocked);
+        await room.Draft.Open();
+        room.Draft.Set("theme", "dark");
+        await Until(() => room.Draft.Wrong);
+        StringAssert.Contains(room.Draft.Note, "无法读写设置文件");
+    });
 
     [TestMethod]
     public void Changes_are_saved_by_themselves() => Pump.Run(async () =>

@@ -107,6 +107,38 @@ public sealed partial class CoreTests
         Assert.AreEqual("system", new Settings(new Store(folder.Path)).Theme);
         Assert.IsTrue(File.Exists(Path.Combine(folder.Path, "interface.broken.json")));
     }
+    [TestMethod]
+    public void Settings_that_cannot_be_saved_are_kept_and_saved_later()
+    {
+        using var folder = new Folder();
+        var store = new Store(folder.Path) { ["theme"] = "dark" };
+        var failures = 0;
+        store.Failed += () => failures++;
+        // Nothing can be written there now.
+        var blocked = Path.Combine(folder.Path, "interface.json.new");
+        Directory.CreateDirectory(blocked);
+        store["theme"] = "light";
+        store["voice"] = "later";
+        Assert.AreEqual((true, 1, "light"), (store.Unsaved, failures, store["theme"].Text()));
+        Assert.AreEqual("dark", new Store(folder.Path)["theme"].Text());
+        Directory.Delete(blocked);
+        store["voice"] = "later";
+        Assert.IsFalse(store.Unsaved);
+        store = new Store(folder.Path);
+        Assert.AreEqual(("light", "later"), (store["theme"].Text(), store["voice"].Text()));
+    }
+    [TestMethod]
+    public void Settings_that_cannot_be_read_are_never_written_over()
+    {
+        using var folder = new Folder();
+        _ = new Store(folder.Path) { ["theme"] = "dark" };
+        Store store;
+        using (File.Open(Path.Combine(folder.Path, "interface.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) store = new Store(folder.Path);
+        Assert.IsTrue(store.Unsaved);
+        store["theme"] = "light";
+        Assert.IsTrue(store.Unsaved);
+        Assert.AreEqual("dark", new Store(folder.Path)["theme"].Text());
+    }
 
     // Language
 

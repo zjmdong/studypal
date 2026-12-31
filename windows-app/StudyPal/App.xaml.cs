@@ -38,6 +38,8 @@ public partial class App : Application
         Library.Report(Library.Work.Add(() => Upgrade.History(Backend)));
         Library.Load();
         Settings.Load(Backend);
+        Store.Failed += TellUnsaved;
+        if (Store.Unsaved) TellUnsaved();
         Dialog.Unsaved += reason => Library.Say(Language.Tr("有一项设置没有保存：{reason}", ("reason", reason)));
         // A new key may bring other models.
         Dialog.Stored += (before, newKeys) =>
@@ -56,4 +58,5 @@ public partial class App : Application
         Tour.RunIfAsked();
 #endif
     }
+    private static void TellUnsaved() => Library.Say(Language.Tr("有一项设置没有保存：{reason}", ("reason", Language.Tr("无法读写设置文件，请检查磁盘空间。"))));
 }

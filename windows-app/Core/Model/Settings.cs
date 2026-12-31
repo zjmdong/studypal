@@ -8,6 +8,8 @@ public sealed class Settings
 {
     private readonly Store store;
     private JsonObject values;
+    /// The newest settings are not in the file.
+    public bool Unsaved => store.Unsaved;
     /// Something changed, by its key.
     public event Action<string>? Changed;
     /// The tutor profiles that come with the app, the standard one first.

@@ -579,6 +579,7 @@ public sealed class SettingsDraft
             settings.Replace(next);
             Stored?.Invoke(before, newKeys);
         }
+        if (settings.Unsaved) problem ??= Tr("无法读写设置文件，请检查磁盘空间。");
         if (Page is null)
         {
             // Closed while it was saving.
