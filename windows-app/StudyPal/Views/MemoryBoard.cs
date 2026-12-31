@@ -458,7 +458,7 @@ sealed partial class VectorCloud : UserControl
     private WriteableBitmap? picture;
     private byte[] pixels = [];
     private int width, height;
-    private double scale = 1;
+    private double scale = 1, time = 6;
 
     public VectorCloud()
     {
@@ -467,16 +467,22 @@ sealed partial class VectorCloud : UserControl
         AutomationProperties.SetAccessibilityView(screen, AccessibilityView.Raw);
         clock = DispatcherQueue.CreateTimer();
         clock.Interval = TimeSpan.FromMilliseconds(33);
-        clock.Tick += (_, _) => { if (App.Window.Visible) Draw(); };
+        clock.Tick += (_, _) =>
+        {
+            time += clock.Interval.TotalSeconds;
+            if (App.Window.Visible) Draw();
+        };
         SizeChanged += (_, _) => Draw();
         ActualThemeChanged += (_, _) => DispatcherQueue.TryEnqueue(Draw);
         this.Lives(() =>
         {
             Memories.Changed += Show;
+            Attention.Changed += Show;
             Show();
         }, () =>
         {
             Memories.Changed -= Show;
+            Attention.Changed -= Show;
             clock.Stop();
         });
     }
@@ -492,7 +498,7 @@ sealed partial class VectorCloud : UserControl
     private void Show()
     {
         Opacity = Memories.On ? 1 : 0.4;
-        if (Still) clock.Stop(); else if (!clock.IsRunning) clock.Start();
+        if (Still || !Attention.Here) clock.Stop(); else if (!clock.IsRunning) clock.Start();
         Draw();
     }
     private void Draw()
@@ -507,7 +513,7 @@ sealed partial class VectorCloud : UserControl
         }
         else Array.Clear(pixels);
         var blank = Memories.Points.Count == 0;
-        Paint(blank ? Field : Memories.Points, blank, Still ? 6 : DateTime.Now.TimeOfDay.TotalSeconds);
+        Paint(blank ? Field : Memories.Points, blank, Still ? 6 : time);
         pixels.CopyTo(picture.PixelBuffer);
         picture.Invalidate();
     }

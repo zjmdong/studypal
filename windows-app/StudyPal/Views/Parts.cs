@@ -100,7 +100,7 @@ static class Parts
     /// One of several, side by side.
     public static ListView Capsules(IEnumerable<(string Key, string Name)> choices, string chosen, Action<string> choose)
     {
-        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Margin = new(-4, 0, 0, 0), ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["StudyRow"], ItemContainerStyle = Style("StudyCapsule") };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Margin = new(-4, 0, 0, 0), ItemsPanel = WinRT.CastExtensions.As<ItemsPanelTemplate>(Application.Current.Resources["StudyRow"]), ItemContainerStyle = Style("StudyCapsule") };
         foreach (var state in new[] { "", "PointerOver", "Pressed" }) list.Resources["ListViewItemBackgroundSelected" + state] = Palette.Halo;
         ScrollViewer.SetHorizontalScrollMode(list, ScrollMode.Auto);
         ScrollViewer.SetVerticalScrollMode(list, ScrollMode.Disabled);

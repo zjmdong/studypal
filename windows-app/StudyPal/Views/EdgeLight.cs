@@ -3,17 +3,14 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics.Imaging;
-using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace StudyPal;
 
 /// Light that travels around the composer: a long blue tail, an ice-blue crest, and the orange accent
 /// from the dot of the StudyPal mark. Drawing it costs more than all the rest of a waiting window, so it
-/// moves 30 times a second, not with each frame of the screen, and rests while another window is in use or
-/// nothing has been touched for a while.
+/// moves 30 times a second, not with each frame of the screen, and rests while nobody is there.
 sealed partial class EdgeLight : Grid
 {
     /// How far the light reaches outside the composer.
@@ -26,9 +23,6 @@ sealed partial class EdgeLight : Grid
     private static (LoadedImageSurface Light, LoadedImageSurface Ring)? pictures;
     private const double Round = 7.4;
     private const int Parts = 74, Steps = 3;
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
-    private readonly DispatcherQueueTimer waiting;
-    private bool rests, tired;
     private List<double> turns = [];
     private ScalarKeyFrameAnimation? travel;
     private bool moves;
@@ -46,39 +40,11 @@ sealed partial class EdgeLight : Grid
         (light.HorizontalAlignmentRatio, light.VerticalAlignmentRatio) = (0.5f, 0.5f);
         ElementCompositionPreview.SetElementChildVisual(this, sprite);
         SizeChanged += (_, _) => Place();
-        void Watch(object sender, WindowActivatedEventArgs e)
-        {
-            rests = e.WindowActivationState == WindowActivationState.Deactivated;
-            Rest();
-        }
-        waiting = DispatcherQueue.CreateTimer();
-        (waiting.Interval, waiting.IsRepeating) = (Patience, false);
-        waiting.Tick += (_, _) =>
-        {
-            tired = true;
-            Rest();
-        };
-        void Touched(object sender, RoutedEventArgs e)
-        {
-            waiting.Start();
-            if (!tired) return;
-            tired = false;
-            Rest();
-        }
-        var (moved, typed) = (new PointerEventHandler(Touched), new KeyEventHandler(Touched));
         this.Lives(() =>
         {
-            App.Window.Activated += Watch;
-            App.Window.Content.AddHandler(PointerMovedEvent, moved, true);
-            App.Window.Content.AddHandler(KeyDownEvent, typed, true);
-            waiting.Start();
-        }, () =>
-        {
-            App.Window.Activated -= Watch;
-            App.Window.Content.RemoveHandler(PointerMovedEvent, moved);
-            App.Window.Content.RemoveHandler(KeyDownEvent, typed);
-            waiting.Stop();
-        });
+            Attention.Changed += Rest;
+            Rest();
+        }, () => Attention.Changed -= Rest);
         Loaded += async (_, _) =>
         {
             pictures ??= (await Surface(Light(), Side), await Surface(Ring(radius), RingSide(radius)));
@@ -182,7 +148,7 @@ sealed partial class EdgeLight : Grid
     }
     private void Rest()
     {
-        if (travel is null || moves != (rests || tired)) return;
+        if (travel is null || moves == Attention.Here) return;
         if (moves)
         {
             Stop();

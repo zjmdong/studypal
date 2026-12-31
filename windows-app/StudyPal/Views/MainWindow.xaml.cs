@@ -44,6 +44,7 @@ public sealed partial class MainWindow : Window
         AddShortcuts();
         Translate();
         Place();
+        Attention.Watch(this);
         Rest();
         Root.SizeChanged += (_, e) => Resized(e.NewSize.Width);
         Root.KeyDown += (_, e) =>
