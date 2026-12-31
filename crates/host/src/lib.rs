@@ -71,6 +71,13 @@ impl AppHandle {
     pub fn package_info(&self) -> &PackageInfo {
         &self.0.package
     }
+    /// The interface quits as usual and opens the app again.
+    pub fn restart(&self) -> ! {
+        let _ = self.emit("restart", ());
+        loop {
+            std::thread::park();
+        }
+    }
 }
 
 pub struct State<'r, T>(Arc<T>, PhantomData<&'r T>);

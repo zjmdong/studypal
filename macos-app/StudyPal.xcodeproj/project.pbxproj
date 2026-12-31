@@ -275,7 +275,9 @@
 		5D0000000000000000000017 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				COMBINE_HIDPI_IMAGES = YES;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
 				ENABLE_PREVIEWS = YES;
 				EXECUTABLE_NAME = studypal;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -307,6 +309,8 @@
 					"-framework",
 					IOKit,
 					"-framework",
+					OSAKit,
+					"-framework",
 					PDFKit,
 					"-framework",
 					Security,
@@ -314,6 +318,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac;
 				PRODUCT_MODULE_NAME = StudyPal;
 				PRODUCT_NAME = StudyPal;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
 				SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h;
 			};
 			name = Debug;
@@ -321,7 +326,9 @@
 		5D0000000000000000000018 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				COMBINE_HIDPI_IMAGES = YES;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
 				ENABLE_PREVIEWS = YES;
 				EXECUTABLE_NAME = studypal;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -353,6 +360,8 @@
 					"-framework",
 					IOKit,
 					"-framework",
+					OSAKit,
+					"-framework",
 					PDFKit,
 					"-framework",
 					Security,
@@ -360,6 +369,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.studypal.mac;
 				PRODUCT_MODULE_NAME = StudyPal;
 				PRODUCT_NAME = StudyPal;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "";
 				SWIFT_OBJC_BRIDGING_HEADER = StudyPal/Backend/backend.h;
 			};
 			name = Release;

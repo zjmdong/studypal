@@ -14,6 +14,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 tauri = { package = "studypal-host", path = "../host" }
+tauri-plugin-updater = { package = "studypal-updater", path = "../updater" }
 image={version="0.25",default-features=false,features=["jpeg","png","webp"]}
 sha2="0.11"
 tokenizers={version="0.22.2",default-features=false,features=["fancy-regex"]}

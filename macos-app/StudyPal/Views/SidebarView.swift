@@ -1,5 +1,193 @@
 import SwiftUI
 
+/// A chat on its way to another project. While it is dragged, one view above the list takes the drag
+/// and draws the target. The list's own drop marks come and go with every redraw of its rows.
+@MainActor final class ChatDrag: ObservableObject {
+    static let shared = ChatDrag()
+    /// The project under the pointer.
+    @Published fileprivate(set) var over: String?
+    private var layer: DropLayer?
+    var active: Bool { layer != nil }
+    private(set) var chat: String?
+    /// Where the rows of the projects were when they last said so, and how far the list was scrolled then.
+    fileprivate var rows: [RowPlace: (box: CGRect, scrolled: CGFloat, view: UUID)] = [:]
+    fileprivate weak var list: NSOutlineView?
+    /// A test has no real button to hold.
+    var held: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 || CGEventSource.buttonState(.hidSystemState, button: .left) }
+
+    func lift(_ id: String) -> String {
+        chat = id
+        DispatchQueue.main.async { self.start() }
+        return id
+    }
+    fileprivate func findList() {
+        guard list?.window == nil else { return }
+        func search(_ view: NSView) -> NSOutlineView? { view as? NSOutlineView ?? view.subviews.lazy.compactMap(search).first }
+        list = NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.contentView.flatMap(search) }.first
+    }
+    private func start() {
+        findList()
+        guard !active, held(), let list, list.window != nil, let page = list.enclosingScrollView else { return }
+        layer = DropLayer(over: page, list)
+        // The open chat keeps one quiet colour instead of the bright one of a list in use.
+        if let window = NSApp.keyWindow, window.firstResponder is NSOutlineView { window.makeFirstResponder(nil) }
+        Task {
+            // AppKit tells the target about the drop shortly after the button is up.
+            var up = 0
+            while active, up < 4 {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                up = held() ? 0 : up + 1
+            }
+            end()
+        }
+    }
+    func end() {
+        if over != nil { over = nil }
+        layer?.removeFromSuperview()
+        layer = nil
+    }
+}
+/// Tells where a row of a project is.
+private struct RowPlace: Hashable {
+    let project: String
+    /// None for the line of the project itself, "" for the note in an empty one.
+    var chat: String?
+}
+private struct RowMark: ViewModifier {
+    let row: RowPlace
+    @State private var view = UUID()
+    init(project: String, chat: String? = nil) { row = RowPlace(project: project, chat: chat) }
+    func body(content: Content) -> some View {
+        content.background(GeometryReader { place in
+            let box = place.frame(in: .global)
+            Color.clear.onAppear { note(box) }.onChange(of: box, perform: note).onChange(of: row) { _ in note(box) }.onDisappear {
+                // The list may have drawn the row anew before it takes the old one away.
+                if ChatDrag.shared.rows[row]?.view == view { ChatDrag.shared.rows[row] = nil }
+            }
+        })
+    }
+    private func note(_ box: CGRect) {
+        let drag = ChatDrag.shared
+        drag.findList()
+        drag.rows[row] = (box, drag.list?.enclosingScrollView?.contentView.bounds.minY ?? 0, view)
+    }
+}
+/// Lies over the list while a chat is dragged. It is no SwiftUI view: whatever the list redraws, this stays.
+private final class DropLayer: NSView {
+    private let library = AppModel.shared.library
+    private let source = CALayer(), target = CALayer()
+    private var opening: Task<Void, Never>?
+    private var drag: ChatDrag { .shared }
+    override var isFlipped: Bool { true }
+
+    /// The project of the dragged chat, which has nothing to gain from a drop.
+    private var owner: String? { drag.chat.flatMap { library.chats[$0] }.flatMap(library.owner)?.id }
+
+    private let list: NSOutlineView
+    init(over page: NSScrollView, _ list: NSOutlineView) {
+        self.list = list
+        super.init(frame: page.bounds)
+        autoresizingMask = [.width, .height]
+        wantsLayer = true
+        for part in [source, target] {
+            part.cornerRadius = 9
+            part.cornerCurve = .continuous
+            part.opacity = 0
+            layer?.addSublayer(part)
+        }
+        target.borderWidth = 2
+        registerForDraggedTypes([.string, .init("public.text"), .init("public.data"), .init("public.item")])
+        page.addSubview(self)
+        paint()
+        lay(source, rows().first { $0.row.chat != nil && $0.row.chat == drag.chat }?.box)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    private func rows() -> [(row: RowPlace, box: CGRect)] {
+        guard let page = window?.contentView else { return [] }
+        let scrolled = list.enclosingScrollView?.contentView.bounds.minY ?? 0
+        return drag.rows.compactMap { row, at in
+            let folded = library.folded.contains(row.project)
+            if let chat = row.chat, folded || !chat.isEmpty && library.chats[chat].flatMap(library.owner)?.id != row.project { return nil }
+            // SwiftUI counts from the top of the window. The list knows the whole height of the row,
+            // so that no gap between rows belongs to nobody.
+            let y = at.box.midY + at.scrolled - scrolled, middle = NSPoint(x: at.box.midX, y: page.isFlipped ? y : page.bounds.height - y)
+            let index = list.row(at: list.convert(middle, from: page))
+            guard index >= 0 else { return nil }
+            let box = convert(list.rect(ofRow: index), from: list)
+            return (row, CGRect(x: 10, y: box.minY, width: bounds.width - 20, height: box.height))
+        }
+    }
+    private func paint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            source.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.55).cgColor
+            target.backgroundColor = NSColor.studyBrand.withAlphaComponent(0.28).cgColor
+            target.borderColor = NSColor.studyBrand.cgColor
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { paint() }
+    private func lay(_ part: CALayer, _ box: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.14)
+        if let box, part.frame != box {
+            // It fades in where it belongs, and only slides from one place to the next.
+            CATransaction.setDisableActions(part.opacity == 0)
+            part.frame = box
+            CATransaction.setDisableActions(false)
+        }
+        part.opacity = box == nil ? 0 : 1
+        CATransaction.commit()
+    }
+    private func aim(_ info: NSDraggingInfo) -> NSDragOperation {
+        let at = convert(info.draggingLocation, from: nil)
+        scrollAtEdge(at)
+        let rows = rows()
+        let over = bounds.contains(at) ? rows.first { $0.box.minY <= at.y && at.y < $0.box.maxY }?.row.project : nil
+        let fits = over != nil && over != owner
+        lay(source, rows.first { $0.row.chat != nil && $0.row.chat == drag.chat }?.box)
+        lay(target, !fits ? nil : rows.filter { $0.row.project == over }.map(\.box).reduce(CGRect?.none) { $0?.union($1) ?? $1 })
+        if drag.over != over {
+            drag.over = over
+            opening?.cancel()
+            // Waiting over a folded project opens it.
+            if fits, let over, library.folded.contains(over) {
+                opening = Task { [library] in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    if !Task.isCancelled, ChatDrag.shared.over == over { library.setFolded(over, false) }
+                }
+            }
+        }
+        // "Move" shows no plus sign at the pointer: nothing is copied.
+        return fits ? [.move, .generic, .copy].first { info.draggingSourceOperationMask.contains($0) } ?? [] : []
+    }
+    /// The list scrolls when the pointer waits at its upper or lower edge.
+    private func scrollAtEdge(_ at: CGPoint) {
+        guard let list = superview as? NSScrollView, let page = list.documentView else { return }
+        let clip = list.contentView, inset = list.contentInsets
+        let step: CGFloat = at.y < inset.top + 20 ? -8 : at.y > bounds.height - inset.bottom - 20 ? 8 : 0
+        var to = clip.bounds.origin
+        to.y = min(max(to.y + step, -inset.top), max(-inset.top, page.frame.height + inset.bottom - clip.bounds.height))
+        guard step != 0, to != clip.bounds.origin else { return }
+        clip.scroll(to: to)
+        list.reflectScrolledClipView(clip)
+    }
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { aim(info) }
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { aim(info) }
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        opening?.cancel()
+        if drag.over != nil { drag.over = nil }
+        lay(target, nil)
+    }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        guard aim(info) != [], let chat = drag.chat, let project = drag.over else { return false }
+        opening?.cancel()
+        library.move(chat, to: project)
+        return true
+    }
+    override func concludeDragOperation(_ info: NSDraggingInfo?) { drag.end() }
+    override func draggingEnded(_ info: NSDraggingInfo) { drag.end() }
+}
+
 struct SidebarView: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var settings: AppSettings
@@ -49,26 +237,25 @@ struct SidebarView: View {
     }
     @ViewBuilder private var places: some View {
         Section {
-            Label(tr("对话"), systemImage: "bubble.left").tag(Place.chat)
             Label(tr("记忆"), systemImage: "bookmark").tag(Place.memory)
             Label(tr("文件"), systemImage: "doc").tag(Place.files)
         }
         Section {
+            // Not a section header: macOS folds a section away when its header is clicked.
+            HStack {
+                Text(tr("项目")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { naming = .newProject(nil) } label: { Image(systemName: "plus").frame(width: 24, height: 20).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless)
+                    .help(tr("新建项目"))
+                    .accessibilityLabel(tr("新建项目"))
+            }
+            .padding(.trailing, -4)
             if library.loaded, library.chats.isEmpty, library.projects.count < 2 {
                 Text(tr("开始对话后，会在这里找到记录。")).font(.callout).foregroundStyle(.secondary)
             } else {
                 ForEach(shown) { ProjectGroup(project: $0, naming: $naming, moving: $moving) }
             }
-        } header: {
-            HStack {
-                Text(tr("项目"))
-                Spacer()
-                Button { naming = .newProject(nil) } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless)
-                    .help(tr("新建项目"))
-                    .accessibilityLabel(tr("新建项目"))
-            }
-            .padding(.trailing, 8)
         }
         if !archived.isEmpty {
             DisclosureGroup(isExpanded: $archiveOpen) {
@@ -117,7 +304,6 @@ private struct ProjectGroup: View {
     @Binding var naming: Naming?
     @Binding var moving: ChatSummary?
     @EnvironmentObject private var library: Library
-    @State private var targeted = false
     @State private var hovering = false
 
     private var open: Binding<Bool> {
@@ -126,44 +312,29 @@ private struct ProjectGroup: View {
     var body: some View {
         let chats = library.chats(in: project)
         DisclosureGroup(isExpanded: open) {
-            if chats.isEmpty {
-                Text(tr("还没有对话，可以把对话拖到这里。")).font(.callout).foregroundStyle(.secondary)
-                    .dropDestination(for: String.self) { ids, _ in drop(ids) }
-            }
-            ForEach(chats) { chat in
-                ChatRow(chat: chat, naming: $naming, moving: $moving)
-                    .tag(Place.conversation(chat.id))
-                    .dropDestination(for: String.self) { ids, _ in drop(ids) }
+            Group {
+                if chats.isEmpty {
+                    Text(tr("还没有对话，可以把对话拖到这里。")).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(RowMark(project: project.id, chat: ""))
+                }
+                ForEach(chats) { chat in
+                    ChatRow(chat: chat, naming: $naming, moving: $moving)
+                        .modifier(RowMark(project: project.id, chat: chat.id))
+                        .tag(Place.conversation(chat.id))
+                }
             }
         } label: {
             HStack(spacing: 6) {
-                Label(library.name(of: project), systemImage: targeted ? "folder.fill" : "folder").lineLimit(1)
+                Label(library.name(of: project), systemImage: "folder").lineLimit(1)
                 Text(String(chats.count)).font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Menu { actions } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .opacity(hovering ? 1 : 0)
-                    .accessibilityLabel(tr("{name}的操作", ["name": library.name(of: project)]))
+                MoreMenu(label: tr("{name}的操作", ["name": library.name(of: project)])) { actions }.opacity(hovering ? 1 : 0)
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .contextMenu { actions }
-            .dropDestination(for: String.self) { ids, _ in drop(ids) } isTargeted: { over in
-                targeted = over
-                // Waiting over a folded project opens it.
-                if over, library.folded.contains(project.id) {
-                    Task {
-                        try? await Task.sleep(nanoseconds: 600_000_000)
-                        if targeted { library.setFolded(project.id, false) }
-                    }
-                }
-            }
+            .modifier(RowMark(project: project.id))
         }
-    }
-    private func drop(_ ids: [String]) -> Bool {
-        guard let id = ids.first, library.chats[id] != nil else { return false }
-        library.move(id, to: project.id)
-        return true
     }
     @ViewBuilder private var actions: some View {
         Button { library.newChat(in: project.id) } label: { Label(tr("在这里新建对话"), systemImage: "square.and.pencil") }
@@ -174,6 +345,8 @@ private struct ProjectGroup: View {
     }
 }
 
+/// A row that takes a dragged chat for its project. All rows of the project light up together,
+/// and its chats step back, so that the project reads as one place.
 private struct ChatRow: View {
     let chat: ChatSummary
     @Binding var naming: Naming?
@@ -193,16 +366,13 @@ private struct ChatRow: View {
             Spacer(minLength: 4)
             ZStack(alignment: .trailing) {
                 Text(dayText(chat.updated)).font(.caption).foregroundStyle(.secondary).opacity(hovering ? 0 : 1)
-                Menu { actions } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .opacity(hovering ? 1 : 0)
-                    .accessibilityLabel(tr("{name}的操作", ["name": library.title(chat)]))
+                MoreMenu(label: tr("{name}的操作", ["name": library.title(chat)])) { actions }.opacity(hovering ? 1 : 0)
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu { actions }
-        .draggable(chat.id) { Label(library.title(chat), systemImage: "bubble.left").padding(8) }
+        .draggable(ChatDrag.shared.lift(chat.id)) { Label(library.title(chat), systemImage: "bubble.left").padding(8) }
     }
     @ViewBuilder private var actions: some View {
         Button { naming = .chat(chat, library.title(chat)) } label: { Label(tr("重命名"), systemImage: "pencil") }

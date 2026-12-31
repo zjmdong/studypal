@@ -20,13 +20,25 @@ struct ChatModel: Codable, Identifiable, Hashable {
     @Published private(set) var models: [ChatModel] = []
     @Published private(set) var saved: JSON = ["model": "", "effort": "none"]
     @Published var panelOpen = false
+    /// The backend found that thinking slows a live session down, and wants it said.
+    @Published private var slowed = false
     private let library: Library, settings: AppSettings
     private var request = 0
 
     init(_ library: Library, _ settings: AppSettings) {
         self.library = library
         self.settings = settings
+        Backend.shared.listen(.thinkingWarning) { [unowned self] data in
+            if library.live, data["conversation_id"].string == library.current.id, effort != "none" { slowed = true }
+        }
     }
+    var showsSlow: Bool { slowed && library.live && effort != "none" }
+    func answerSlow(mute: Bool) {
+        slowed = false
+        if mute { Task { do { try await Backend.shared.muteThinkingWarning(true) } catch { library.say(error) } } }
+    }
+    /// A live session needs a model that can look at the page.
+    func isBlind(_ model: ChatModel) -> Bool { library.live && !model.image }
     static let levels = ["none", "low", "high", "max"]
     static let names = ["low": "低", "high": "高", "max": "最高"]
     static let hints = ["none": "直接回答，最快", "low": "先想一小会儿再回答", "high": "想得更仔细，适合难题", "max": "想得最久，留给特别难的题"]

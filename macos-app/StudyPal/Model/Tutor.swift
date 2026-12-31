@@ -2,9 +2,9 @@ import Foundation
 
 /// Asks questions and follows the answer.
 @MainActor final class Tutor: ObservableObject {
-    @Published private(set) var status = ""
+    @Published var status = ""
     /// True from sending a question until its answer is complete.
-    @Published private(set) var pending = false
+    @Published var pending = false
     /// The reply of the running turn, once it has a first step or a first sentence.
     @Published private(set) var reply: ChatMessage?
     /// True while an answer is read aloud.
@@ -17,11 +17,12 @@ import Foundation
     private let library: Library
     private let settings: AppSettings
     private let backend = Backend.shared
-    private let player = SpeechPlayer()
+    let player = SpeechPlayer()
+    private(set) lazy var study = Study(self, library, settings)
     private var serial = 0
     private var job = 0
     private var channel: UInt64?
-    private var asked = Date()
+    private var asked = Date(), endpoint = 0.0
     private var firstText: Double?
     private var firstAudio = true
 
@@ -34,14 +35,19 @@ import Foundation
         usage = ChatUsage(library)
         draft.isPending = { [unowned self] in pending }
         usage.isPending = { [unowned self] in pending }
-        player.onActivity = { [unowned self] in speaking = $0 }
+        player.onActivity = { [unowned self] in
+            speaking = $0
+            study.speaking($0)
+        }
         library.onLeave = { [unowned self] in
+            study.end()
             cancel()
             status = ""
             draft.clear()
         }
         library.onEnter = { [unowned self] in opened() }
         library.onStorageFull = { [unowned self] in space.refused() }
+        space.isBusy = { [unowned self] in study.live }
         space.onCleaned = { [unowned self] in library.reload { self.reply } }
     }
     func opened() {
@@ -58,20 +64,14 @@ import Foundation
             models.panelOpen = true
             return
         }
+        if study.live { return study.ask(question, files) }
         cancel()
         serial += 1
         let id = serial, chat = library.current
         job = id
-        asked = Date()
+        clock(after: 0)
         draft.clear()
-        if !chat.named, !chat.hasQuestion { chat.title = String(question.prefix(24)) }
-        for file in files { library.files[file.id] = file }
-        let sent = ChatMessage(body: ["role": "user", "text": .string(question), "attachments": .array(files.map {
-            ["id": .string($0.id), "name": .string($0.name), "camera": .bool($0.camera ?? false)]
-        })])
-        pending = true
-        chat.messages.append(sent)
-        library.save()
+        let sent = addQuestion(question, files)
         status = "正在思考"
         let events = backend.openChannel { [weak self] packet in
             guard let self, self.job == id, case .json(let event) = packet else { return }
@@ -87,9 +87,7 @@ import Foundation
             do {
                 try await backend.ask([
                     "id": .int(Int64(id)), "question": .string(question), "conversation_id": .string(chat.id),
-                    "attachments": .array(files.filter { kept.contains($0.id) }.map {
-                        ["name": .string($0.name), "images": .array($0.images.map(JSON.string)), "text": .string($0.text)]
-                    }),
+                    "attachments": .array(files.filter { kept.contains($0.id) }.map(Self.attachment)),
                     "anchor": .string(sent.anchor ?? sent.id), "speak": .bool(settings.preferences.speak), "options": settings.preferences.options(),
                 ], events: events)
             } catch {
@@ -97,13 +95,35 @@ import Foundation
             }
         }
     }
+    static func attachment(_ file: FileData) -> JSON {
+        ["name": .string(file.name), "images": .array(file.images.map(JSON.string)), "text": .string(file.text)]
+    }
+    /// Adds a question to the open chat. A spoken one brings the name of its turn.
+    @discardableResult
+    func addQuestion(_ question: String, _ files: [FileData], anchor: String? = nil) -> ChatMessage {
+        let chat = library.current
+        if !chat.named, !chat.hasQuestion { chat.title = String(question.prefix(24)) }
+        for file in files { library.files[file.id] = file }
+        let message = ChatMessage(id: anchor ?? makeID(), anchor: anchor, body: ["role": "user", "text": .string(question), "attachments": .array(files.map {
+            ["id": .string($0.id), "name": .string($0.name), "camera": .bool($0.camera ?? false)]
+        })])
+        pending = true
+        chat.messages.append(message)
+        library.save()
+        return message
+    }
+    /// The question ended `ms` ago. Times of the reply count from there.
+    func clock(after ms: Double) {
+        endpoint = ms
+        asked = Date(timeIntervalSinceNow: -ms / 1000)
+    }
     /// Sends a worksheet that comes with the app.
     func start(_ example: StudyExample, practice: Bool = false) {
-        guard draft.isEmpty, draft.acceptsFiles, library.current.messages.isEmpty else { return }
+        guard !study.live, draft.isEmpty, draft.acceptsFiles, library.current.messages.isEmpty else { return }
         guard let picture = example.picture else { return library.say("示例题图未能打开，请再试一次。") }
         let chat = library.current.id
         Task {
-            guard await draft.add([.init(picture, name: example.name)]), chat == library.current.id, draft.trimmed.isEmpty else { return }
+            guard await draft.add([.init(picture, name: example.name)]), chat == library.current.id, !study.live, draft.trimmed.isEmpty else { return }
             if practice { Store.set("lastPractice", example.rawValue) }
             draft.text = example.question
             send()
@@ -115,7 +135,8 @@ import Foundation
     /// Added with its first step or its first sentence.
     private func message() -> ChatMessage {
         if let reply { return reply }
-        let message = ChatMessage(body: ["role": "assistant", "text": "", "timing": [:]])
+        let message = ChatMessage(body: ["role": "assistant", "text": "", "timing": endpoint > 0 ? ["end": .int(Int64(endpoint.rounded()))] : [:]])
+        pending = true
         reply = message
         library.current.messages.append(message)
         return message
@@ -138,6 +159,7 @@ import Foundation
             message.body = body
             library.save()
         case "audio":
+            guard study.isHeard else { return }
             let prefs = settings.preferences
             let delay = player.play(data["data"].string ?? "", emotion: prefs.emotion, rate: prefs.rate, volume: prefs.volume)
             guard firstAudio else { return }
@@ -152,7 +174,7 @@ import Foundation
             usage.finish()
             player.finished { [weak self] in
                 guard let self, !self.pending else { return }
-                self.status = ""
+                if self.study.live { self.study.answered() } else { self.status = "" }
             }
         default: break
         }
@@ -202,7 +224,7 @@ import Foundation
             changed()
         }
     }
-    private func fail(_ message: String) {
+    func fail(_ message: String) {
         player.stop()
         if reply?.steps.isEmpty == false {
             reply?.settleSteps()
@@ -217,10 +239,12 @@ import Foundation
         channel = nil
         firstText = nil
         firstAudio = true
+        endpoint = 0
         reply = nil
         pending = false
     }
-    private func cancel() {
+    /// Drops the running turn. What it has said so far stays.
+    func cancel() {
         if job != 0 { let id = job; Task { try? await backend.cancelAsk(id) } }
         player.stop()
         let cut = reply
@@ -231,9 +255,10 @@ import Foundation
     /// Stops the answer, or reading it aloud.
     func stop() {
         guard pending || speaking else { return }
+        if study.live { study.stopAnswer() }
         cancel()
         usage.finish(stopped: true)
         library.save()
-        status = "已停止回答"
+        status = study.live ? "已停止回答，可以继续提问" : "已停止回答"
     }
 }

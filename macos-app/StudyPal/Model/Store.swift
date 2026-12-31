@@ -7,10 +7,13 @@ enum Store {
     /// Release builds have no such runs, and neither has their backend.
     #if DEBUG
     static let testFolder = ProcessInfo.processInfo.environment["STUDYPAL_TEST_DATA_DIR"]
+    /// An update test names the suite below, which then lives through the restart.
+    static let namedSuite = ProcessInfo.processInfo.environment["STUDYPAL_TEST_SUITE"]
     #else
     static let testFolder: String? = nil
+    static let namedSuite: String? = nil
     #endif
-    static let testSuite = "com.studypal.mac.test.\(ProcessInfo.processInfo.processIdentifier)"
+    static let testSuite = namedSuite ?? "com.studypal.mac.test.\(ProcessInfo.processInfo.processIdentifier)"
     static let defaults = testFolder == nil ? UserDefaults.standard : UserDefaults(suiteName: testSuite)!
 
     static func json(_ key: String) -> JSON {

@@ -5,6 +5,8 @@ struct ChatView: View {
     @ObservedObject var chat: Chat
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var tutor: Tutor
+    @EnvironmentObject private var study: Study
+    @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var usage: ChatUsage
     @EnvironmentObject private var draft: Draft
     @StateObject private var follower = ScrollFollower()
@@ -12,29 +14,66 @@ struct ChatView: View {
 
     var body: some View {
         Group {
-            if chat.messages.isEmpty {
+            if study.live {
+                StudySplit { thread }.toolbarBackground(.hidden, for: .windowToolbar)
+            } else if chat.messages.isEmpty {
                 VStack(spacing: 0) {
                     Spacer(minLength: 12)
                     Welcome().padding(.horizontal, 24)
-                    Composer(dropping: dropping).padding(.top, 26)
+                    Composer(dropping: dropping, glows: true).padding(.top, 26)
                     Suggestions().padding(.top, 18).padding(.horizontal, 24)
                     Spacer(minLength: 12)
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .toolbarBackground(.hidden, for: .windowToolbar)
-            } else {
-                messages.floatingBar { Composer(dropping: dropping).padding(.top, 8).padding(.bottom, 8) }
-            }
+                // The name of the app would only repeat what is below it.
+                .hidesTitle()
+            } else { thread }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: Binding { dropping } set: { dropping = $0 && draft.acceptsFiles }) { drop($0) }
-        .navigationTitle(chat.messages.isEmpty ? "StudyPal" : library.title(chat.summary))
+        .navigationTitle(study.live ? tr("学习对话") : chat.messages.isEmpty ? "StudyPal" : library.title(chat.summary))
         .navigationSubtitle(uiError(tutor.status))
         .environmentObject(follower)
     }
+    private var thread: some View {
+        messages.floatingBar(over: true) {
+            Composer(dropping: dropping).padding(.top, 8).padding(.bottom, 8).background(alignment: .bottom) {
+                // Below the field the messages fade out, so that they do not mix with the usage line.
+                let page = Color(nsColor: .studyBackground)
+                LinearGradient(stops: [.init(color: page.opacity(0), location: 0), .init(color: page, location: 0.35)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 38).allowsHitTesting(false)
+            }
+        }
+    }
+    private var wakeWord: String {
+        let prefs = settings.preferences
+        return prefs.customWake.isEmpty ? Language.isEnglish ? prefs.en : prefs.zh : prefs.customWake
+    }
     private var messages: some View {
+        ScrollViewReader { reader in scroller
+            .onAppear { show(library.target, reader) }
+            .onChange(of: library.target) { show($0, reader) }
+        }
+    }
+    /// Brings one message to the top, and stays there.
+    private func show(_ target: String?, _ reader: ScrollViewProxy) {
+        guard let target, chat.messages.contains(where: { $0.id == target }) else { return }
+        follower.pause()
+        DispatchQueue.main.async {
+            reader.scrollTo(target, anchor: .top)
+            library.target = nil
+        }
+    }
+    private var scroller: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                if chat.messages.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(nsImage: Brand.mark).resizable().scaledToFit().frame(width: 28, height: 28).accessibilityHidden(true)
+                        Text(tr("指着题目说「{wake}」，也可以在下方输入问题。", ["wake": wakeWord])).foregroundStyle(.secondary)
+                    }
+                }
                 ForEach(Array(chat.messages.enumerated()), id: \.element.id) { index, message in
                     MessageView(message: message, chat: chat.id, current: message === tutor.reply)
                     ForEach(usage.rows(after: message, next: index + 1 < chat.messages.count ? chat.messages[index + 1] : nil)) { CompactionRow(compaction: $0) }
@@ -131,12 +170,10 @@ private struct MessageView: View {
                     files
                     if !message.steps.isEmpty { StepsView(message: message, current: current) }
                     if !message.shownText.isEmpty { RichTextView(text: message.shownText).padding(.top, 3) }
-                    Menu {
+                    MoreMenu(label: tr("回复选项")) {
                         Button { timing = true } label: { Label(tr("查看耗时"), systemImage: "clock") }
-                    } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .opacity(current ? 0 : 1)
-                        .help(tr("回复选项")).accessibilityLabel(tr("回复选项"))
+                    }
+                    .opacity(current ? 0 : 1)
                 }
             }
             .sheet(isPresented: $timing) { TimingSheet(timing: message.body["timing"]) }
@@ -169,14 +206,19 @@ private struct TimingSheet: View {
 
 struct Composer: View {
     let dropping: Bool
+    /// Light around the field invites the first question. Later it would only distract.
+    var glows = false
+    @State private var attaching = false
     @EnvironmentObject private var tutor: Tutor
+    @EnvironmentObject private var study: Study
+    @EnvironmentObject private var models: ModelChoice
     @EnvironmentObject private var draft: Draft
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
     var body: some View {
         VStack(spacing: 6) {
+            if models.showsSlow { SlowNote() }
             VStack(alignment: .leading, spacing: 8) {
                 ComposerField(text: $draft.text, placeholder: tr("把你卡住的那一步告诉我…"), send: tutor.send) { sources in Task { await draft.add(sources) } }
                     .fixedSize(horizontal: false, vertical: true)
@@ -186,34 +228,60 @@ struct Composer: View {
                         attach
                         ModelButton()
                         Spacer(minLength: 8)
+                        if study.live {
+                            round("mic", tr("直接提问")) { study.listen() }.disabled(!study.microphone.isOn)
+                        } else {
+                            round("camera", tr("开始学习")) { study.begin() }
+                        }
                         sendButton
                     }
                 }
             }
             .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
-            .opacity(dropping ? 0.15 : 1)
+            .opacity(study.listening ? 0 : dropping ? 0.15 : 1)
+            .disabled(study.listening)
+            .accessibilityHidden(study.listening)
             .overlay {
                 if dropping { Label(tr("松开以添加附件"), systemImage: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(Color.brandBlue) }
+                if study.listening { ListenLayer() }
             }
-            .glass(in: shape)
+            .glass(cornerRadius: 28)
             .background {
-                EdgeLight(radius: 28, quick: tutor.pending, still: reduceMotion || settings.preferences.motion == "reduce").padding(-EdgeLight.reach)
+                if glows { EdgeLight(radius: 28, still: reduceMotion || settings.preferences.motion == "reduce").padding(-EdgeLight.reach) }
             }
             MeterRow().padding(.horizontal, 8)
         }
         .frame(maxWidth: 740)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, study.live ? 12 : 24)
+    }
+    private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
+            .buttonStyle(.plain)
+            .glass(in: Circle(), interactive: true)
+            .help(label).accessibilityLabel(label)
     }
     private var attach: some View {
-        Menu {
-            Button { draft.pick(images: true) } label: { Label(tr("图片"), systemImage: "photo") }
-            Button { draft.pick(images: false) } label: { Label(tr("文件"), systemImage: "doc") }
-        } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        Button { attaching.toggle() } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
+            .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
             .disabled(!draft.acceptsFiles)
             .help(tr("添加图片、PDF 或文本文件"))
             .accessibilityLabel(tr("添加图片或文件"))
+            .popover(isPresented: $attaching, arrowEdge: .top) {
+                VStack(spacing: 2) {
+                    source("图片", "photo", images: true)
+                    source("文件", "doc", images: false)
+                }
+                .padding(8).frame(width: 150)
+                .modifier(Shared())
+            }
+    }
+    private func source(_ name: String, _ symbol: String, images: Bool) -> some View {
+        PanelRow {
+            attaching = false
+            // The file dialog cannot open while the popover is still closing.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { draft.pick(images: images) }
+        } label: { Label { Text(tr(name)) } icon: { Image(systemName: symbol).frame(width: 20) } }
     }
     private var sendButton: some View {
         // While StudyPal answers, or reads aloud with nothing new to send, this button stops it.

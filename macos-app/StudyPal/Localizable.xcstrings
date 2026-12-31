@@ -331,17 +331,6 @@
         }
       }
     },
-    "「{phrase}」已训练，保存设置后生效。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“{phrase}” is trained. Save settings to apply."
-          }
-        }
-      }
-    },
     "一次最多读 {max} 页。": {
       "extractionState": "manual",
       "localizations": {
@@ -760,17 +749,6 @@
         }
       }
     },
-    "保存设置": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save settings"
-          }
-        }
-      }
-    },
     "修改": {
       "extractionState": "manual",
       "localizations": {
@@ -1108,17 +1086,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Delete “{name}”?"
-          }
-        }
-      }
-    },
-    "删除后无法恢复。保存设置后生效。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This can't be undone. It takes effect when you save settings."
           }
         }
       }
@@ -5116,6 +5083,17 @@
         }
       }
     },
+    "清除": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        }
+      }
+    },
     "清空全部 {n} 条记忆？": {
       "extractionState": "manual",
       "localizations": {
@@ -5189,17 +5167,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current"
-          }
-        }
-      }
-    },
-    "现在用了 {size}，这个上限放不下。保存时会列出要清理什么，你确认后才会删。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You’re using {size}, which won’t fit. When you save, you’ll see what would be deleted and can say no."
           }
         }
       }
@@ -5864,17 +5831,6 @@
         }
       }
     },
-    "能调节思考": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Adjustable thinking"
-          }
-        }
-      }
-    },
     "自动曝光": {
       "extractionState": "manual",
       "localizations": {
@@ -6036,17 +5992,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Train a wake word"
-          }
-        }
-      }
-    },
-    "训练数据已清除，保存设置后生效。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Training cleared. Save settings to apply."
           }
         }
       }
@@ -7679,17 +7624,6 @@
         }
       }
     },
-    "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "DeepSeek is the default. Saving settings stores each service’s key in the macOS Keychain."
-          }
-        }
-      }
-    },
     "默认摄像头": {
       "extractionState": "manual",
       "localizations": {
@@ -7796,6 +7730,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings from the earlier version could not be read, so the defaults are used for now. The old data is still there, and StudyPal will try again next time."
+          }
+        }
+      }
+    },
+    "当前对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current chat"
+          }
+        }
+      }
+    },
+    "能思考": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can think"
+          }
+        }
+      }
+    },
+    "有一项设置没有保存：{reason}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One setting was not saved: {reason}"
+          }
+        }
+      }
+    },
+    "删除后无法恢复。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cannot be undone."
+          }
+        }
+      }
+    },
+    "训练数据已清除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Training data cleared."
+          }
+        }
+      }
+    },
+    "「{phrase}」已训练。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“{phrase}” is trained."
+          }
+        }
+      }
+    },
+    "默认使用 DeepSeek。密钥按服务保存在 macOS 钥匙串中。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek is the default. Keys are kept in the macOS Keychain, one per service."
           }
         }
       }

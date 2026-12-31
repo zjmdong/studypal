@@ -5020,6 +5020,7 @@ dependencies = [
  "sherpa-onnx",
  "studypal-harness",
  "studypal-host",
+ "studypal-updater",
  "sysinfo",
  "tempfile",
  "tokenizers",
@@ -5028,6 +5029,27 @@ dependencies = [
  "uuid",
  "webrtc-vad",
  "zip",
+]
+
+[[package]]
+name = "studypal-updater"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "libc",
+ "minisign-verify",
+ "osakit",
+ "reqwest 0.12.28",
+ "semver",
+ "serde",
+ "serde_json",
+ "studypal-host",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]

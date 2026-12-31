@@ -37,6 +37,8 @@ func bytesText(_ n: Double) -> String {
     private var notice = "", told = "ok"
     private var asking = false
     var onCleaned: () -> Void = {}
+    /// A reminder never interrupts a live session.
+    var isBusy: () -> Bool = { false }
 
     init(_ library: Library) {
         self.library = library
@@ -58,8 +60,8 @@ func bytesText(_ n: Double) -> String {
         if let now = Self.states.firstIndex(of: stats.state), let before = Self.states.firstIndex(of: told), now < before { told = stats.state }
         tell()
     }
-    private func tell() {
-        guard !notice.isEmpty, let stats else { return }
+    func tell() {
+        guard !notice.isEmpty, !isBusy(), let stats else { return }
         let news = notice
         notice = ""
         guard news != "ok", news != told else { return }
@@ -84,7 +86,7 @@ func bytesText(_ n: Double) -> String {
         Task {
             await load()
             library.say("空间不够，附件没有存下，文字已经保存。")
-            askToClean(needed: true)
+            if !isBusy() { askToClean(needed: true) }
         }
     }
     func askToClean(needed: Bool? = nil) {

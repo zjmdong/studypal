@@ -1,10 +1,14 @@
-import json,time,http.server
+import array,json,math,sys,time,http.server
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_POST(self):
         n=int(self.headers.get('content-length',0)); body=self.rfile.read(n)
         print(self.path,n,flush=True)
         self.send_response(200)
+        if 'speech' in self.path:
+            # A quiet tone, 24 kHz.
+            b=array.array('h',[int(600*math.sin(i/12)) for i in range(16800)]).tobytes()
+            self.send_header('content-type','audio/pcm');self.send_header('content-length',str(len(b)));self.end_headers();self.wfile.write(b);return
         if 'transcriptions' in self.path:
             b=json.dumps({"text":"这一步怎么来的"}).encode()
             self.send_header('content-type','application/json');self.send_header('content-length',str(len(b)));self.end_headers();self.wfile.write(b);return
@@ -18,4 +22,4 @@ class H(http.server.BaseHTTPRequestHandler):
         for t in [T[i:i+6] for i in range(0,len(T),6)]:
             self.wfile.write(("data: "+json.dumps({"choices":[{"index":0,"delta":{"content":t},"finish_reason":None}]})+"\n\n").encode());self.wfile.flush();time.sleep(.05)
         self.wfile.write(("data: "+json.dumps({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})+"\n\ndata: [DONE]\n\n").encode())
-http.server.ThreadingHTTPServer(('127.0.0.1',18765),H).serve_forever()
+http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()

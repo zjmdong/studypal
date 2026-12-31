@@ -1,0 +1,24 @@
+[package]
+name = "studypal-updater"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri's app updater for the native macOS app: same manifest, signatures and replacement steps"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+futures-util = "0.3"
+libc = "0.2"
+minisign-verify = "0.3"
+osakit = { version = "0.3", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "json", "stream"] }
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = "0.4"
+tauri = { package = "studypal-host", path = "../host" }
+tempfile = "3"
+thiserror = "2"
+url = { version = "2", features = ["serde"] }

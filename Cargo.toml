@@ -12,7 +12,7 @@ default-run = "studypal"
 # dependencies, so its tests run on any machine. Commands run here still build
 # only the app unless they name a package (-p) or pass --workspace.
 [workspace]
-members = [".", "crates/harness", "crates/host", "crates/host-macros", "crates/mac"]
+members = [".", "crates/harness", "crates/host", "crates/host-macros", "crates/mac", "crates/updater"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
@@ -21,10 +21,10 @@ tokio = { version = "1", features = ["test-util"] }
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-image={version="0.25",default-features=false,features=["jpeg","png","webp"]}
+image= {version="0.25",default-features=false,features= ["jpeg", "png", "webp"] }
 sha2="0.11"
-tokenizers={version="0.22.2",default-features=false,features=["fancy-regex"]}
-chrono = {version="0.4",default-features=false,features=["std"]}
+tokenizers= {version="0.22.2",default-features=false,features= ["fancy-regex"] }
+chrono = {version="0.4",default-features=false,features= ["std"] }
 studypal-harness = { path = "crates/harness" }
 rusqlite = "0.43"
 tauri = { version = "2", features = [] }

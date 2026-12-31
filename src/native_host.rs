@@ -1,6 +1,9 @@
 //! Root of the backend library for the native macOS app: the same modules as main.rs,
 //! reached through four C functions instead of a WebView.
 #![allow(dead_code)]
+// The updater here uses the same HTTP client as everything else.
+extern crate reqwest as updater_http;
+
 mod chat;
 mod cloud;
 mod conversations;
@@ -23,6 +26,7 @@ mod test_mode;
 #[cfg(test)]
 mod test_server;
 mod tutor_turn;
+mod updates;
 
 use serde_json::{json, Value};
 use std::{
@@ -49,11 +53,16 @@ fn send(callback: Callback, kind: u32, id: u64, value: &Value) {
 }
 
 /// # Safety
-/// Both strings must be valid, NUL-terminated UTF-8.
+/// The strings must be valid, NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn studypal_start(identifier: *const c_char, callback: Callback) {
+pub unsafe extern "C" fn studypal_start(
+    identifier: *const c_char,
+    version: *const c_char,
+    callback: Callback,
+) {
     let identifier = CStr::from_ptr(identifier).to_string_lossy();
-    let app = AppHandle::new(&identifier, env!("CARGO_PKG_VERSION"), move |m| match m {
+    let version = CStr::from_ptr(version).to_string_lossy();
+    let app = AppHandle::new(&identifier, &version, move |m| match m {
         Message::Event(name, data) => {
             send(callback, EVENT, 0, &json!({"event": name, "payload": data}))
         }
@@ -69,11 +78,25 @@ pub unsafe extern "C" fn studypal_start(identifier: *const c_char, callback: Cal
     app.manage(sensors::enrollment::Recordings::default());
     app.manage(studypal_harness::agent::devlog::DevLog::default());
     app.manage(chat::TextJobs::default());
+    app.manage(updates::Updates::default());
+    app.manage(updater_config());
     diagnostics::init(&app);
     tauri::async_runtime::spawn(conversations::storage::startup(app.clone()));
     tauri::async_runtime::spawn(async move {
         let _ = embedding::sync(&app, false).await;
     });
+}
+
+/// Both apps trust the same key, so its only copy is Tauri's configuration.
+fn updater_config() -> tauri_plugin_updater::Config {
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let config: tauri_plugin_updater::Config =
+        serde_json::from_value(config["plugins"]["updater"].clone()).unwrap();
+    #[cfg(debug_assertions)]
+    if let Ok(pubkey) = std::env::var("STUDYPAL_UPDATE_PUBLIC_KEY") {
+        return tauri_plugin_updater::Config { pubkey };
+    }
+    config
 }
 
 /// Asks for the camera, the microphone and the saved keys, one after another.
@@ -168,7 +191,14 @@ pub unsafe extern "C" fn studypal_invoke(id: u64, name: *const c_char, args: *co
         #[cfg(debug_assertions)]
         developer_panel::developer_demo,
         diagnostics::diag_log,
-        diagnostics::export_diagnostics
+        diagnostics::export_diagnostics,
+        updates::get_update_settings,
+        updates::set_update_settings,
+        updates::skip_update_version,
+        updates::check_update,
+        updates::download_and_install_update,
+        updates::install_verified_update,
+        updates::cancel_update
     ];
     let Some(task) = handler(&name, Call::new(app.clone(), args)) else {
         return send(

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The settings dialog inside the main window. Nothing changes until it is saved.
+/// The settings dialog inside the main window. Changes are saved and applied by themselves.
 struct SettingsView: View {
+    @ObservedObject private var updates = AppModel.shared.updates
     @EnvironmentObject private var draft: SettingsDraft
     @ObservedObject private var space = AppModel.shared.tutor.space
     var body: some View {
@@ -13,6 +14,7 @@ struct SettingsView: View {
             if let cancel = choice.cancel { Button(cancel, role: .cancel) {} }
         } message: { Text($0.detail) }
         .sheet(item: $space.question) { CleanDialog(question: $0).modifier(Shared()) }
+        .sheet(isPresented: Binding { updates.asks } set: { _ in }) { UpdateDialog().modifier(Shared()) }
     }
     private var settings: some View {
         HStack(spacing: 0) {
@@ -37,28 +39,21 @@ struct SettingsView: View {
             .glass(cornerRadius: 20)
             .padding([.leading, .vertical], 12)
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 12) {
                     Text(draft.page?.title ?? "").font(.title3.weight(.semibold))
                     Spacer()
+                    ZStack {
+                        if !draft.note.isEmpty {
+                            Label(draft.note, systemImage: draft.isProblem ? "exclamationmark.circle" : "checkmark").font(.callout)
+                                .foregroundStyle(draft.isProblem ? Color.red : .secondary).lineLimit(2)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.5), value: draft.note)
                     CloseButton(label: tr("关闭设置")) { draft.close() }
                 }
                 .padding(.horizontal, 20).padding(.top, 16)
                 page.frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack(spacing: 8) {
-                    if !draft.note.isEmpty {
-                        Label(draft.note, systemImage: draft.saved ? "checkmark" : "exclamationmark.circle").font(.callout)
-                            .foregroundStyle(draft.saved ? Color.secondary : .red).lineLimit(2)
-                    }
-                    Spacer()
-                    GlassGroup {
-                        HStack(spacing: 8) {
-                            Button(tr("取消")) { draft.close() }.glassButton()
-                            Button(tr("保存设置")) { draft.save() }.keyboardShortcut(.defaultAction).disabled(draft.saving).glassButton(prominent: true)
-                        }
-                    }
-                    .controlSize(.large)
-                }
-                .padding(.horizontal, 20).padding(.bottom, 16).padding(.top, 8)
             }
         }
     }
@@ -133,6 +128,7 @@ private struct GeneralPage: View {
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
+        .onSubmit { draft.save() }
     }
     private func device(_ title: String, _ kind: String, _ choice: Binding<String>, _ usual: String) -> some View {
         let names = draft.devices[kind] ?? []
@@ -198,6 +194,7 @@ private struct VoicePage: View {
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
+        .onSubmit { draft.save() }
     }
 }
 
@@ -226,7 +223,7 @@ private struct ServicePage: View {
                     Button { draft.showKey(reveal: !draft.revealed) } label: { Image(systemName: draft.revealed ? "eye.slash" : "eye") }
                         .buttonStyle(.borderless).help(label).accessibilityLabel(label)
                 }
-            } header: { PageNote(text: "默认使用 DeepSeek。保存设置后，密钥将按服务保存在 macOS 钥匙串中。") } footer: {
+            } header: { PageNote(text: "默认使用 DeepSeek。密钥按服务保存在 macOS 钥匙串中。") } footer: {
                 HStack {
                     Text(draft.apiFeedback).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
@@ -235,6 +232,7 @@ private struct ServicePage: View {
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
+        .onSubmit { draft.save() }
     }
     @ViewBuilder private func model(_ api: ServiceEndpoint) -> some View {
         let binding = Binding { draft.api(draft.service).model } set: { draft.setModel($0) }

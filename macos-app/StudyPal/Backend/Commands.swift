@@ -144,9 +144,20 @@ extension Backend {
     func storagePlan(limit: Int64?) async throws -> JSON { try await call("storage_plan", ["limit": limit]) }
     func cleanStorage(_ token: String) async throws -> JSON { try await call("storage_clean", ["token": token]) }
 
+    // Software updates
+    func setUpdateSettings(automatic: Bool, source: String, skipped: String?) async throws {
+        try await call("set_update_settings", ["settings": JSON.object(["automatic": .bool(automatic), "source": .string(source), "skipped": skipped.map(JSON.string) ?? .null])])
+    }
+    func skipUpdate(_ version: String) async throws { try await call("skip_update_version", ["version": version]) }
+    func checkUpdate(preferred: String?) async throws -> JSON { try await call("check_update", ["preferred": preferred]) }
+    func downloadUpdate(_ version: String) async throws { try await call("download_and_install_update", ["version": version]) }
+    func installUpdate() async throws { try await call("install_verified_update") }
+    func cancelUpdate() async throws { try await call("cancel_update") }
+
     // Developer panel and diagnostics
     func setDeveloperMode(_ enabled: Bool) async throws -> Bool { try await fetch("set_developer_mode", ["enabled": enabled]) }
     func developerTurns() async throws -> [JSON] { try await fetch("developer_turns") }
+    func developerDemo() async throws { try await call("developer_demo") }
     func exportDeveloperTurn(_ turn: String) async throws -> String { try await fetch("export_developer_turn", ["turnId": turn]) }
     func exportDiagnostics(_ settings: String) async throws -> String { try await fetch("export_diagnostics", ["settings": settings]) }
     func log(_ module: String, _ message: String) { Task { try? await call("diag_log", ["module": module, "message": message]) } }

@@ -44,6 +44,8 @@ struct StepsView: View {
 struct StepHead<Meta: View>: View {
     let open: Bool
     var thought = false
+    /// The model is thinking right now.
+    var running = false
     let symbol: String
     let label: String
     @ViewBuilder let meta: () -> Meta
@@ -52,7 +54,7 @@ struct StepHead<Meta: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: thought ? "ellipsis" : symbol).frame(width: 18)
+                Group { if thought { FlowDots(moving: running) } else { Image(systemName: symbol) } }.frame(width: 18)
                 Text(label).lineLimit(1)
                 meta().font(.system(size: 12))
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
@@ -68,6 +70,31 @@ struct StepHead<Meta: View>: View {
     }
 }
 
+/// Three dots that grow from left to right, and swell in turn while the model thinks.
+struct FlowDots: View {
+    let moving: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @EnvironmentObject private var settings: AppSettings
+    private static let dots: [(x: Double, y: Double, radius: Double, rest: Double)] = [(3.6, 14, 2.1, 0.4), (10.8, 12.3, 2.8, 0.65), (19.6, 11, 3.6, 0.85)]
+    var body: some View {
+        let still = !moving || reduceMotion || settings.preferences.motion == "reduce"
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
+            Canvas { page, size in
+                page.scaleBy(x: size.width / 24, y: size.height / 24)
+                for (i, dot) in Self.dots.enumerated() {
+                    let turn = time.date.timeIntervalSinceReferenceDate / 1.5 - Double(i) * 0.2 / 1.5
+                    let swell = still ? 0 : (1 - cos(2 * .pi * turn)) / 2
+                    let radius = dot.radius * (still ? 1 : 0.8 + 0.35 * swell), y = dot.y + (still ? 0 : 2.5 - 5 * swell)
+                    page.opacity = still ? dot.rest : 0.35 + 0.65 * swell
+                    page.fill(Path(ellipseIn: CGRect(x: dot.x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)), with: .foreground)
+                }
+            }
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct StepView: View {
     @ObservedObject var step: Step
     let message: ChatMessage
@@ -79,7 +106,7 @@ private struct StepView: View {
     var body: some View {
         let state = step.state(current: current)
         VStack(alignment: .leading, spacing: 2) {
-            StepHead(open: step.isOpen, thought: step.isThought, symbol: Self.symbols[step.name] ?? "slider.horizontal.3", label: step.label(current: current)) {
+            StepHead(open: step.isOpen, thought: step.isThought, running: step.isThought && state == .run, symbol: Self.symbols[step.name] ?? "slider.horizontal.3", label: step.label(current: current)) {
                 if step.isThought {
                     if state == .run {
                         TimelineView(.periodic(from: step.began, by: 1)) { time in

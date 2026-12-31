@@ -4,6 +4,7 @@ private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVer
 
 struct UpdatePage: View {
     @EnvironmentObject private var draft: SettingsDraft
+    @ObservedObject private var updates = AppModel.shared.updates
     var body: some View {
         Form {
             Section {
@@ -15,11 +16,12 @@ struct UpdatePage: View {
                     Text(verbatim: "Cloudflare").tag("cloudflare")
                 }
             } footer: {
-                HStack {
-                    // The updater itself is still to be connected.
-                    Text(verbatim: Language.isEnglish ? "This preview cannot check for updates yet." : "这个预览版还不能检查更新。").foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    if updates.checking { ProgressView().controlSize(.small) }
+                    Text(updates.resultText).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(tr("检查更新")) {}.disabled(true).glassButton()
+                    Button(tr("检查更新")) { Task { await updates.check(automatic: false, source: draft.values.updateSource) } }
+                        .disabled(updates.checking || updates.phase != .idle).glassButton()
                 }
             }
         }

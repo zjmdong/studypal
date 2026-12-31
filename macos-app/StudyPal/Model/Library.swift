@@ -19,6 +19,10 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     @Published var folded = Set(Store.value("foldedProjects", [String]()))
     @Published var toast: Toast?
     @Published private(set) var loaded = false
+    /// Something to agree to before it happens.
+    @Published var question: SettingsDraft.Choice?
+    /// The message to bring into view.
+    @Published var target: String?
 
     let work = WorkQueue()
     /// Files of messages that are not saved yet, by id.
@@ -27,6 +31,8 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     var onLeave: () -> Void = {}
     var onEnter: () -> Void = {}
     var onStorageFull: () -> Void = {}
+    /// A live session writes into the open conversation.
+    var live = false
     private let backend = Backend.shared
     private var visit = 0
 
@@ -68,8 +74,8 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
     // MARK: Conversations
 
     /// Saves the open conversation: only new messages and the reply that is still growing.
-    func save(live: Bool = false) {
-        let chat = current
+    func save() {
+        let chat = current, live = live
         guard !chat.isGone else { return }
         chat.updated = nowMS()
         chat.collect()
@@ -132,6 +138,18 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
             guard mine == self.visit, self.chats[id] != nil else { return }
             self.show(chat)
         }.report(to: self)
+    }
+    /// Opens a conversation at the first message that `find` accepts.
+    func visit(_ id: String, _ find: @escaping (ChatMessage) -> Bool) {
+        guard let chat = chats[id] else { return say(tr("这个对话已经删除了")) }
+        if let project = owner(of: chat), project.archived {
+            return say(tr("这个对话在已归档的「{name}」里", ["name": project.name]), label: "恢复并打开") {
+                self.archive(project, false) { self.visit(id, find) }
+            }
+        }
+        open(id)
+        let mine = visit
+        work.add { if mine == self.visit, self.current.id == id { self.target = self.current.messages.first(where: find)?.id } }
     }
     private func show(_ chat: Chat) {
         let finished = current
@@ -210,7 +228,7 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
             return nil
         } catch { return error.localizedDescription }
     }
-    func archive(_ project: Project, _ archived: Bool) {
+    func archive(_ project: Project, _ archived: Bool, then done: @escaping () -> Void = {}) {
         Task {
             // An unsaved chat cannot start in an archived project.
             if archived, current.projectID == project.id, chats[current.id] == nil { current.projectID = nil }
@@ -221,6 +239,7 @@ enum Place: Hashable { case chat, memory, files, conversation(String) }
             if archived {
                 say(tr("「{name}」已归档，里面的对话还在", ["name": project.name])) { self.archive(project, false) }
             } else { say(tr("「{name}」已恢复", ["name": project.name])) }
+            done()
         }
     }
 }

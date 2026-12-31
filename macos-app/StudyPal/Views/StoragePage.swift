@@ -36,13 +36,9 @@ struct StoragePage: View {
                     .padding(.vertical, 6)
                 } header: { PageNote(text: "对话里的图片、PDF、文本和学习时拍的画面，都存在这台电脑上。") }
                 Section {
-                    Picker(tr("最多占用"), selection: Binding { limit } set: { draft.limit = $0 }) {
+                    Picker(tr("最多占用"), selection: Binding { limit } set: { draft.setLimit($0) }) {
                         ForEach(DiskSpace.limits, id: \.self) { Text(verbatim: "\(Int($0)) GB").tag($0 * 1e9) }
                         if !DiskSpace.limits.contains(limit / 1e9) { Text(verbatim: bytesText(limit)).tag(limit) }
-                    }
-                    if stats.used > limit {
-                        Label(tr("现在用了 {size}，这个上限放不下。保存时会列出要清理什么，你确认后才会删。", ["size": bytesText(stats.used)]), systemImage: "exclamationmark.circle")
-                            .foregroundStyle(Color(nsColor: .studyPoint))
                     }
                 } footer: {
                     PageNote(text: "用到 90% 会提醒你。满了会请你确认清理：先删学习时拍的画面，再删 7 天没用过的文件。不清理就不能再添加附件，也可以调大上限。对话文字和记忆不会删。")

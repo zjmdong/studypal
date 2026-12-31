@@ -2,19 +2,27 @@ import SwiftUI
 
 struct MainView: View {
     @EnvironmentObject private var library: Library
+    @ObservedObject private var developer = AppModel.shared.developer
     var body: some View {
         NavigationSplitView {
             SidebarView().navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 380)
         } detail: {
             Group {
                 switch library.board {
-                case .memory: LaterView(title: tr("记忆"), symbol: "bookmark")
-                case .files: LaterView(title: tr("文件"), symbol: "doc")
+                case .memory: MemoryBoard()
+                case .files: FileBoard()
                 default: ChatView(chat: library.current).id(library.current.id)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .studyBackground))
+            .toolbar {
+                ToolbarItem {
+                    if developer.enabled {
+                        Button { developer.isOpen = true } label: { Label(tr("开发者面板"), systemImage: "hammer") }.help(tr("开发者面板"))
+                    }
+                }
+            }
         }
         .overlay(alignment: .top) { ToastView() }
         .background(PlainTitlebar())
@@ -33,10 +41,30 @@ private struct PlainTitlebar: NSViewRepresentable {
     func updateNSView(_ view: Probe, context: Context) {}
 }
 
+extension View {
+    /// Hides the title on screen. The window keeps its name for the Window menu and VoiceOver.
+    @ViewBuilder func hidesTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { background(TitleHider()) }
+    }
+}
+private struct TitleHider: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewWillMove(toWindow new: NSWindow?) {
+            window?.titleVisibility = .visible
+            new?.titleVisibility = .hidden
+        }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
 /// Every dialog opens inside the main window.
 struct Dialogs: ViewModifier {
     @ObservedObject private var settings = AppModel.shared.dialog
     @ObservedObject private var space = AppModel.shared.tutor.space
+    @ObservedObject private var library = AppModel.shared.library
+    @ObservedObject private var developer = AppModel.shared.developer
+    @ObservedObject private var updates = AppModel.shared.updates
     @State private var room = CGSize(width: 820, height: 600)
     func body(content: Content) -> some View {
         content
@@ -46,20 +74,12 @@ struct Dialogs: ViewModifier {
             }
             // The settings show it themselves while they are open.
             .sheet(item: Binding { settings.page == nil ? space.question : nil } set: { space.question = $0 }) { CleanDialog(question: $0).modifier(Shared()) }
-    }
-}
-
-/// Stands in for a page that is still to be built.
-struct LaterView: View {
-    let title: String, symbol: String
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 34)).foregroundStyle(.tertiary)
-            Text(title).font(.title2.weight(.semibold))
-            Text(verbatim: Language.isEnglish ? "Not built yet in this preview." : "这个预览版还没有做到这一页。").foregroundStyle(.secondary)
-        }
-        .toolbarBackground(.hidden, for: .windowToolbar)
-        .navigationTitle(title)
+            .sheet(isPresented: Binding { settings.page == nil && !developer.isOpen && updates.asks } set: { _ in }) { UpdateDialog().modifier(Shared()) }
+            .sheet(isPresented: $developer.isOpen) { DeveloperPanel(developer: developer).modifier(Shared()) }
+            .alert(library.question?.title ?? "", isPresented: Binding { library.question != nil } set: { if !$0 { library.question = nil } }, presenting: library.question) { question in
+                Button(question.ok, role: question.danger ? .destructive : nil, action: question.action)
+                if let cancel = question.cancel { Button(cancel, role: .cancel) {} }
+            } message: { Text($0.detail) }
     }
 }
 

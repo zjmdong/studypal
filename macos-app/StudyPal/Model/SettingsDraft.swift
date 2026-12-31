@@ -52,15 +52,15 @@ enum Providers {
     }
 }
 
-/// The settings dialog: a copy of the settings that takes effect when it is saved.
+/// The settings dialog. Every change is checked, saved and applied by itself. What cannot be
+/// saved yet stays in its field, with a note; the setting keeps its last good value.
 @MainActor final class SettingsDraft: ObservableObject {
     /// The page shown, or nil while the dialog is closed.
-    @Published var page: SettingsPage?
+    @Published var page: SettingsPage? { didSet { if let oldValue, page != oldValue { save() } } }
     @Published var values: Preferences {
         didSet {
             guard page != nil, values != oldValue else { return }
-            // What was said about the last save no longer holds.
-            if !note.isEmpty { note = "" }
+            saveSoon(typing: Self.onlyTyped(oldValue, values))
             guard (values.configName, values.preferences) != (oldValue.configName, oldValue.preferences) || values.configs != oldValue.configs else { return }
             updatePrompt()
         }
@@ -69,7 +69,10 @@ enum Providers {
     /// The key field. A saved key shows as dots until it is revealed.
     @Published private(set) var key = ""
     @Published private(set) var revealed = false
+    /// Says that the settings are saved, for a moment, or what is wrong, until it is right.
     @Published private(set) var note = ""
+    @Published private(set) var isProblem = false
+    /// Everything in the dialog is stored.
     @Published private(set) var saved = false
     @Published private(set) var apiFeedback = ""
     @Published private(set) var voiceFeedback = ""
@@ -82,8 +85,7 @@ enum Providers {
     @Published private(set) var cameraModes: [CameraMode] = []
     /// What the model gets, in one piece.
     @Published private(set) var fullPrompt = ""
-    /// The storage limit takes effect when the settings are saved.
-    @Published var limit = 0.0
+    @Published private(set) var limit = 0.0
     @Published private(set) var training: WakeTraining?
     @Published private(set) var trainingNote = ""
     @Published var choice: Choice?
@@ -106,11 +108,23 @@ enum Providers {
                 + (size == Self.usual ? tr("（默认）") : "")
         }
     }
-    /// Keys typed since the dialog opened.
-    private var keys: [Service: String] = [:]
+    /// Keys typed since the dialog opened, and those of them that are stored.
+    private var keys: [Service: String] = [:], storedKeys: [Service: String] = [:]
+    private struct Job { var next: Preferences, keys: [Service: String], problem: String?, ended: Bool }
+    private var queued: Job?, waiting: Task<Void, Never>?, fading: Task<Void, Never>?
+    /// The wake word the person was already asked to train.
+    private var askedWake = ""
     private var request = 0, keyRequest = 0, goRequest = 0, deviceRequest = 0, modeRequest = 0, promptRequest = 0
     private let settings: AppSettings, models: ModelChoice, space: DiskSpace
     private let player = SpeechPlayer()
+    /// The settings before the save, and whether a key was typed.
+    var onSaved: (Preferences, Bool) -> Void = { _, _ in }
+    var onClosed: () -> Void = {}
+    /// The dialog closed with something in it that cannot be saved.
+    var onUnsaved: (String) -> Void = { _ in }
+    /// Lets go of the devices for a training, and gives back the work that takes them again.
+    var pauseStudy: () async throws -> () -> Void = { {} }
+    private var resumeStudy: () -> Void = {}
 
     init(_ settings: AppSettings, _ models: ModelChoice, _ space: DiskSpace) {
         self.settings = settings
@@ -123,6 +137,8 @@ enum Providers {
         values = settings.preferences
         if values.nickname == "本地用户" { values.nickname = "" }
         keys = [:]
+        storedKeys = [:]
+        askedWake = values.customWake
         note = ""
         apiFeedback = ""
         voiceFeedback = ""
@@ -141,7 +157,9 @@ enum Providers {
         }
     }
     func close() {
+        guard page != nil else { return }
         page = nil
+        if isProblem, !note.isEmpty { onUnsaved(note) }
         choice = nil
         endTraining()
         request += 1
@@ -151,8 +169,10 @@ enum Providers {
         modeRequest += 1
         promptRequest += 1
         keys = [:]
+        storedKeys = [:]
         key = ""
         player.stop()
+        onClosed()
     }
 
     // MARK: Devices
@@ -165,7 +185,7 @@ enum Providers {
                 let found: [String: [String]] = try await Backend.shared.devices().decoded()
                 if tag == deviceRequest { devices = found }
             } catch {
-                if tag == deviceRequest { note = tr("未能更新设备列表，重新打开设置可重试。") }
+                if tag == deviceRequest { note = tr("未能更新设备列表，重新打开设置可重试。"); isProblem = false }
             }
         }
     }
@@ -214,7 +234,7 @@ enum Providers {
         let name = values.configName
         // At least one profile stays.
         guard values.configs.count > 1 else { return }
-        choice = Choice(title: tr("删除「{name}」？", ["name": shownName(name)]), detail: tr("删除后无法恢复。保存设置后生效。"), ok: tr("删除"), cancel: tr("取消"), danger: true) { [self] in
+        choice = Choice(title: tr("删除「{name}」？", ["name": shownName(name)]), detail: tr("删除后无法恢复。"), ok: tr("删除"), cancel: tr("取消"), danger: true) { [self] in
             values.configs.removeAll { $0.name == name }
             values.configName = values.configs[0].name
         }
@@ -242,10 +262,10 @@ enum Providers {
         trainingNote = ""
     }
     func askToTrain() {
-        guard !values.wakeProfiles.isEmpty else { return train() }
+        guard !trimmed.wakeProfiles.isEmpty else { return train() }
         choice = Choice(title: tr("重新训练唤醒词？"), detail: tr("这会清除所有已训练的唤醒词数据，恢复默认状态，然后重新开始训练。"), ok: tr("重新训练"), cancel: tr("取消"), danger: true) { [self] in
             values.wakeProfiles = []
-            trainingNote = tr("训练数据已清除，保存设置后生效。")
+            trainingNote = tr("训练数据已清除。")
             train()
         }
     }
@@ -260,15 +280,33 @@ enum Providers {
             let phrase = profile["phrase"].string ?? ""
             values.wakeProfiles.removeAll { $0["phrase"].string?.lowercased() == phrase.lowercased() && $0["microphone"] == profile["microphone"] }
             values.wakeProfiles.append(profile)
-            trainingNote = tr("「{phrase}」已训练，保存设置后生效。", ["phrase": phrase])
+            trainingNote = tr("「{phrase}」已训练。", ["phrase": phrase])
         }
         training.onClose = { [unowned self] in endTraining() }
         self.training = training
-        training.start()
+        Task {
+            do {
+                let resume = try await pauseStudy()
+                guard self.training === training else { return resume() }
+                resumeStudy = resume
+                training.start()
+            } catch {
+                guard self.training === training else { return }
+                endTraining()
+                trainingNote = uiError(error)
+            }
+        }
     }
     func endTraining() {
-        training?.stop()
-        training = nil
+        guard let training else { return }
+        self.training = nil
+        let resume = resumeStudy
+        resumeStudy = {}
+        training.stop()
+        Task {
+            await WakeTraining.idle()
+            resume()
+        }
     }
 
     // MARK: Diagnostics
@@ -306,6 +344,7 @@ enum Providers {
             if service == .tts { setVoice("") }
         }
         keys[service] = nil
+        storedKeys[service] = nil
         request += 1
         player.stop()
         showKey()
@@ -317,6 +356,7 @@ enum Providers {
         if builtIn, !Preferences.isOfficial(url.trimmingCharacters(in: .whitespaces)) { values.apis[service.rawValue]?.provider = "compatible" }
         // A key belongs to its address.
         keys[service] = nil
+        storedKeys[service] = nil
         showKey()
         if provider == "opencode", before != "opencode" { loadGoModels() }
     }
@@ -326,6 +366,7 @@ enum Providers {
         key = text
         keys[service] = text
         keyRequest += 1
+        saveSoon(typing: true)
     }
     /// `reveal` reads the saved key itself; otherwise only dots come back.
     func showKey(reveal: Bool = false) {
@@ -370,7 +411,8 @@ enum Providers {
         }
         return model.isEmpty && api.provider != "deepseek" ? tr("请填写模型名称。") : nil
     }
-    private var trimmed: Preferences {
+    private var trimmed: Preferences { Self.trimmed(values) }
+    private static func trimmed(_ values: Preferences) -> Preferences {
         var next = values
         for (name, api) in next.apis {
             next.apis[name]?.url = api.url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -389,6 +431,7 @@ enum Providers {
     private var typedKeys: [Service: String] { keys.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
 
     func test() {
+        save()
         let service = service
         request += 1
         let tag = request
@@ -408,6 +451,7 @@ enum Providers {
         values.voice = customVoice ? "" : voice
     }
     func preview() {
+        save()
         request += 1
         let tag = request, prefs = trimmed
         player.stop()
@@ -427,74 +471,133 @@ enum Providers {
 
     // MARK: Saving
 
-    func save() {
-        guard !saving else { return }
+    /// Whether the two differ only in what is typed or dragged, which arrives bit by bit.
+    private static func onlyTyped(_ old: Preferences, _ new: Preferences) -> Bool {
+        var old = old
+        (old.nickname, old.preferences, old.customWake, old.voice, old.apis) = (new.nickname, new.preferences, new.customWake, new.voice, new.apis)
+        (old.rate, old.volume) = (new.rate, new.volume)
+        if old.configs.map(\.name) == new.configs.map(\.name) { old.configs = new.configs }
+        return old == new
+    }
+    private func saveSoon(typing: Bool) {
         saved = false
-        note = ""
-        if let empty = values.configs.first(where: { $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            values.configName = empty.name
-            page = .chat
-            note = tr("请填写系统提示词。")
-            return
+        waiting?.cancel()
+        waiting = Task {
+            // Changes made together are saved together.
+            try? await Task.sleep(nanoseconds: typing ? 900_000_000 : 1_000_000)
+            if !Task.isCancelled { save(ended: !typing) }
+        }
+    }
+    /// Saves now. `ended` is false while the person may still be typing.
+    func save(ended: Bool = true) {
+        waiting?.cancel()
+        let old = settings.preferences
+        var next = values, problem: String?
+        for i in next.configs.indices where next.configs[i].prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            next.configs[i].prompt = old.configs.first { $0.name == next.configs[i].name }?.prompt ?? settings.builtin.first?.prompt ?? ""
+            problem = tr("请填写系统提示词。")
         }
         if customVoice, values.voice.trimmingCharacters(in: .whitespaces).isEmpty {
-            page = .voice
-            note = tr("请填写音色 ID。")
-            return
+            next.voice = old.voice
+            problem = problem ?? tr("请填写音色 ID。")
         }
-        func matches(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
-        guard matches(values.zh, "^[\\u4e00-\\u9fff]{1,12}$"), matches(values.en, "^[A-Za-z]+(?: [A-Za-z]+){0,4}$") else {
-            page = .voice
-            note = tr("中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。")
-            return
-        }
+        var typed = typedKeys.filter { $0.value != storedKeys[$0.key] }
         for service in Service.allCases {
-            guard let problem = Self.problem(api(service), typedKey: keys[service]?.isEmpty == false, required: false) else { continue }
-            page = .api
-            self.service = service
-            apiFeedback = problem
+            guard let wrong = Self.problem(api(service), typedKey: keys[service]?.isEmpty == false, required: false) else { continue }
+            next.apis[service.rawValue] = old.apis[service.rawValue]
+            // A voice belongs to its service.
+            if service == .tts { next.voice = old.voice }
+            typed[service] = nil
+            problem = problem ?? wrong
+        }
+        next = Self.trimmed(next)
+        if !saving, typed.isEmpty, next == old {
+            saved = problem == nil
+            if let problem { say(problem, wrong: true) } else {
+                if isProblem { note = "" }
+                if ended { offerTraining() }
+            }
             return
         }
-        let next = trimmed, typed = typedKeys
+        // An earlier one that has not started yet is part of this one, except for its keys.
+        queued = Job(next: next, keys: (queued?.keys ?? [:]).merging(typed) { $1 }, problem: problem, ended: ended)
+        if let problem { say(problem, wrong: true) }
+        guard !saving else { return }
         saving = true
         Task {
-            defer { saving = false }
+            while let job = queued {
+                queued = nil
+                await store(job)
+            }
+            saving = false
+        }
+    }
+    private func store(_ job: Job) async {
+        let before = settings.preferences
+        var next = job.next, problem = job.problem
+        if (next.zh, next.en, next.customWake) != (before.zh, before.en, before.customWake) {
+            do { try await Backend.shared.validateWakeWords(zh: next.zh, en: next.en, custom: next.customWake) } catch {
+                (next.zh, next.en, next.customWake, next.wakeProfiles) = (before.zh, before.en, before.customWake, before.wakeProfiles)
+                problem = uiError(error)
+            }
+        }
+        var newKeys = false
+        for (service, key) in job.keys {
             do {
-                if limit > 0, !(try await space.setLimit(limit)) { return }
-            } catch {
-                page = page == nil ? nil : .storage
-                note = uiError(error)
-                return
-            }
-            let before = settings.preferences
-            if (next.zh, next.en, next.customWake) != (before.zh, before.en, before.customWake) {
-                do { try await Backend.shared.validateWakeWords(zh: next.zh, en: next.en, custom: next.customWake) } catch {
-                    page = page == nil ? nil : .voice
-                    note = uiError(error)
-                    return
-                }
-            }
-            do {
-                for (service, key) in typed { try await Backend.shared.saveServiceKey(service.rawValue, url: next.apis[service.rawValue]?.url ?? "", key: key) }
-            } catch {
-                note = uiError(error)
-                return
-            }
+                try await Backend.shared.saveServiceKey(service.rawValue, url: next.apis[service.rawValue]?.url ?? "", key: key)
+                if page != nil { storedKeys[service] = key }
+                newKeys = true
+            } catch { problem = uiError(error) }
+        }
+        if newKeys || next != before {
             settings.preferences = next
-            models.load()
+            onSaved(before, newKeys)
+            if newKeys || next.apis != before.apis { models.load() }
+        }
+        guard page != nil else {
             // Closed while it was saving.
-            guard page != nil else { return }
-            values.wakeProfiles = next.wakeProfiles
-            trainingNote = ""
-            keys = [:]
-            showKey()
-            saved = true
-            note = tr("设置已保存")
-            guard !next.customWake.isEmpty, next.customWake != before.customWake, next.trainedWords.isEmpty else { return }
-            choice = Choice(title: tr("要训练新的唤醒词吗？"), detail: tr("训练「{phrase}」后，小派能更可靠地听出你的声音。", ["phrase": next.customWake]), ok: tr("去训练"), cancel: tr("稍后")) { [self] in
-                page = .voice
-                train()
+            if let problem, problem != job.problem { onUnsaved(problem) }
+            return
+        }
+        guard queued == nil else { return }
+        saved = problem == nil
+        if let problem { return say(problem, wrong: true) }
+        say(tr("设置已保存"), wrong: false)
+        if job.ended { offerTraining() }
+    }
+    private func say(_ text: String, wrong: Bool) {
+        note = text
+        isProblem = wrong
+        fading?.cancel()
+        guard !wrong else { return }
+        fading = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled, !isProblem { note = "" }
+        }
+    }
+    private func offerTraining() {
+        let now = settings.preferences
+        guard page != nil, training == nil, now.customWake != askedWake else { return }
+        askedWake = now.customWake
+        guard !now.customWake.isEmpty, now.trainedWords.isEmpty else { return }
+        choice = Choice(title: tr("要训练新的唤醒词吗？"), detail: tr("训练「{phrase}」后，小派能更可靠地听出你的声音。", ["phrase": now.customWake]), ok: tr("去训练"), cancel: tr("稍后")) { [self] in
+            page = .voice
+            train()
+        }
+    }
+    /// Smaller than what is used now asks what to delete first.
+    func setLimit(_ value: Double) {
+        guard value != limit else { return }
+        limit = value
+        Task {
+            do {
+                if try await space.setLimit(value) { say(tr("设置已保存"), wrong: false) } else { limit = space.stats?.limit ?? 0 }
+            } catch {
+                limit = space.stats?.limit ?? 0
+                say(uiError(error), wrong: true)
             }
         }
     }
+    /// Everything that was changed is stored.
+    func idle() async { while saving { try? await Task.sleep(nanoseconds: 20_000_000) } }
 }

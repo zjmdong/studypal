@@ -336,4 +336,32 @@ import XCTest
         XCTAssertFalse(player.active)
         XCTAssertEqual(ended, 1)
     }
+
+    // MARK: Slider
+
+    func testKnobGlidesFromLevelToLevel() {
+        let knob = LevelSlider.Knob()
+        knob.maxValue = 3
+        knob.target = knob
+        knob.action = #selector(LevelSlider.Knob.pointed)
+        var told: [Int] = []
+        knob.changed = { level, _ in told.append(level) }
+        func point(_ at: Double) {
+            knob.doubleValue = at
+            knob.pointed()
+        }
+        point(0.5)
+        XCTAssertEqual(knob.doubleValue, 0, "it stays on its level until the pointer is past the middle")
+        point(1.2)
+        XCTAssertEqual(told, [1])
+        XCTAssertLessThan(knob.doubleValue, 0.1, "it does not jump")
+        var way: [Double] = []
+        for _ in 0..<60 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            way.append(knob.doubleValue)
+        }
+        XCTAssertGreaterThan(way.filter { $0 > 0.1 && $0 < 0.9 }.count, 2, "it can be seen on its way")
+        XCTAssertLessThan(way.max()!, 1.1)
+        XCTAssertEqual(way.last!, 1, "it rests exactly on the level")
+    }
 }

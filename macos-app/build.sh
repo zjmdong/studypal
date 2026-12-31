@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds the native macOS app. Everything it generates goes to one cache folder.
 #   build.sh [debug|release]   build the app and print its path
+#   build.sh package <folder>  release build as a checked disk image in that folder
 #   build.sh test              backend tests for the native host, then the Swift tests
+#   build.sh cargo …           any cargo command with the settings of this build
 #   build.sh clean             delete the cache folder
 # Xcode calls "backend" and "resources" itself while it builds the project.
 set -euo pipefail
@@ -24,7 +26,7 @@ rust() {
   export LIBCLANG_PATH
   # Xcode's own variables confuse the build scripts of some crates.
   unset SDKROOT LIBRARY_PATH CPATH || true
-  cargo "$@" --manifest-path "$root/Cargo.toml"
+  cargo "$1" --manifest-path "$root/Cargo.toml" "${@:2}"
 }
 
 check_native() {
@@ -80,15 +82,39 @@ debug | release)
     -derivedDataPath "$STUDYPAL_BUILD_CACHE/xcode" -destination 'platform=macOS,arch=arm64' -quiet build
   echo "$STUDYPAL_BUILD_CACHE/xcode/Build/Products/$configuration/StudyPal.app"
   ;;
+package)
+  out=$(mkdir -p "${2:?folder for the disk image}" && cd "$2" && pwd)
+  app=$("$0" release | tail -1)
+  version=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
+  dmg=$out/StudyPal_${version}_aarch64.dmg
+  work=$(mktemp -d)
+  trap 'hdiutil detach "$work/mnt" -quiet 2>/dev/null || true; rm -rf "$work"' EXIT
+  mkdir "$work/disk" "$work/mnt"
+  ditto "$app" "$work/disk/StudyPal.app"
+  ln -s /Applications "$work/disk/Applications"
+  mkdir "$work/disk/.background" && cp -X "$root/icons/dmg/background.png" "$work/disk/.background/"
+  hdiutil create -volname StudyPal -srcfolder "$work/disk" -fs HFS+ -format UDRW -ov "$work/rw.dmg" -quiet
+  # The picture behind the icons is found through the usual place of the disk, so it must be mounted there.
+  disk=$(hdiutil attach "$work/rw.dmg" -readwrite -noverify -noautoopen -nobrowse 2>/dev/null | sed -n 's|.*\(/Volumes/.*\)|\1|p')
+  python3 "$root/scripts/macos-dmg-layout.py" "$disk"
+  sync
+  hdiutil detach "$disk" -quiet || { sleep 3; hdiutil detach "$disk" -force -quiet; }
+  hdiutil convert "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" -quiet
+  bash "$root/scripts/macos-dmg-volume-icon.sh" "$dmg" "$root/icons/dmg/volume.icns"
+  (cd "$root" && bash scripts/check-macos-bundle.sh "$dmg" "$version")
+  (cd "$out" && shasum -a 256 "$(basename "$dmg")" >"$dmg.sha256")
+  echo "$dmg"
+  ;;
 test)
   check_native
   rust test --locked -p studypal-mac
   xcodebuild -project "$here/StudyPal.xcodeproj" -scheme StudyPal -configuration Debug \
     -derivedDataPath "$STUDYPAL_BUILD_CACHE/xcode" -destination 'platform=macOS,arch=arm64' -quiet test
   ;;
+cargo) rust "${@:2}" ;;
 clean) rm -rf "$STUDYPAL_BUILD_CACHE" ;;
 *)
-  sed -n '2,7p' "$0"
+  sed -n '2,9p' "$0"
   exit 2
   ;;
 esac

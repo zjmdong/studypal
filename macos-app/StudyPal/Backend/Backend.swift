@@ -24,7 +24,8 @@ struct BackendError: LocalizedError, Equatable {
 
     func start() {
         let identifier = Bundle.main.bundleIdentifier ?? "com.studypal.mac"
-        studypal_start(identifier) { kind, id, bytes, count in
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+        studypal_start(identifier, version) { kind, id, bytes, count in
             let data = bytes.map { Data(bytes: $0, count: count) } ?? Data()
             let packet = kind == 4 ? Packet.bytes(data) : .json((try? JSONDecoder().decode(JSON.self, from: data)) ?? .null)
             DispatchQueue.main.async {
@@ -79,4 +80,6 @@ enum Event: String {
     case compaction
     case thinkingWarning = "thinking_warning"
     case developerTurn = "developer-turn"
+    case updateProgress = "update-progress"
+    case restart
 }

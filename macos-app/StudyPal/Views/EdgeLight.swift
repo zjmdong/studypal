@@ -4,18 +4,17 @@ import SwiftUI
 /// accent from the dot of the StudyPal mark. The system animates it without work in this process.
 struct EdgeLight: NSViewRepresentable {
     let radius: CGFloat
-    var quick = false
     var still = false
     /// How far the light reaches outside the composer.
     static let reach: CGFloat = 30
 
     func makeNSView(context: Context) -> LightView { LightView(radius) }
-    func updateNSView(_ view: LightView, context: Context) { view.set(quick: quick, still: still) }
+    func updateNSView(_ view: LightView, context: Context) { view.set(still: still) }
 
     final class LightView: NSView {
         private let radius: CGFloat
         private let holder = CALayer(), light = CAGradientLayer(), glow = CALayer()
-        private var quick = false, still = false
+        private var still = false
         private var drawn = CGSize.zero
 
         init(_ radius: CGFloat) {
@@ -114,15 +113,7 @@ struct EdgeLight: NSViewRepresentable {
             travel.isRemovedOnCompletion = false
             light.add(travel, forKey: "travel")
         }
-        func set(quick: Bool, still: Bool) {
-            if quick != self.quick {
-                self.quick = quick
-                // Changes pace without a jump.
-                let now = light.convertTime(CACurrentMediaTime(), from: nil)
-                light.speed = quick ? Float(7.4 / 4.9) : 1
-                light.timeOffset = now
-                light.beginTime = holder.convertTime(CACurrentMediaTime(), from: nil)
-            }
+        func set(still: Bool) {
             if still != self.still {
                 self.still = still
                 animate()

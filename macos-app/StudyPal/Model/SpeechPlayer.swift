@@ -10,6 +10,9 @@ import AVFoundation
     /// Changes speed and pitch together, like a tape.
     private let speed = AVAudioUnitVarispeed()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    /// The short tone after a wake word has its own player, so it never cuts into speech.
+    private let bell = AVAudioPlayerNode()
+    private var ringing = 0
     private var ready = false
     private var carry: UInt8?
     private var waiting: [Float] = []
@@ -23,6 +26,8 @@ import AVFoundation
         if !ready {
             engine.attach(voice)
             engine.attach(speed)
+            engine.attach(bell)
+            engine.connect(bell, to: engine.mainMixerNode, format: format)
             engine.connect(voice, to: speed, format: format)
             engine.connect(speed, to: engine.mainMixerNode, format: format)
             // Another output device stops the engine.
@@ -100,17 +105,40 @@ import AVFoundation
         guard scheduled.isEmpty, waiting.isEmpty else { return }
         active = false
         // An idle engine keeps the audio device awake.
-        if engine.isRunning { engine.pause() }
+        rest()
         let done = onDrain
         onDrain = nil
         done?()
+    }
+    private func rest() { if engine.isRunning, ringing == 0 { engine.pause() } }
+    func chime(_ volume: Double) {
+        let count = 24_000 * 12 / 100
+        guard volume > 0, (try? open()) != nil, let tone = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)) else { return }
+        tone.frameLength = AVAudioFrameCount(count)
+        var phase = 0.0
+        for i in 0..<count {
+            let t = Double(i) / 24_000
+            phase += 2 * .pi * 680 * pow(925 / 680, min(1, t / 0.08)) / 24_000
+            let loud = 0.09 * volume / 100
+            let gain = t < 0.012 ? 0.0001 * pow(loud / 0.0001, t / 0.012) : loud * pow(0.0001 / loud, min(1, (t - 0.012) / 0.103))
+            tone.floatChannelData![0][i] = Float(sin(phase) * gain)
+        }
+        ringing += 1
+        bell.scheduleBuffer(tone, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.ringing -= 1
+                if !self.active { self.rest() }
+            }
+        }
+        bell.play()
     }
     func stop(notify: Bool = false) {
         let done = onDrain
         onDrain = nil
         run += 1
         if ready { voice.stop() }
-        if engine.isRunning { engine.pause() }
+        rest()
         scheduled = []
         waiting = []
         carry = nil

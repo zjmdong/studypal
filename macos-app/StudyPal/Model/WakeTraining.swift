@@ -80,6 +80,8 @@ import Foundation
             }
         }
     }
+    /// The microphone is free again.
+    static func idle() async { await worker?.value }
     func stop() {
         revision += 1
         cancelWorker()
