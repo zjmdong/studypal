@@ -46,7 +46,15 @@ static partial class Tour
         // Over the page, where there is no room beside it.
         await Fit(root, 760, 520);
         Window.PaneOpen = true;
+        if (!Motion.Calm)
+        {
+            Window.TourHold(0);
+            await Task.Delay(100);
+            Check(Window.TourShade < 0.01, $"the shade begins clear ({Window.TourShade:0.00})");
+            Window.TourGo();
+        }
         await Task.Delay(500);
+        Check(Math.Abs(Window.TourShade - 0.6) < 0.01, $"and lies over the page ({Window.TourShade:0.00})");
         await Picture("pane-760x520");
         Check(Window.PaneOpen, "the sidebar can lie over the page");
         Library.Board = Board.Memory;

@@ -200,7 +200,7 @@ public sealed partial class MainWindow : Window
         }
         if (floats || shade > 0)
         {
-            Scrim.Visibility = Visibility.Visible;
+            (Scrim.Opacity, Scrim.Visibility) = (shade, Visibility.Visible);
             Move(Scrim, "Opacity", shade, open && floats ? 0.6 : 0);
         }
         moves.Completed += (_, _) =>
@@ -236,6 +236,7 @@ public sealed partial class MainWindow : Window
         sliding.Seek(TimeSpan.FromMilliseconds(at));
     }
     internal void TourGo() => sliding?.Resume();
+    internal double TourShade => Scrim.Visibility == Visibility.Visible ? Scrim.Opacity : 0;
     internal bool TourSliding => sliding is not null || following is not null;
 #endif
     private static double TextLeft(double width) => Library.Board == Board.Chat ? Math.Max(24, (width - ChatView.TextWidth) / 2) : BoardFrame.TextLeft(width);
@@ -250,7 +251,8 @@ public sealed partial class MainWindow : Window
         // Above the middle of the page, not of the window.
         ToastBox.Margin = new(shift + 24, 14, 24, 0);
         SideFrame.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        (Scrim.Opacity, Scrim.Visibility) = (0.6, open && floats ? Visibility.Visible : Visibility.Collapsed);
+        // Without its shade it is clear, or the next movement would begin in the dark.
+        (Scrim.Opacity, Scrim.Visibility) = open && floats ? (0.6, Visibility.Visible) : (0, Visibility.Collapsed);
         Resized(Below.ActualWidth);
     }
 

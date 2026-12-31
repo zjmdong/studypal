@@ -231,6 +231,7 @@ static partial class Tour
                 Window.TourHold(at);
                 await Task.Delay(150);
                 if (at == 0) Check(Math.Abs(Left() - before) < 1.5, $"nothing jumps when the sidebar {name} ({before:0.0}, {Left():0.0})");
+                Check(Window.TourShade == 0, $"the page stays as light as it is ({Window.TourShade:0.00})");
                 before = Left();
                 await Picture($"70-sidebar-{name}-{at}");
             }
