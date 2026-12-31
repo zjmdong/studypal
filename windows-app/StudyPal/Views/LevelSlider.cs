@@ -10,7 +10,8 @@ using static StudyPal.Language;
 
 namespace StudyPal;
 
-/// The system's slider with a few levels, whose knob glides from one to the next.
+/// The system's slider with a few levels, whose knob glides from one to the next. The pointer is handled
+/// here: the slider itself would put the knob under it at once, and pull it back there while it glides.
 sealed partial class LevelSlider : Grid
 {
     private readonly Slider slider;
@@ -36,15 +37,10 @@ sealed partial class LevelSlider : Grid
         slider.ValueChanged += (_, e) =>
         {
             if (own) return;
-            // The slider has gone to the pointer already. Before it is drawn, the knob goes back to its own place.
-            var changed = glide.Point(e.NewValue, last);
-            Show();
-            if (!changed) return;
-            Changed?.Invoke(glide.Level, !tracking);
-            if (!tracking) chosen = glide.Level;
+            // Only a screen reader sets it now.
+            Point(e.NewValue);
             Start();
         };
-        slider.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => tracking = true), true);
         slider.PreviewKeyDown += (_, e) =>
         {
             var step = e.Key switch { VirtualKey.Left or VirtualKey.Down => -1, VirtualKey.Right or VirtualKey.Up => 1, _ => 0 };
@@ -56,13 +52,41 @@ sealed partial class LevelSlider : Grid
             Start();
             Changed?.Invoke(next, true);
         };
-        // The slider takes the pointer, so the end of a drag shows as its loss.
-        slider.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => Release()), true);
-        slider.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => Release()), true);
+        slider.IsHitTestVisible = false;
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        PointerPressed += (_, e) =>
+        {
+            var at = e.GetCurrentPoint(this);
+            if (!slider.IsEnabled || !at.Properties.IsLeftButtonPressed || !CapturePointer(e.Pointer)) return;
+            e.Handled = true;
+            slider.Focus(FocusState.Pointer);
+            Press(at.Position.X);
+        };
+        PointerMoved += (_, e) => { if (tracking) Point(Value(e.GetCurrentPoint(this).Position.X)); };
+        PointerReleased += (_, e) => ReleasePointerCapture(e.Pointer);
+        PointerCaptureLost += (_, _) => Release();
+        PointerEntered += (_, _) => { if (!tracking) Look("PointerOver"); };
+        PointerExited += (_, _) => { if (!tracking) Look("Normal"); };
         Unloaded += (_, _) => Stop();
         Children.Add(slider);
     }
     public bool IsEnabled { set => slider.IsEnabled = value; }
+    private void Look(string state) { if (slider.IsEnabled) VisualStateManager.GoToState(slider, state, true); }
+    /// The knob is 18 wide and stays inside the track.
+    private double Value(double x) => Math.Clamp((x - 9) / Math.Max(1, ActualWidth - 18), 0, 1) * last;
+    private void Press(double x)
+    {
+        tracking = true;
+        Look("Pressed");
+        Point(Value(x));
+    }
+    private void Point(double wanted)
+    {
+        if (!glide.Point(wanted, last)) return;
+        Changed?.Invoke(glide.Level, !tracking);
+        if (!tracking) chosen = glide.Level;
+        Start();
+    }
     /// What a screen reader says about the level.
     public void Describe(string level) => AutomationProperties.SetHelpText(slider, level);
     public void Set(int level)
@@ -75,6 +99,7 @@ sealed partial class LevelSlider : Grid
     {
         if (!tracking) return;
         tracking = false;
+        Look("Normal");
         if (chosen == glide.Level) return;
         chosen = glide.Level;
         Changed?.Invoke(chosen, true);
@@ -113,6 +138,8 @@ sealed partial class LevelSlider : Grid
     }
 #if TOUR
     internal Slider Knob => slider;
-    internal double Shown => glide.Shown;
+    internal void TourPress(double share) => Press(share * ActualWidth);
+    internal void TourMove(double share) => Point(Value(share * ActualWidth));
+    internal void TourRelease() => Release();
 #endif
 }

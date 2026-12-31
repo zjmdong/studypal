@@ -51,7 +51,7 @@ public sealed class LibraryTests
     [TestMethod]
     public void The_sidebar_groups_chats_by_project() => Test(async s =>
     {
-        CollectionAssert.AreEqual(new[] { "memory", "files", "projects", "project home", "chat b", "chat c", "project math", "chat a", "archive" }, Keys(s));
+        CollectionAssert.AreEqual(new[] { "project home", "chat b", "chat c", "project math", "chat a", "archive" }, Keys(s));
         s.Library.SetFolded("math", true);
         CollectionAssert.DoesNotContain(Keys(s), "chat a");
         Assert.AreEqual("""["math"]""", Json.Write(s.Store["foldedProjects"]));
@@ -62,9 +62,9 @@ public sealed class LibraryTests
     [TestMethod]
     public void Search_finds_every_word_and_ignores_accents() => Test(async s =>
     {
-        CollectionAssert.AreEqual(new[] { "found", "chat a" }, Keys(s, "函数 二次"));
-        CollectionAssert.AreEqual(new[] { "found", "chat c" }, Keys(s, "cafe"));
-        CollectionAssert.AreEqual(new[] { "found", "nothing" }, Keys(s, "化学"));
+        CollectionAssert.AreEqual(new[] { "chat a" }, Keys(s, "函数 二次"));
+        CollectionAssert.AreEqual(new[] { "chat c" }, Keys(s, "cafe"));
+        CollectionAssert.AreEqual(new[] { "nothing" }, Keys(s, "化学"));
         await Task.CompletedTask;
     });
 
@@ -242,7 +242,7 @@ public sealed class LibraryTests
             Assert.IsTrue(drag.Aim(rows, At(key)), key);
             Assert.AreEqual((At("project home"), At("chat c")), drag.Area(rows), "every line lights up the same area");
         }
-        foreach (var key in new[] { "project math", "chat a", "memory", "projects", "archive" })
+        foreach (var key in new[] { "project math", "chat a", "archive" })
         {
             Assert.IsFalse(drag.Aim(rows, At(key)), key);
             Assert.IsNull(drag.Area(rows), key);

@@ -48,7 +48,7 @@
                         <ColumnDefinition Width="{x:Bind NameWidth, Mode=OneWay}" MaxWidth="{x:Bind NameLimit, Mode=OneWay}" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{x:Bind Text, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}" FontSize="{x:Bind Size, Mode=OneWay}" FontWeight="{x:Bind Weight, Mode=OneWay}"
+                    <TextBlock Text="{x:Bind Text, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Text, Mode=OneWay}" FontSize="{x:Bind Size, Mode=OneWay}"
                                Foreground="{x:Bind Ink, Mode=OneWay}" TextWrapping="{x:Bind Wrapping, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="1" Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind ShowsCount, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" />
                 </Grid>
@@ -57,10 +57,6 @@
                     <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsMenu, Mode=OneWay}" Width="28" Height="28" Click="OpenMenu"
                             AutomationProperties.Name="{x:Bind MenuText, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind MenuText, Mode=OneWay}">
                         <FontIcon Glyph="&#xE712;" FontSize="16" Foreground="{StaticResource StudyInk}" />
-                    </Button>
-                    <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsAdd, Mode=OneWay}" Width="28" Height="28" Click="AddProject"
-                            AutomationProperties.Name="{x:Bind AddText, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind AddText, Mode=OneWay}">
-                        <FontIcon Glyph="&#xE710;" FontSize="14" Foreground="{StaticResource StudyInk}" />
                     </Button>
                     <Button Style="{StaticResource QuietButton}" Visibility="{x:Bind ShowsRestore, Mode=OneWay}" Height="28" Padding="8,0" Content="{x:Bind RestoreText, Mode=OneWay}"
                             Foreground="{StaticResource StudyBrand}" Click="Restore" />
@@ -73,17 +69,24 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Button x:Name="NewChat" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalContentAlignment="Center" Height="36" Margin="4,0" Padding="10,0" Click="StartChat">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon Glyph="&#xE70F;" FontSize="16" />
-                <TextBlock x:Name="NewChatText" />
-            </StackPanel>
-        </Button>
-        <AutoSuggestBox x:Name="Query" Grid.Row="1" Margin="4,2,4,4" QueryIcon="Find" TextChanged="QueryChanged" />
-        <Grid x:Name="Middle" Grid.Row="2">
+        <AutoSuggestBox x:Name="Query" Margin="4,2,4,4" QueryIcon="Find" TextChanged="QueryChanged" />
+        <ListView x:Name="Places" Grid.Row="1" SelectionMode="Single" SingleSelectionFollowsFocus="False" IsItemClickEnabled="True" ItemTemplate="{StaticResource LineTemplate}"
+                  ItemContainerStyleSelector="{StaticResource LineStyles}" ItemClick="Clicked" SelectionChanged="Selected" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Hidden" />
+        <Grid Grid.Row="2" Height="32" Padding="14,0,14,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Heading" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" AutomationProperties.HeadingLevel="Level2" />
+            <Button x:Name="NewProject" Grid.Column="1" Style="{StaticResource QuietButton}" Width="28" Height="28" Click="AddProject">
+                <FontIcon Glyph="&#xE710;" FontSize="14" Foreground="{StaticResource StudyInk}" />
+            </Button>
+        </Grid>
+        <Grid x:Name="Middle" Grid.Row="3">
             <ListView x:Name="List" SelectionMode="Single" SingleSelectionFollowsFocus="False" IsItemClickEnabled="True" CanDragItems="True" CanReorderItems="False"
                       ItemTemplate="{StaticResource LineTemplate}" ItemContainerStyleSelector="{StaticResource LineStyles}" ItemClick="Clicked" SelectionChanged="Selected"
                       ContextRequested="ContextWanted" KeyDown="KeyPressed" DragItemsStarting="DragStarts" DragItemsCompleted="DragEnds" ScrollViewer.VerticalScrollBarVisibility="Auto" />
@@ -96,7 +99,7 @@
                 </Border>
             </Canvas>
         </Grid>
-        <Button x:Name="Profile" Grid.Row="3" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Height="44" Margin="4,0" Padding="6,0,10,0" Click="OpenSettings">
+        <Button x:Name="Profile" Grid.Row="4" Style="{StaticResource QuietButton}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" Height="44" Margin="4,0" Padding="6,0,10,0" Click="OpenSettings">
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />

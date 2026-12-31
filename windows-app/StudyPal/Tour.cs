@@ -96,6 +96,7 @@ static partial class Tour
         await Task.Delay(300);
         await Picture("03-chat-light");
 
+        await Slide(root);
         var reply = All<RichTextView>(page).Last();
         var copied = reply.SelectAllAndCopy();
         Check(copied.Contains("$[0,3]$") && copied.Contains(@"\frac{-b\pm\sqrt{b^2-4ac}}{2a}") && copied.Contains("let a = 1\nlet b = 2"), "copying gives the source of formulas");
@@ -125,7 +126,7 @@ static partial class Tour
 
         side.TourSearch("数列");
         await Task.Delay(400);
-        Check(side.TourKeys.SequenceEqual(new[] { "found", "chat " + Named("数列求和的错位相减").Id }), "search finds a conversation");
+        Check(side.TourKeys.SequenceEqual(new[] { "chat " + Named("数列求和的错位相减").Id }), "search finds a conversation");
         await Picture("10-search");
         side.TourSearch("");
 
@@ -179,14 +180,47 @@ static partial class Tour
         await Picture("62-settings-smallest");
         App.Dialog.Close();
         await Task.Delay(200);
-        Find<SplitView>(root).IsPaneOpen = false;
-        await Task.Delay(500);
+        Window.PaneOpen = false;
+        await Until(() => !Window.TourSliding, "the sidebar goes");
+        await Task.Delay(200);
         await Picture("19-without-sidebar");
         // The colours of high contrast without touching the system's setting.
         Palette.Apply(false, true);
         await Task.Delay(200);
         Check(Palette.Ink.Color == Palette.Secondary.Color, "high contrast uses the colours of the system");
         Palette.Apply(false, false);
+    }
+
+    /// The sidebar goes and comes. Nothing may jump when the movement begins or ends.
+    private static async Task Slide(FrameworkElement root)
+    {
+        if (Motion.Calm) return;
+        var text = Find<MessageView>(root);
+        double Left() => text.TransformToVisual(root).TransformPoint(new(0, 0)).X;
+        foreach (var open in new[] { false, true })
+        {
+            var (before, name) = (Left(), open ? "comes" : "goes");
+            Window.PaneOpen = open;
+            foreach (var at in new[] { 0, 90, 130, 259 })
+            {
+                Window.TourHold(at);
+                await Task.Delay(150);
+                if (at == 0) Check(Math.Abs(Left() - before) < 1.5, $"nothing jumps when the sidebar {name} ({before:0.0}, {Left():0.0})");
+                before = Left();
+                await Picture($"70-sidebar-{name}-{at}");
+            }
+            Window.TourGo();
+            await Until(() => !Window.TourSliding, "the movement ends");
+            await Task.Delay(100);
+            Check(Math.Abs(Left() - before) < 1.5, $"nothing jumps when it is there ({before:0.0}, {Left():0.0})");
+        }
+        // Turned round on the way.
+        Window.PaneOpen = false;
+        await Task.Delay(120);
+        var middle = Left();
+        Window.PaneOpen = true;
+        Check(Math.Abs(Left() - middle) < 40, $"it can turn round ({middle:0.0}, {Left():0.0})");
+        await Until(() => !Window.TourSliding, "and ends open");
     }
 
     /// Questions to a service on this computer.
@@ -210,13 +244,19 @@ static partial class Tour
         await Fold(choice.Button, "20-thinking");
         var slider = All<LevelSlider>(choice.Opened.Content).First();
         List<double> path = [];
-        slider.Knob.Value = slider.Knob.Maximum;
-        for (var i = 0; i < 40; i++)
+        // Where the knob really is, while the pointer goes slowly from one end to the other.
+        var thumb = All<Microsoft.UI.Xaml.Controls.Primitives.Thumb>(slider).First(part => part.ActualWidth > 0);
+        slider.TourPress(0.02);
+        for (var i = 0; i < 70; i++)
         {
-            path.Add(slider.Shown);
+            slider.TourMove(Math.Min(1, 0.02 + i / 50.0));
+            path.Add(thumb.TransformToVisual(slider).TransformPoint(new(0, 0)).X);
             await Task.Delay(16);
         }
-        Check(path.Distinct().Count() > 6 && path[^1] == slider.Knob.Maximum || Motion.Calm, $"the knob glides ({path.Distinct().Count()} places)");
+        slider.TourRelease();
+        // A spring may pass its level by a hair.
+        var back = path.Zip(path.Skip(1), (one, next) => one - next).Max();
+        Check(path.Distinct().Count() > 12 && back < 2 && slider.Knob.Value == slider.Knob.Maximum || Motion.Calm, $"the knob glides and never jumps back ({path.Distinct().Count()} places, back {back:0.0})");
         await Until(() => tutor.Models.Effort == "max", "the level is chosen");
         var choose = All<Button>(choice.Opened.Content).First(b => b.Flyout is not null);
         await Fold(choose, "21-models");
@@ -461,7 +501,7 @@ static partial class Tour
         var own = "project " + chat.ProjectId;
         side.TourLift(chat.Id);
         Check(!side.TourAim(own), "a chat cannot be dropped on its own project");
-        Check(!side.TourAim("memory") && side.TourLight == 0, "nothing lights up where a chat cannot go");
+        Check(!side.TourAimBelow() && side.TourLight == 0, "nothing lights up where a chat cannot go");
         var lit = true;
         foreach (var key in new[] { "project " + physics.Id, "chat " + Library.ChatsIn(physics).First().Id })
         {

@@ -12,11 +12,11 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 
 namespace StudyPal;
 
-/// New chat, search, and everything that can be opened. The rows come from `Sidebar.Rows`.
+/// Search, and everything that can be opened. The rows come from `Sidebar`.
 public sealed partial class SidebarView : UserControl
 {
     private static Library Library => App.Library;
-    private readonly ObservableCollection<SidebarLine> lines = [];
+    private readonly ObservableCollection<SidebarLine> places = [], lines = [];
     private bool archiveOpen, waiting;
 
     public SidebarView()
@@ -30,15 +30,17 @@ public sealed partial class SidebarView : UserControl
         edge = DispatcherQueue.CreateTimer();
         edge.Interval = TimeSpan.FromMilliseconds(16);
         edge.Tick += (_, _) => ScrollAtEdge();
+        // One by one: only then does the compiler prepare the collections for the list.
+        Places.ItemsSource = places;
         List.ItemsSource = lines;
         Library.Changed += Later;
         App.Settings.Changed += key => { if (key == "nickname") ShowName(); };
     }
     public void Translate()
     {
-        NewChatText.Text = Tr("新对话");
         Query.PlaceholderText = Tr("搜索对话");
-        AutomationProperties.SetName(NewChat, Tr("新对话"));
+        NewProject.Named(Tr("新建项目"));
+        AutomationProperties.SetName(Places, Tr("记忆") + Tr("，") + Tr("文件"));
         AutomationProperties.SetName(Query, Tr("搜索对话"));
         AutomationProperties.SetName(List, Tr("对话"));
         AutomationProperties.SetName(Profile, Tr("设置"));
@@ -68,7 +70,14 @@ public sealed partial class SidebarView : UserControl
     }
     private void Refresh()
     {
-        var rows = Sidebar.Rows(Library, Query.Text, archiveOpen);
+        Heading.Text = Sidebar.Heading(Query.Text);
+        NewProject.Visibility = string.IsNullOrWhiteSpace(Query.Text) ? Visibility.Visible : Visibility.Collapsed;
+        Fill(places, Sidebar.Places());
+        Fill(lines, Sidebar.Rows(Library, Query.Text, archiveOpen));
+        Mark();
+    }
+    private static void Fill(ObservableCollection<SidebarLine> lines, List<SidebarRow> rows)
+    {
         for (var i = 0; i < rows.Count; i++)
         {
             var at = i;
@@ -78,14 +87,16 @@ public sealed partial class SidebarView : UserControl
             lines[i].Show(rows[i]);
         }
         while (lines.Count > rows.Count) lines.RemoveAt(lines.Count - 1);
-        Mark();
     }
-    /// The list marks what the window shows, not what was clicked last.
+    /// The lists mark what the window shows, not what was clicked last.
     private void Mark()
     {
         var key = Library.Board switch { Board.Memory => "memory", Board.Files => "files", _ => "chat " + Library.ShownChat };
-        var line = lines.FirstOrDefault(line => line.Row.Key == key);
-        if (!ReferenceEquals(List.SelectedItem, line)) List.SelectedItem = line;
+        foreach (var (list, all) in new[] { (Places, places), (List, lines) })
+        {
+            var line = all.FirstOrDefault(line => line.Row.Key == key);
+            if (!ReferenceEquals(list.SelectedItem, line)) list.SelectedItem = line;
+        }
     }
     private void Selected(object sender, SelectionChangedEventArgs e) => Mark();
 
@@ -117,7 +128,6 @@ public sealed partial class SidebarView : UserControl
         e.Handled = true;
     }
 
-    private void StartChat(object sender, RoutedEventArgs e) => Library.NewChat();
     private void OpenSettings(object sender, RoutedEventArgs e) => _ = Dialogs.Settings();
     private void AddProject(object sender, RoutedEventArgs e) => _ = Dialogs.NewProject();
     private void QueryChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => Refresh();
@@ -295,6 +305,7 @@ public sealed partial class SidebarView : UserControl
     // The tour drags without a mouse, through the same code.
     internal void TourLift(string chat) => Lift(lines.First(line => line.Row.Chat == chat));
     internal bool TourAim(string key) => Aim(new(60, Middle_(key)));
+    internal bool TourAimBelow() => Aim(new(60, List.ActualHeight - 30));
     internal bool TourDrop(string key) => Release(new(60, Middle_(key)));
     internal void TourLay() => Lay();
     internal string? TourOver => drag?.Over;

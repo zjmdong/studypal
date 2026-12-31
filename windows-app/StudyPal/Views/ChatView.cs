@@ -11,10 +11,11 @@ namespace StudyPal;
 /// The open conversation with the field for the next question, or the greeting while it is empty.
 public sealed partial class ChatView : UserControl
 {
+    public const double TextWidth = 740;
     private static Tutor Tutor => App.Tutor;
     private readonly Chat chat;
     private readonly Grid root = new() { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), AllowDrop = true };
-    private readonly StackPanel thread = new() { Spacing = 24, MaxWidth = 740 };
+    private readonly StackPanel thread = new() { Spacing = 24, MaxWidth = TextWidth };
     private readonly ScrollViewer scroll = new() { Visibility = Visibility.Collapsed };
     private readonly ScrollFollower follower;
     private readonly Composer composer = new();

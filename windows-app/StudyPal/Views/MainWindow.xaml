@@ -11,6 +11,11 @@
         </Grid.RowDefinitions>
 
         <TitleBar x:Name="Bar" IsPaneToggleButtonVisible="True" PaneToggleRequested="TogglePane">
+            <TitleBar.LeftHeader>
+                <Button x:Name="NewChat" Style="{StaticResource QuietButton}" Width="40" Height="32" Click="StartChat">
+                    <FontIcon Glyph="&#xE70F;" FontSize="16" />
+                </Button>
+            </TitleBar.LeftHeader>
             <TitleBar.RightHeader>
                 <Button x:Name="More" Style="{StaticResource QuietButton}" Width="40" Height="32">
                     <FontIcon Glyph="&#xE712;" FontSize="16" />
@@ -18,28 +23,49 @@
             </TitleBar.RightHeader>
         </TitleBar>
 
-        <SplitView x:Name="Split" Grid.Row="1" DisplayMode="Inline" IsPaneOpen="True" OpenPaneLength="290" PaneBackground="Transparent">
-            <SplitView.Pane>
-                <local:SidebarView x:Name="Side" />
-            </SplitView.Pane>
-            <Grid>
-                <Border x:Name="Page" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+        <!-- The title begins above the page and moves with it. The bar below it still takes the pointer. -->
+        <Grid x:Name="Heading" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Center" ColumnSpacing="8">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="HeadingShift" />
+            </Grid.RenderTransform>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="HeadingText" FontSize="13" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" AutomationProperties.HeadingLevel="Level1" />
+            <TextBlock x:Name="HeadingNote" Grid.Column="1" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" />
+        </Grid>
+
+        <Grid x:Name="Below" Grid.Row="1">
+            <local:SidebarView x:Name="Side" Width="290" HorizontalAlignment="Left">
+                <local:SidebarView.RenderTransform>
+                    <TranslateTransform x:Name="SideShift" />
+                </local:SidebarView.RenderTransform>
+            </local:SidebarView>
+            <Border x:Name="Page" Margin="290,0,0,0" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+                <Border.RenderTransform>
+                    <TranslateTransform x:Name="PageShift" />
+                </Border.RenderTransform>
+                <Grid>
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="InnerShift" />
+                    </Grid.RenderTransform>
                     <ContentControl x:Name="Detail" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
-                </Border>
-                <Border x:Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="24,14,24,0" Padding="18,8,10,8" MinHeight="44"
-                        Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1"
-                        CornerRadius="8" Visibility="Collapsed" Translation="0,0,32" AutomationProperties.LiveSetting="Polite">
-                    <Border.Shadow>
-                        <ThemeShadow />
-                    </Border.Shadow>
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <TextBlock x:Name="ToastText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" Margin="0,0,8,0" />
-                        <Button x:Name="ToastButton" Style="{StaticResource QuietButton}" Foreground="{StaticResource StudyBrand}" Padding="10,5" Click="ToastClicked" />
-                    </StackPanel>
-                </Border>
-            </Grid>
-        </SplitView>
+                    <Border x:Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="24,14,24,0" Padding="18,8,10,8" MinHeight="44"
+                            Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1"
+                            CornerRadius="8" Visibility="Collapsed" Translation="0,0,32" AutomationProperties.LiveSetting="Polite">
+                        <Border.Shadow>
+                            <ThemeShadow />
+                        </Border.Shadow>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock x:Name="ToastText" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" Margin="0,0,8,0" />
+                            <Button x:Name="ToastButton" Style="{StaticResource QuietButton}" Foreground="{StaticResource StudyBrand}" Padding="10,5" Click="ToastClicked" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
         <local:SettingsView Grid.RowSpan="2" />
     </Grid>
 </Window>

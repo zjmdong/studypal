@@ -3,7 +3,7 @@ using static StudyPal.Language;
 
 namespace StudyPal;
 
-public enum RowKind { Memory, Files, Projects, Start, Project, Chat, Note, Archive, Archived, Found, NothingFound }
+public enum RowKind { Memory, Files, Start, Project, Chat, Note, Archive, Archived, NothingFound }
 
 /// One line of the sidebar. `Key` stays the same while the line stands for the same thing.
 public sealed record SidebarRow(RowKind Kind, string Key, string Text, string Detail = "", string? Project = null, string? Chat = null, bool Open = false, bool HasMenu = false, bool Nested = false);
@@ -11,20 +11,21 @@ public sealed record SidebarRow(RowKind Kind, string Key, string Text, string De
 /// The lines of the sidebar, from top to bottom.
 public static class Sidebar
 {
+    /// These stay in their place.
+    public static List<SidebarRow> Places() => [new(RowKind.Memory, "memory", Tr("记忆")), new(RowKind.Files, "files", Tr("文件"))];
+    /// The heading above the lines that scroll.
+    public static string Heading(string query) => Tr(string.IsNullOrWhiteSpace(query) ? "项目" : "找到的对话");
+    /// The lines that scroll: the projects with their chats, or what a search has found.
     public static List<SidebarRow> Rows(Library library, string query, bool archiveOpen)
     {
         List<SidebarRow> rows = [];
         SidebarRow Line(ChatSummary chat, string detail) => new(RowKind.Chat, "chat " + chat.Id, library.Title(chat), detail, library.Owner(chat)?.Id, chat.Id, HasMenu: true);
         if (!string.IsNullOrWhiteSpace(query))
         {
-            rows.Add(new(RowKind.Found, "found", Tr("找到的对话")));
             rows.AddRange(library.Search(query).Select(chat => Line(chat, library.Owner(chat) is { } owner ? library.Name(owner) : "")));
-            if (rows.Count == 1) rows.Add(new(RowKind.NothingFound, "nothing", Tr("没有找到相符的对话。")));
+            if (rows.Count == 0) rows.Add(new(RowKind.NothingFound, "nothing", Tr("没有找到相符的对话。")));
             return rows;
         }
-        rows.Add(new(RowKind.Memory, "memory", Tr("记忆")));
-        rows.Add(new(RowKind.Files, "files", Tr("文件")));
-        rows.Add(new(RowKind.Projects, "projects", Tr("项目")));
         if (library is { Loaded: true, Chats.Count: 0, Projects.Count: < 2 }) rows.Add(new(RowKind.Start, "start", Tr("开始对话后，会在这里找到记录。")));
         else
         {

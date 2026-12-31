@@ -42,18 +42,14 @@ public sealed partial class SidebarLine(SidebarRow row) : INotifyPropertyChanged
     public Visibility ShowsCount => If(Row.Kind is RowKind.Project or RowKind.Archive);
     public Visibility ShowsDay => If(IsChatFound && !Hovered);
     public Visibility ShowsMenu => If(Row.HasMenu && Hovered);
-    public Visibility ShowsAdd => If(Row.Kind == RowKind.Projects);
     public Visibility ShowsRestore => If(Row.Kind == RowKind.Archived);
     public string RestoreText => Tr("恢复");
-    public string AddText => Tr("新建项目");
     public string MenuText => Tr("{name}的操作", ("name", Row.Text));
-    public bool Quiet => Row.Kind is RowKind.Projects or RowKind.Found or RowKind.Start or RowKind.Note or RowKind.NothingFound;
-    public bool Heading => Row.Kind is RowKind.Projects or RowKind.Found;
+    public bool Quiet => Row.Kind is RowKind.Start or RowKind.Note or RowKind.NothingFound;
     public double Size => Quiet ? 12 : 14;
     public double Opacity => Dragged ? 0.35 : 1;
     public TextWrapping Wrapping => Quiet ? TextWrapping.Wrap : TextWrapping.NoWrap;
     public Microsoft.UI.Xaml.Media.Brush Ink => Quiet ? Palette.Secondary : Palette.Ink;
-    public Windows.UI.Text.FontWeight Weight => Heading ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
     /// A number stands right after the name of a project. Other names take the whole line.
     public GridLength NameWidth => Row.Kind is RowKind.Project or RowKind.Archive ? GridLength.Auto : new(1, GridUnitType.Star);
     public double NameLimit => Row.Kind is RowKind.Project or RowKind.Archive ? 150 : double.PositiveInfinity;
@@ -69,7 +65,7 @@ public sealed partial class SidebarLine(SidebarRow row) : INotifyPropertyChanged
     };
 }
 
-/// Headings and notes are no buttons.
+/// Notes are no buttons.
 public sealed partial class LineStyles : StyleSelector
 {
     public Style? Line { get; set; }
