@@ -158,7 +158,7 @@ sealed partial class StepView : UserControl
 {
     private static readonly Dictionary<string, string> Glyphs = new()
     {
-        ["read_pdf"] = "\uE8A5", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = "\uEE01", ["remember"] = "\uEE01", ["forget"] = "\uEE01",
+        ["read_pdf"] = "\uE7C3", ["read_turns"] = "\uE8BD", ["read_aloud"] = "\uE767", ["search_memory"] = "\uEE01", ["remember"] = "\uEE01", ["forget"] = "\uEE01",
     };
     private readonly Step step;
     private readonly ChatMessage message;

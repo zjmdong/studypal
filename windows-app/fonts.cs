@@ -3,7 +3,7 @@
 #:property AllowUnsafeBlocks=true
 #:property PublishAot=false
 #:property Nullable=enable
-// Makes the two fonts of the interface: the icons from icons.txt, and Bricolage Grotesque in the form
+// Makes the two fonts of the interface: the icons named in icons.txt, and Bricolage Grotesque in the form
 // that Windows can use, from the one of the released app. Run it with `dotnet run windows-app/fonts.cs`.
 using System.Buffers.Binary;
 using System.IO;
@@ -15,7 +15,7 @@ using System.Windows.Media;
 
 var here = Folder();
 var assets = Path.Combine(here, "StudyPal", "Assets");
-File.WriteAllBytes(Path.Combine(assets, "StudyPalIcons.ttf"), Icons.Font(File.ReadAllLines(Path.Combine(here, "icons.txt"))));
+File.WriteAllBytes(Path.Combine(assets, "StudyPalIcons.ttf"), Icons.Font(File.ReadAllLines(Path.Combine(here, "icons.txt")), File.ReadAllLines(Path.Combine(here, "..", "icons", "interface-outlines.txt"))));
 File.WriteAllBytes(Path.Combine(assets, "BricolageGrotesque.ttf"), Unpack.Run(File.ReadAllBytes(Path.Combine(here, "..", "frontend", "fonts", "BricolageGrotesque.woff2"))));
 foreach (var name in new[] { "StudyPalIcons.ttf", "BricolageGrotesque.ttf" }) Console.WriteLine($"{name} {new FileInfo(Path.Combine(assets, name)).Length:N0} bytes");
 static string Folder([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
@@ -24,16 +24,20 @@ static string Folder([CallerFilePath] string file = "") => Path.GetDirectoryName
 static class Icons
 {
     private const int Em = 2048;
-    /// The outlines keep some room on their field. In the font they fill it like those of the system.
-    private const double Scale = Em / 24.0 * 1.12;
+    /// The outlines keep some room on their field. In the font they fill it, and none reaches beyond the line.
+    private const double Scale = Em / 24.0 * 1.08;
 
-    public static byte[] Font(string[] lines)
+    /// `lines` has a code and a name in each line, `drawings` a name and an outline to fill.
+    public static byte[] Font(string[] lines, string[] drawings)
     {
+        static IEnumerable<string[]> Read(string[] lines) => lines.Where(line => line.Length > 0 && line[0] != '#').Select(line => line.Split(' ', 2));
+        var outlines = Read(drawings).ToDictionary(parts => parts[0], parts => parts[1]);
         List<(int Code, byte[] Outline, int Points, int Contours, short[] Box)> glyphs = [(0, [], 0, 0, new short[4])];
-        foreach (var line in lines.Where(line => line.Length > 0 && line[0] != '#').OrderBy(line => line, StringComparer.Ordinal))
+        foreach (var parts in Read(lines).OrderBy(parts => parts[0], StringComparer.Ordinal))
         {
-            var parts = line.Split(' ', 3);
-            glyphs.Add(Glyph(Convert.ToInt32(parts[0], 16), parts[1], parts[2]));
+            // On screen a missing icon is only an empty place.
+            if (!outlines.TryGetValue(parts[1], out var outline)) throw new InvalidDataException($"{parts[0]}: there is no icon named {parts[1]}");
+            glyphs.Add(Glyph(Convert.ToInt32(parts[0], 16), outline));
         }
         var (glyf, loca) = (new Data(), new Data());
         foreach (var glyph in glyphs)
@@ -82,12 +86,9 @@ static class Icons
         return Bind(new() { ["OS/2"] = os2, ["cmap"] = cmap, ["glyf"] = glyf, ["head"] = head, ["hhea"] = hhea, ["hmtx"] = hmtx, ["loca"] = loca, ["maxp"] = maxp, ["name"] = name, ["post"] = post });
     }
 
-    private static (int, byte[], int, int, short[]) Glyph(int code, string how, string outline)
+    private static (int, byte[], int, int, short[]) Glyph(int code, string outline)
     {
-        Geometry shape = Geometry.Parse("F1 " + outline);
-        if (how != "fill")
-            shape = shape.GetWidenedPathGeometry(new Pen(Brushes.Black, double.Parse(how, System.Globalization.CultureInfo.InvariantCulture)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round }, 0.002, ToleranceType.Absolute);
-        var flat = shape.GetOutlinedPathGeometry(0.002, ToleranceType.Absolute).GetFlattenedPathGeometry(0.012, ToleranceType.Absolute);
+        var flat = Geometry.Parse("F1 " + outline).GetOutlinedPathGeometry(0.002, ToleranceType.Absolute).GetFlattenedPathGeometry(0.012, ToleranceType.Absolute);
         List<List<(int X, int Y)>> contours = [];
         foreach (var figure in flat.Figures)
         {

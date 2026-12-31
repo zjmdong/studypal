@@ -291,7 +291,7 @@ sealed partial class ModelButton : UserControl
         var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         void Tag(string text, SolidColorBrush ink, string meaning)
         {
-            var words = new TextBlock { Text = text, FontSize = 10, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ink, Margin = new(7, 1, 7, 2) };
+            var words = new TextBlock { Text = text, FontSize = 10, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = ink, Margin = new(7, 1, 7, 2) };
             tags.Children.Add(new Grid { Children = { new Rectangle { Fill = ink, Opacity = 0.14, RadiusX = 8, RadiusY = 8 }, words } }.Named(meaning));
         }
         if (model.Image) Tag("Vision", Palette.Brand, Tr("能看图"));
@@ -309,7 +309,7 @@ sealed partial class ModelButton : UserControl
             var about = About(model);
             if (blind) about.Children.Add(Parts.Text(Tr("看不了图，实时学习时不能用"), 12, Palette.Secondary));
             row.Children.Add(about);
-            if (chosen) row.Children.Add(Parts.Icon("\uE73E", 16, Palette.Brand).At(1));
+            if (chosen) row.Children.Add(Parts.Icon("\uE73E").At(1));
             var line = Parts.Row(row, () =>
             {
                 list?.Hide();

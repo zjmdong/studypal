@@ -17,7 +17,7 @@ static class Parts
     public static Style Style(string name) => (Style)Application.Current.Resources[name];
     public static TextBlock Text(string text, double size = 14, Brush? ink = null, bool strong = false) => new()
     {
-        Text = text, FontSize = size, Foreground = ink ?? Palette.Ink, FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap,
+        Text = text, FontSize = size, Foreground = ink ?? Palette.Ink, FontWeight = strong ? FontWeights.Bold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap,
     };
     /// One line, cut off where the room ends.
     public static TextBlock Line(string text, double size = 14, Brush? ink = null, bool strong = false)

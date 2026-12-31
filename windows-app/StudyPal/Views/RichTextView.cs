@@ -140,7 +140,7 @@ public sealed partial class RichTextView : Grid
             {
                 case "h":
                     var heading = Line(place, size * 0.9);
-                    heading.FontWeight = FontWeights.SemiBold;
+                    heading.FontWeight = FontWeights.Bold;
                     heading.FontSize = block.N <= 2 ? size + 2 : size;
                     Fill(heading, block.R!, heading.FontSize, place.Ink);
                     break;
@@ -261,7 +261,7 @@ public sealed partial class RichTextView : Grid
             Lines(line, run.T ?? "", piece =>
             {
                 var part = new Run { Text = piece };
-                if (run.B) part.FontWeight = FontWeights.SemiBold;
+                if (run.B) part.FontWeight = FontWeights.Bold;
                 if (run.I) part.FontStyle = Windows.UI.Text.FontStyle.Italic;
                 if (run.S) part.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
                 if (run.C) (part.FontFamily, part.FontSize) = (Mono, size - 1.5);
@@ -332,7 +332,7 @@ public sealed partial class RichTextView : Grid
                 var behind = new Canvas();
                 var words = new RichTextBlock { FontSize = size, LineHeight = text.LineHeight, IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, Foreground = place.Ink };
                 var line = new Paragraph { TextAlignment = cell.Align switch { "center" => TextAlignment.Center, "right" => TextAlignment.Right, _ => TextAlignment.Left } };
-                if (cell.Head) line.FontWeight = FontWeights.SemiBold;
+                if (cell.Head) line.FontWeight = FontWeights.Bold;
                 words.Blocks.Add(line);
                 var (before, formulas) = (marked.Count, reacting.Count);
                 Fill(line, cell.R, size, place.Ink);

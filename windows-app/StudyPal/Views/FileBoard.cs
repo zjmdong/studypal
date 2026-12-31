@@ -155,7 +155,7 @@ sealed partial class FileCard : UserControl
     {
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
         menu.Items.Add(Menus.Item(Tr("打开"), "\uE8A7", () => _ = App.Shelf.View(item)));
-        menu.Items.Add(Menus.Item(Tr("跳到对话"), "\uE8BD", () => App.Shelf.Visit(item), enabled: chat is not null));
+        menu.Items.Add(Menus.Item(Tr("跳到对话"), "\uEE09", () => App.Shelf.Visit(item), enabled: chat is not null));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Menus.Item(Tr("删除"), "\uE74D", () => _ = App.Shelf.Remove(item)));
         return menu;
@@ -198,6 +198,7 @@ sealed partial class PhotoPages : UserControl
             {
                 Padding = new(2), CornerRadius = new(14), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Content = new Border { CornerRadius = new(12), Child = look },
             }.Named(Tr("放大 {name}", ("name", name)));
+            foreach (var state in new[] { "", "PointerOver", "Pressed" }) button.Resources["ToggleButtonBackgroundChecked" + state] = Palette.Brand;
             button.Click += (_, _) => Choose(button, id);
             tiles.Children.Add(button);
             Load(look, id);

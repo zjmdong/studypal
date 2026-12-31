@@ -1,58 +1,70 @@
-# The icons of the interface: a code of Segoe Fluent Icons, how it is drawn, and the outline from frontend/icons.js
-# on a field of 24 by 24. A number is the width of the line, "fill" fills the outline.
+# The icons of the interface: a code of Segoe Fluent Icons (from EE01 on our own), and the name of the icon
+# in ../icons/interface-outlines.txt, where every platform takes its outlines from.
 # `dotnet run windows-app/fonts.cs` makes StudyPal/Assets/StudyPalIcons.ttf from them.
-E700 1.65 M3 5h18v14H3zM9 5v14
-E70D 2.4 m5 9 7 7 7-7
-E70E 2.4 m5 15 7-7 7 7
-E70F 1.65 M12 5H5v14h14v-7m-8 1 1-4 7-7 3 3-7 7Z
-E710 1.8 M12 4v16M4 12h16
-E711 1.9 m5 5 14 14M19 5 5 19
-E712 3 M4.5 12h.1M12 12h.1M19.5 12h.1
-E713 1.65 m10 3-.5 2-2 .9-1.8-.7-2 3.4 1.5 1.4-.2 2 .2 2-1.5 1.4 2 3.4 1.8-.7 2 .9.5 2h4l.5-2 2-.9 1.8.7 2-3.4-1.5-1.4.2-2-.2-2 1.5-1.4-2-3.4-1.8.7-2-.9-.5-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z
-E714 1.65 M3 6h12v12H3zM15 10l6-4v12l-6-4
-E718 1.65 M9 3h6l-.6 6 3.6 3.5V15H6v-2.5L9.6 9ZM12 15v6
-E720 1.65 M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0Zm-3 2a6 6 0 0 0 12 0m-6 6v3m-3 0h6
-E721 1.8 M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15.5 15.5 21 21
-E722 1.65 M3 6h12v12H3zM15 10l6-4v12l-6-4
-E72B 2 M15 5l-7 7 7 7
-E72C 1.65 M20 4v5h-5M4 20v-5h5M4.7 9A8 8 0 0 1 19 7.6L20 9M4 15l1 1.4A8 8 0 0 0 19.3 15
-E738 2 M5 12h14
-E73B fill M8.5 5.5h7a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3Z
-E73E 2.1 m4 12 5 5L20 6
-E74A 2 M12 20V5m-6 6 6-6 6 6
-E74D 1.65 M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15
-E767 1.65 M3 9h4l5-4v14l-5-4H3Zm13 0q3 3 0 6m2-9q6 6 0 12
-E76B 2.4 M15 5l-7 7 7 7
-E76C 2.4 m9 5 7 7-7 7
-E7A7 1.8 M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5
-E7B3 1.65 M2 12q10-14 20 0-10 14-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z
-E7B8 1.65 M3 4h18v5H3zM5 9v11h14V9M10 13h4
-E7BA 1.65 M12 3.5 21.5 20h-19ZM12 10v4.5m0 2.6h.01
-E7C3 1.65 M5 2h9l5 5v15H5zM14 2v6h5
-E82D 1.65 M12 6q-4-3-9-1v13q5-2 9 1 4-3 9-1V5q-5-2-9 1Zm0 0v13
-E838 1.65 M11 5H3v14h18v-6M14 4h7v7M21 4l-9 9
-E841 fill M9 3h6l-.6 6 3.6 3.5V15h-5v6h-2v-6H6v-2.5L9.6 9Z
-E894 1.9 m6 6 12 12M18 6 6 18
-E895 1.65 M20 4v5h-5M4 20v-5h5M4.7 9A8 8 0 0 1 19 7.6L20 9M4 15l1 1.4A8 8 0 0 0 19.3 15
-E896 1.65 M12 4v11m-5-4.5 5 5 5-5M4 20h16
-E8A5 1.65 M5 2h9l5 5v15H5zM14 2v6h5
-E8A7 1.65 M11 5H3v14h18v-6M14 4h7v7M21 4l-9 9
-E8AC 1.65 m4 16-1 5 5-1L20 8l-4-4Zm9-9 4 4
-E8B3 1.65 M4 4h16v16H4zM8 12l3 3 5-6
-E8B7 1.65 M3 5h6l2 3h10v11H3Z
-E8BD 1.65 M4 4h16v12H9l-5 5Z
-E8C8 1.65 M8 8h12v12H8zM16 8V4H4v12h4
-E8D7 1.65 M14 4a5 5 0 1 1-1 9l-7 7H3v-4l7-7a5 5 0 0 1 4-5Zm2 3h.01
-E8DE 1.65 M3 5h6l2 3h10v11H3ZM9 13.5h6m-2.5-2.5 2.5 2.5-2.5 2.5
-E8FB 1.9 m4 12 5 5L20 6
-E916 1.65 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 6v6l4 2
-E945 1.65 M4 5h10a4 4 0 0 1 0 8H9a3 3 0 1 0 0 6h10m-3-3 3 3-3 3
-E946 1.65 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6m0-10h.01
-E9E9 1.65 M3 7h8m4 0h6M3 17h3m4 0h11M11 4v6M7 14v6
-EB9F 1.65 M3 4h18v16H3zM3 16l5-5 4 4 4-6 5 6M8 7h.01
-EC7A 1.65 m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16
-ED1A 1.65 M3 3l18 18M2 12q10-14 20 0-10 14-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z
-EDA2 1.65 M3 5h18v6H3zM3 13h18v6H3zM7 8h.1M7 16h.1
-EE01 1.65 M6 3h12v18l-6-4.5L6 21Z
-EE02 1.65 M9 13V4.5a1.5 1.5 0 0 1 3 0V11l1-1 2 .6 1.2-.5 3.2 1.5c.9 .4 1.4 1.4 1.2 2.4l-1 6a2 2 0 0 1-2 1.5h-5a4 4 0 0 1-3.2-1.6l-5-6a1.5 1.5 0 0 1 2.2-2Z
-EE03 1.65 M3 12q9-8 18 0l-2 4-4-1v-3q-3-1-6 0v3l-4 1Z
+E700 panel
+E70D down
+E70E collapse
+E70F new
+E710 plus
+E711 close
+E712 more
+E713 settings
+E714 camera
+E718 pin
+E720 mic
+E721 search
+E722 camera
+E72B back
+E72C retry
+E738 minus
+E73B stop
+E73E check
+E74A up
+E74D trash
+E767 volume
+E76B back
+E76C chevron
+E7A7 restore
+E7B3 eye
+E7B8 archive
+E7BA alert
+E7C3 file
+E82D book
+E838 undo
+E841 pinned
+E894 close
+E895 refresh
+E896 download
+E8A5 note
+E8A7 out
+E8AC pen
+E8B3 select
+E8B7 folder
+E8BD chat
+E8C8 copy
+E8D7 key
+E8DE move
+E8FB check
+E916 time
+E945 path
+E946 info
+E9E9 sliders
+EB9F image
+EC7A tool
+ED1A eye-off
+EDA2 rows
+EE01 bookmark
+EE02 pointing
+EE03 end
+EE04 wave
+EE05 mic-off
+EE06 camera-off
+EE07 volume-off
+EE08 pointing-off
+EE09 turn
+EE0A clear
+EE0B question
+EE0C jump
+EE0D live
+EE0E code
+EE0F rotate

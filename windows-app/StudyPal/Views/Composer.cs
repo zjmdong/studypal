@@ -101,8 +101,8 @@ sealed partial class Composer : UserControl
         inside.Children.Add(strip.At(0, 1));
         inside.Children.Add(row.At(0, 2));
         drop = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
-        drop.Children.Add(Parts.Icon("\uE710", 16, Palette.Brand));
-        drop.Children.Add(Parts.Line(Tr("松开以添加附件"), 16, Palette.Brand, strong: true));
+        drop.Children.Add(Parts.Icon("\uE710"));
+        drop.Children.Add(Parts.Line(Tr("松开以添加附件"), 16, strong: true));
         desk = new() { Content = inside, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch, IsTabStop = false };
         layers = new() { Children = { desk, drop } };
         box = new() { Child = layers, CornerRadius = new(Radius), BorderThickness = new(1), BorderBrush = Palette.Edge, Background = Palette.Field };

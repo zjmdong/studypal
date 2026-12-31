@@ -23,6 +23,12 @@ static class Dialogs
         (dialog.XamlRoot, dialog.RequestedTheme) = (root.XamlRoot, root.RequestedTheme);
         // The brand colour marks the one main action.
         dialog.Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"];
+        if (dialog.Title is string title)
+        {
+            // The dialog sets its title in semibold, which Microsoft YaHei does not have.
+            dialog.Title = Parts.Text(title, 20, strong: true);
+            AutomationProperties.SetName(dialog, title);
+        }
         try { return await dialog.ShowAsync(); }
         finally { current = null; }
     }

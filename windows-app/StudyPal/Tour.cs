@@ -39,9 +39,9 @@ static partial class Tour
         // Also what came before a crash.
         Console.Error.WriteLine(what);
     }
-    private static async Task Until(Func<bool> done, string what)
+    private static async Task Until(Func<bool> done, string what, int seconds = 5)
     {
-        for (var i = 0; i < 100 && !done(); i++) await Task.Delay(50);
+        for (var i = 0; i < seconds * 20 && !done(); i++) await Task.Delay(50);
         Check(done(), what);
     }
     private static T Find<T>(DependencyObject under, Func<T, bool>? wanted = null) where T : DependencyObject =>
@@ -503,7 +503,8 @@ static partial class Tour
     private static async Task Train(SettingsDraft dialog)
     {
         await dialog.Train();
-        await Until(() => dialog.Training?.Step >= 2, "a training hears the word");
+        // The recording plays as fast as a person speaks.
+        await Until(() => dialog.Training?.Step >= 2, "a training hears the word", 12);
         await Task.Delay(200);
         await Picture("56-training");
         var heard = "";

@@ -15,7 +15,7 @@ public sealed partial class SettingsView : UserControl
     private static SettingsDraft Draft => App.Dialog;
     private static readonly (SettingsPage Page, string Name, string Glyph)[] Pages =
     [
-        (SettingsPage.General, "通用", "\uE713"), (SettingsPage.Chat, "对话", "\uE8BD"), (SettingsPage.Voice, "语音和音色", "\uE720"), (SettingsPage.Api, "API 配置", "\uE8D7"),
+        (SettingsPage.General, "通用", "\uE9E9"), (SettingsPage.Chat, "对话", "\uE8BD"), (SettingsPage.Voice, "语音和音色", "\uEE04"), (SettingsPage.Api, "API 配置", "\uE8D7"),
         (SettingsPage.Storage, "存储", "\uEDA2"), (SettingsPage.Updates, "软件更新", "\uE895"), (SettingsPage.About, "关于", "\uE946"),
     ];
     private readonly Border card = new() { CornerRadius = new(20), BorderThickness = new(1), BorderBrush = Palette.Frame, Background = Palette.Sheet, MaxWidth = 860, MaxHeight = 640, Margin = new(24, 52, 24, 24) };
@@ -160,7 +160,7 @@ public sealed partial class SettingsView : UserControl
         var side = new Grid
         {
             RowDefinitions = { new() { Height = GridLength.Auto }, new() }, Background = Palette.Side, Padding = new(6, 20, 4, 8),
-            Children = { new TextBlock { Text = Tr("设置"), FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new(12, 0, 0, 12) }, places.At(0, 1) },
+            Children = { new TextBlock { Text = Tr("设置"), FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Margin = new(12, 0, 0, 12) }, places.At(0, 1) },
         };
         var all = Parts.Columns(0, new(200), Parts.Rest);
         all.Children.Add(side);

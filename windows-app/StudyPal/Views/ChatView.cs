@@ -102,7 +102,7 @@ public sealed partial class ChatView : UserControl
     }
     private void Suggest(string name, string glyph, Action run)
     {
-        var button = new Button { CornerRadius = new(17), Padding = new(16, 6, 16, 7), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Parts.Icon(glyph, 16, Palette.Brand), Parts.Line(Tr(name)) } } }.Named(Tr(name), tip: false);
+        var button = new Button { CornerRadius = new(17), Padding = new(16, 6, 16, 7), Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Parts.Icon(glyph), Parts.Line(Tr(name)) } } }.Named(Tr(name), tip: false);
         button.Click += (_, _) => run();
         suggestions.Children.Add(button);
     }
@@ -277,7 +277,7 @@ public sealed partial class ChatView : UserControl
         Children =
         {
             Pictures.Loop(125),
-            new TextBlock { Text = Tr("今天想一起弄懂什么？"), FontSize = 32, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
+            new TextBlock { Text = Tr("今天想一起弄懂什么？"), FontSize = 32, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
             new TextBlock { Text = Tr("我是小派。直接问我，或打开摄像头，一起看纸上的题。"), FontSize = 15, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
         },
     };

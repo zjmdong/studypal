@@ -98,7 +98,7 @@ sealed partial class BoardFrame : UserControl
         var page = new StackPanel
         {
             Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, Padding = new(0, 48, 0, 48),
-            Children = { new Border { Width = 72, Height = 72, CornerRadius = new(36), Background = Palette.Bubble, Child = Center(Parts.Icon(glyph, 28, Palette.Brand)) }, name, words },
+            Children = { new Border { Width = 72, Height = 72, CornerRadius = new(36), Background = Palette.Tint, Child = Center(Parts.Icon(glyph, 28, Palette.Secondary)) }, name, words },
         };
         if (more is not null) page.Children.Add(more);
         return page;
@@ -115,7 +115,7 @@ sealed partial class BoardFrame : UserControl
         var words = Parts.Text(text);
         words.VerticalAlignment = VerticalAlignment.Center;
         var row = Parts.Columns(12, GridLength.Auto, Parts.Rest, GridLength.Auto);
-        row.Children.Add(Parts.Icon("\uE946", 16, Palette.Point));
+        row.Children.Add(Parts.Icon("\uE946", 16, Palette.Secondary));
         row.Children.Add(words.At(1));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var action in actions) buttons.Children.Add(action);
@@ -134,7 +134,7 @@ sealed partial class BoardFrame : UserControl
         Grid Mark(TextBlock name)
         {
             var row = Parts.Columns(5, GridLength.Auto, Parts.Rest);
-            row.Children.Add(Parts.Icon("\uE8BD", 14, Palette.Brand));
+            row.Children.Add(Parts.Icon("\uEE09", 14, Palette.Secondary));
             row.Children.Add(name.At(1));
             return row;
         }

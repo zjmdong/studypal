@@ -29,7 +29,7 @@ sealed partial class StudyPanel : UserControl
     private readonly HyperlinkButton allow = new() { Padding = new(4, 0, 4, 1), VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid sound = Parts.Columns(8, GridLength.Auto, GridLength.Auto, GridLength.Auto, Parts.Rest);
     private readonly Viewfinder finder = new();
-    private readonly SwitchButton camera = new("\uE714"), voice = new("\uE720"), point = new("\uEE02"), speaker = new("\uE767");
+    private readonly SwitchButton camera = new("\uE714", "\uEE06"), voice = new("\uE720", "\uEE05"), point = new("\uEE02", "\uEE08"), speaker = new("\uE767", "\uEE07");
     private readonly DispatcherQueueTimer clock;
     private bool small;
 
@@ -112,8 +112,7 @@ sealed partial class StudyPanel : UserControl
         var mic = Study.Microphone;
         // In a small window the switch itself says enough while it works.
         sound.Visibility = small && mic.State != SlotState.Failed ? Visibility.Collapsed : Visibility.Visible;
-        sign.Glyph = mic.IsOn ? "\uE720" : "\uE7BA";
-        sign.Visibility = mic.IsOn || mic.State == SlotState.Failed ? Visibility.Visible : Visibility.Collapsed;
+        sign.Glyph = mic.IsOn ? "\uE720" : "\uEE05";
         var words = mic.State switch
         {
             SlotState.On => Tr("麦克风已开启 · {name}", ("name", mic.Text)),
@@ -157,35 +156,26 @@ sealed partial class StudyPanel : UserControl
 #endif
 }
 
-/// A round button that is blue while something is on, and crossed out while it is off.
+/// A round button with a paler, crossed out icon while something is off.
 sealed partial class SwitchButton : UserControl
 {
     private readonly ToggleButton button;
     private readonly FontIcon icon;
-    private readonly Line slash = new() { X1 = 3, Y1 = 3, X2 = 21, Y2 = 21, StrokeThickness = 1.6, Stroke = Palette.Secondary, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+    private readonly string lit, off;
     public event RoutedEventHandler? Click;
 
-    public SwitchButton(string look)
+    public SwitchButton(string lit, string off)
     {
-        icon = Parts.Icon(look, 19);
-        button = new()
-        {
-            Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = new Grid { Width = 24, Height = 24, Children = { icon, slash } },
-        };
-        // The filled blue of the system is for one thing in a window, not for four.
-        foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" })
-        {
-            button.Resources["ToggleButtonBackgroundChecked" + state] = Palette.Halo;
-            button.Resources["ToggleButtonBorderBrushChecked" + state] = Palette.Halo;
-        }
+        (this.lit, this.off) = (lit, off);
+        icon = Parts.Icon(off, 19);
+        button = new() { Width = 38, Height = 38, CornerRadius = new(19), Padding = new(0), Content = icon };
         button.Click += (sender, e) => Click?.Invoke(sender, e);
         Content = button;
     }
     public void Show(bool on, string name, string help)
     {
         button.IsChecked = on;
-        icon.Foreground = on ? Palette.Brand : Palette.Secondary;
-        slash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        (icon.Glyph, icon.Foreground) = on ? (lit, Palette.Ink) : (off, Palette.Secondary);
         button.Named(name, tip: false);
         AutomationProperties.SetHelpText(button, help);
         ToolTipService.SetToolTip(button, help);
@@ -373,7 +363,7 @@ sealed partial class PaperExample : UserControl
         };
         formulas = [Formula("3(", " + 2) = 15"), Formula("3", " + 6 = 15")];
         var head = Parts.Columns(8, Parts.Rest, GridLength.Auto);
-        head.Children.Add(new TextBlock { Text = Tr("数学练习"), Foreground = ink, FontWeight = FontWeights.SemiBold });
+        head.Children.Add(new TextBlock { Text = Tr("数学练习"), Foreground = ink, FontWeight = FontWeights.Bold });
         head.Children.Add(new TextBlock { Text = Tr("代数"), Foreground = gray, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }.At(1));
         mark = new() { Child = formulas[1], Background = Rgb(255, 240, 230), BorderBrush = Rgb(161, 64, 10), BorderThickness = new(3, 0, 0, 0) };
         paper = new()
@@ -544,7 +534,7 @@ sealed partial class SlowNote : UserControl
         row.Children.Add(keep.At(1));
         row.Children.Add(off.At(2));
         var words = Parts.Columns(10, GridLength.Auto, Parts.Rest);
-        words.Children.Add(Parts.Icon("\uE916", 16, Palette.Brand));
+        words.Children.Add(Parts.Icon("\uE916"));
         words.Children.Add(Parts.Text(Tr("开启思考后，实时学习的回答会明显变慢。")).At(1));
         Content = new Border
         {

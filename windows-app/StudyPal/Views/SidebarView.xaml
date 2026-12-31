@@ -42,7 +42,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="12" Width="12" Margin="0,0,8,0" Glyph="{x:Bind Chevron, Mode=OneWay}" Visibility="{x:Bind ShowsChevron, Mode=OneWay}" Foreground="{StaticResource StudySecondary}" />
-                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Grid.Column="1" FontSize="18" Margin="0,0,10,0" Foreground="{StaticResource StudyBrand}" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind ShowsGlyph, Mode=OneWay}" />
+                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Grid.Column="1" FontSize="18" Margin="0,0,10,0" Foreground="{StaticResource StudySecondary}" Glyph="{x:Bind Glyph, Mode=OneWay}" Visibility="{x:Bind ShowsGlyph, Mode=OneWay}" />
                 <Grid Grid.Column="2" ColumnSpacing="8" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="{x:Bind NameWidth, Mode=OneWay}" MaxWidth="{x:Bind NameLimit, Mode=OneWay}" />
@@ -85,7 +85,7 @@
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="Heading" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" AutomationProperties.HeadingLevel="Level2" />
+            <TextBlock x:Name="Heading" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource StudySecondary}" AutomationProperties.HeadingLevel="Level2" />
             <Button x:Name="NewProject" Grid.Column="1" Style="{StaticResource QuietButton}" Width="28" Height="28" Click="AddProject">
                 <FontIcon Glyph="&#xE710;" FontSize="16" Foreground="{StaticResource StudyInk}" />
             </Button>
@@ -111,7 +111,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Border Width="30" Height="30" CornerRadius="15" Background="{StaticResource StudyHalo}">
-                    <TextBlock x:Name="Initial" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource StudyBrand}" />
+                    <TextBlock x:Name="Initial" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource StudyBrand}" />
                 </Border>
                 <TextBlock x:Name="Nickname" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <FontIcon Grid.Column="2" Glyph="&#xE713;" FontSize="18" />

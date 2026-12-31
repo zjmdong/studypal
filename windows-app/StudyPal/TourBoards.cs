@@ -269,7 +269,7 @@ static partial class Tour
             await Picture("115-developer-open");
         }
         await Shut();
-        Check(!developer.Open, "the panel is closed");
+        await Until(() => !developer.Open, "the panel is closed");
         developer.Toggle();
         await Until(() => !developer.Enabled && tools.Visibility == Visibility.Collapsed, "developer mode off");
 

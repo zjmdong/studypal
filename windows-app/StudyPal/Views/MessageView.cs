@@ -153,11 +153,10 @@ sealed partial class FileChip : Button
             inside.Children.Add(new Image { Source = picture, Stretch = Stretch.UniformToFill, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         else
         {
-            var ink = kind == "pdf" ? Palette.Wrong : Palette.Brand;
-            var name = Parts.Text(kind switch { "pdf" => "PDF", "txt" => "TXT", "md" => "MD", "csv" => "CSV", _ => "FILE" }, 10, ink, strong: true);
+            var name = Parts.Text(kind switch { "pdf" => "PDF", "txt" => "TXT", "md" => "MD", "csv" => "CSV", _ => "FILE" }, 10, Palette.Secondary, strong: true);
             name.HorizontalAlignment = HorizontalAlignment.Center;
             inside.Background = Palette.Tint;
-            inside.Children.Add(new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { Parts.Icon("\uE8A5", 22, ink), name } });
+            inside.Children.Add(new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { Parts.Icon("\uE8A5", 22, Palette.Secondary), name } });
         }
         Content = new Border { Child = inside, CornerRadius = new(12), BorderBrush = Palette.Divider, BorderThickness = new(1) };
         this.Named(Tr("查看附件 {name}", ("name", file.Name)));

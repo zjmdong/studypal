@@ -140,6 +140,42 @@ public sealed partial class CoreTests
         Assert.AreEqual("dark", new Store(folder.Path)["theme"].Text());
     }
 
+    // Icons
+
+    /// On screen a missing icon is only an empty place.
+    [TestMethod]
+    public void Every_icon_is_in_the_font()
+    {
+        static IEnumerable<string[]> Lines(string file) => File.ReadLines(file).Where(line => line.Length > 0 && line[0] != '#').Select(line => line.Split(' ', 2));
+        var drawn = Lines(Path.Combine(Here(), "..", "icons", "interface-outlines.txt")).Select(parts => parts[0]).ToHashSet();
+        var named = Lines(Path.Combine(Here(), "icons.txt")).ToDictionary(parts => Convert.ToInt32(parts[0], 16), parts => parts[1]);
+        Assert.AreEqual("", string.Join(" ", named.Values.Where(name => !drawn.Contains(name))));
+        var font = IconsIn(Path.Combine(Here(), "StudyPal", "Assets", "StudyPalIcons.ttf"));
+        Assert.IsTrue(font.SetEquals(named.Keys), "The font is not made from this list. Run fonts.cs.");
+        var used = new[] { "*.cs", "*.xaml" }.SelectMany(kind => Directory.EnumerateFiles(Path.Combine(Here(), "StudyPal"), kind, SearchOption.AllDirectories))
+            .Where(file => !file.Contains(@"\obj\") && !file.Contains(@"\bin\"))
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"(?:\\u|&#x)([Ee][0-9A-Fa-f]{3}|[Ff][0-8][0-9A-Fa-f]{2})").Select(match => Convert.ToInt32(match.Groups[1].Value, 16))).ToHashSet();
+        Assert.IsGreaterThan(40, used.Count);
+        Assert.AreEqual("", string.Join(" ", used.Except(font).Select(code => code.ToString("X4"))));
+    }
+    /// The codes of a font that lead to an outline.
+    private static HashSet<int> IconsIn(string file)
+    {
+        var bytes = File.ReadAllBytes(file);
+        int U16(int at) => bytes[at] << 8 | bytes[at + 1];
+        int U32(int at) => U16(at) << 16 | U16(at + 2);
+        var tables = Enumerable.Range(0, U16(4)).Select(i => 12 + 16 * i).ToDictionary(at => System.Text.Encoding.ASCII.GetString(bytes, at, 4), at => U32(at + 8));
+        var map = tables["cmap"] + U32(tables["cmap"] + 8);
+        var (twice, codes) = (U16(map + 6), new HashSet<int>());
+        for (var at = map + 14; at < map + 14 + twice; at += 2)
+            for (var code = U16(at + twice + 2); code <= U16(at) && code != 0xFFFF; code++)
+            {
+                var place = tables["loca"] + 4 * (code + U16(at + 2 * twice + 2) & 0xFFFF);
+                if (U32(place + 4) > U32(place)) codes.Add(code);
+            }
+        return codes;
+    }
+
     // Language
 
     [TestMethod]

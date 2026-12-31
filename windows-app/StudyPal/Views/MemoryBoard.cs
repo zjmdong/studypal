@@ -175,7 +175,7 @@ sealed partial class MemoryRow : UserControl
         Add("\uE74D", "删除", "delete", () => _ = App.Memories.Remove(note));
         void Add(string glyph, string name, string tag, Action run, bool lit = false)
         {
-            var button = new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 32, Padding = new(0), Tag = tag + " " + note.Id, Content = Parts.Icon(glyph, 16, lit ? Palette.Brand : Palette.Secondary) }.Named(Tr(name));
+            var button = new Button { Style = Parts.Style("QuietButton"), Width = 32, Height = 32, Padding = new(0), Tag = tag + " " + note.Id, Content = Parts.Icon(glyph, 16, lit ? Palette.Ink : Palette.Secondary) }.Named(Tr(name));
             AutomationProperties.SetHelpText(button, note.Text);
             button.Click += (_, _) => run();
             Buttons.Add(button);
@@ -216,7 +216,7 @@ sealed partial class MemoryRow : UserControl
             var menu = new MenuFlyout();
             foreach (var source in sources) menu.Items.Add(Menus.Item(library.Title(source.Chat) + " · " + Sidebar.DayText(source.Chat.Updated), "\uE8BD", () => App.Memories.Visit(source)));
             var words = Tr("来自 {n} 个对话", ("n", sources.Count));
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { Parts.Line(words, 13, Palette.Brand), Parts.Icon("\uE70D", 11, Palette.Brand) } };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { Parts.Line(words, 13, Palette.Brand), Parts.Icon("\uE70D", 11, Palette.Secondary) } };
             var link = new HyperlinkButton { Padding = new(0), MinHeight = 0, Content = row }.Named(words, tip: false);
             link.Click += (_, _) => menu.ShowAt(link);
             facts.Children.Add(link);
