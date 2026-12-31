@@ -82,7 +82,7 @@ function Test-Rust {
     Set-RustEnvironment
     Push-Location -LiteralPath $root
     try {
-        $messages = & cargo test --locked --no-run --message-format=json
+        $messages = & cargo test --locked -p studypal -p studypal-updater --no-run --message-format=json
         if ($LASTEXITCODE -ne 0) { throw 'The backend tests do not build.' }
         foreach ($test in $messages | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable }) {
             # Windows has an onnxruntime.dll of its own. Only one beside the program comes before it.

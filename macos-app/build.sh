@@ -123,7 +123,7 @@ package)
   ;;
 test)
   check_native
-  rust test --locked
+  rust test --locked -p studypal -p studypal-updater
   xcodebuild -project "$here/StudyPal.xcodeproj" -scheme StudyPal -configuration Debug \
     -derivedDataPath "$STUDYPAL_BUILD_CACHE/xcode" -destination 'platform=macOS,arch=arm64' -quiet test
   ;;
