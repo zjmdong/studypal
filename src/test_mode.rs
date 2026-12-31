@@ -1,4 +1,4 @@
-//! Debug builds started by `tests/smoke.mjs` get a throwaway folder in
+//! Debug builds started by the tests and tours of the apps get a throwaway folder in
 //! `STUDYPAL_TEST_DATA_DIR`. While it is set, the app keeps away from the person's own
 //! data: conversations and logs go to that folder, and service keys live in memory only,
 //! so a test neither reads a key saved in the app nor writes one into the system store.
@@ -9,14 +9,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// The smoke test's folder, or None outside a test (always None in release builds).
+/// The test's folder, or None outside a test (always None in release builds).
 pub fn data_dir() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
-    {
-        std::env::var_os("STUDYPAL_TEST_DATA_DIR").map(PathBuf::from)
-    }
-    #[cfg(not(debug_assertions))]
-    {
+    path("STUDYPAL_TEST_DATA_DIR")
+}
+
+/// A path the test passes in the environment: the folder, or a recording that stands in for
+/// the microphone or the camera.
+pub fn path(name: &str) -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        std::env::var_os(name).map(PathBuf::from)
+    } else {
         None
     }
 }

@@ -96,23 +96,23 @@ impl Edit {
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn projects_list(db: State<'_, Database>) -> Cmd<Vec<Value>> {
     db.db().await?.read(list).await
 }
-#[tauri::command]
+#[host::command]
 pub async fn project_create(db: State<'_, Database>, name: String) -> Cmd<String> {
     Edit::Create(name).run(&db).await
 }
-#[tauri::command]
+#[host::command]
 pub async fn project_rename(db: State<'_, Database>, id: String, name: String) -> Cmd<()> {
     Edit::Rename(id, name).run(&db).await.map(drop)
 }
-#[tauri::command]
+#[host::command]
 pub async fn project_archive(db: State<'_, Database>, id: String, archived: bool) -> Cmd<()> {
     Edit::Archive(id, archived).run(&db).await.map(drop)
 }
-#[tauri::command(rename_all = "snake_case")]
+#[host::command(rename_all = "snake_case")]
 pub async fn conversation_move(db: State<'_, Database>, id: String, project_id: String) -> Cmd<()> {
     Edit::Move(id, project_id).run(&db).await.map(drop)
 }

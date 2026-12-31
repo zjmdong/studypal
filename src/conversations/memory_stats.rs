@@ -1,4 +1,4 @@
-//! Only aggregates and projected coordinates cross the WebView boundary.
+//! Only aggregates and projected coordinates reach the interface.
 use super::*;
 use chrono::{Local, NaiveDate, TimeZone};
 use modules::memory::{
@@ -172,7 +172,7 @@ impl Cache {
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn memory_stats(db: State<'_, Database>) -> Cmd<Stats> {
     let db = db.db().await?;
     let index = db.vectors.clone();
@@ -189,7 +189,7 @@ pub struct Points {
     points: Vec<Point>,
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn memory_points(db: State<'_, Database>) -> Cmd<Points> {
     let db = db.db().await?;
     let cache = db.projection.clone();

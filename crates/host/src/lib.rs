@@ -1,5 +1,5 @@
-//! Stands in for Tauri when the backend runs under a native interface. It has the same
-//! names as the part of Tauri the backend uses, so those sources build unchanged.
+//! What the backend asks of the program around it: shared state, folders, commands, and
+//! events for the interface. The names follow Tauri, which hosted the backend before.
 pub use reqwest::Url;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -35,19 +35,9 @@ pub enum Message<'a> {
 }
 type Sink = dyn Fn(Message<'_>) + Send + Sync;
 
-pub struct Version(String);
-impl std::fmt::Display for Version {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-pub struct PackageInfo {
-    pub version: Version,
-}
-
 struct Inner {
     states: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
-    package: PackageInfo,
+    version: String,
     identifier: String,
     sink: Box<Sink>,
 }
@@ -61,15 +51,31 @@ impl AppHandle {
     ) -> Self {
         Self(Arc::new(Inner {
             states: RwLock::default(),
-            package: PackageInfo {
-                version: Version(version.into()),
-            },
+            version: version.into(),
             identifier: identifier.into(),
             sink: Box::new(sink),
         }))
     }
-    pub fn package_info(&self) -> &PackageInfo {
-        &self.0.package
+    pub fn version(&self) -> &str {
+        &self.0.version
+    }
+    pub fn manage<T: Send + Sync + 'static>(&self, value: T) {
+        let mut states = self.0.states.write().unwrap();
+        states.insert(TypeId::of::<T>(), Arc::new(value));
+    }
+    pub fn state<T: Send + Sync + 'static>(&self) -> State<'_, T> {
+        let states = self.0.states.read().unwrap();
+        let value = states.get(&TypeId::of::<T>()).cloned();
+        let value = value.and_then(|v| v.downcast().ok());
+        State(value.expect("state is managed before use"), PhantomData)
+    }
+    pub fn path(&self) -> Paths<'_> {
+        Paths(&self.0.identifier)
+    }
+    pub fn emit<S: Serialize>(&self, event: &str, data: S) -> Result<()> {
+        let data = serde_json::to_value(data).map_err(|e| Error(e.to_string()))?;
+        (self.0.sink)(Message::Event(event, &data));
+        Ok(())
     }
     /// The interface quits as usual and opens the app again.
     pub fn restart(&self) -> ! {
@@ -104,10 +110,6 @@ impl Paths<'_> {
     pub fn app_data_dir(&self) -> Result<PathBuf> {
         Ok(self.home("Library/Application Support")?.join(self.0))
     }
-    /// The same folder on macOS. Only release builds of the shared code ask for it.
-    pub fn app_local_data_dir(&self) -> Result<PathBuf> {
-        self.app_data_dir()
-    }
     pub fn app_log_dir(&self) -> Result<PathBuf> {
         Ok(self.home("Library/Logs")?.join(self.0))
     }
@@ -119,7 +121,6 @@ impl Paths<'_> {
     }
 }
 
-/// The same folders as Tauri.
 #[cfg(windows)]
 impl Paths<'_> {
     fn known(&self, id: &windows_sys::core::GUID) -> Result<PathBuf> {
@@ -153,56 +154,6 @@ impl Paths<'_> {
     }
     pub fn desktop_dir(&self) -> Result<PathBuf> {
         self.known(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)
-    }
-}
-
-pub trait Manager {
-    fn app_handle(&self) -> &AppHandle;
-    fn manage<T: Send + Sync + 'static>(&self, value: T) {
-        let mut states = self.app_handle().0.states.write().unwrap();
-        states.insert(TypeId::of::<T>(), Arc::new(value));
-    }
-    fn state<T: Send + Sync + 'static>(&self) -> State<'_, T> {
-        let states = self.app_handle().0.states.read().unwrap();
-        let value = states.get(&TypeId::of::<T>()).cloned();
-        let value = value.and_then(|v| v.downcast().ok());
-        State(value.expect("state is managed before use"), PhantomData)
-    }
-    fn path(&self) -> Paths<'_> {
-        Paths(&self.app_handle().0.identifier)
-    }
-}
-impl Manager for AppHandle {
-    fn app_handle(&self) -> &AppHandle {
-        self
-    }
-}
-
-pub trait Emitter: Manager {
-    fn emit<S: Serialize + Clone>(&self, event: &str, data: S) -> Result<()> {
-        let data = serde_json::to_value(data).map_err(|e| Error(e.to_string()))?;
-        (self.app_handle().0.sink)(Message::Event(event, &data));
-        Ok(())
-    }
-    fn emit_to<S: Serialize + Clone>(&self, _target: &str, event: &str, data: S) -> Result<()> {
-        self.emit(event, data)
-    }
-}
-impl<T: Manager> Emitter for T {}
-
-/// The one main window. The backend only sends events through it.
-pub struct WebviewWindow(AppHandle);
-impl WebviewWindow {
-    pub fn new(app: AppHandle) -> Self {
-        Self(app)
-    }
-    pub fn label(&self) -> &str {
-        "main"
-    }
-}
-impl Manager for WebviewWindow {
-    fn app_handle(&self) -> &AppHandle {
-        &self.0
     }
 }
 

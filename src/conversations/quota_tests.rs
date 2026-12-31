@@ -178,7 +178,7 @@ async fn repeated_and_mixed_saves_charge_only_new_files_and_keep_existing_refere
     assert!(!db.save(question("chat", "q1", &["a"])).await.unwrap());
     assert_usage(&db, 1, bytes);
 
-    // A delayed frontend change can include both a saved reference and a new upload.
+    // A delayed change of the interface can include both a saved reference and a new upload.
     let mut mixed = question("chat", "q1", &["a", "b"]);
     mixed.files.remove(0);
     assert!(db.save(mixed).await.unwrap());

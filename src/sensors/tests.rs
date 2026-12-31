@@ -180,13 +180,12 @@ fn desk(angle: f64, width: i32) -> anyhow::Result<(Mat, core::Point2f)> {
 #[test]
 fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
-    flow.lab = true;
     for (i, angle) in (0..360).step_by(20).enumerate() {
         // Far enough apart in time that each angle is a new page. Every third frame is 4K.
         let width = if i % 3 == 0 { 3840 } else { 1920 };
         let (frame, corner) = desk(angle as f64, width)?;
         let (_, _, image) = flow.analyze(&frame, 5. * i as f64, true)?;
-        let page = image.expect("page").lab.unwrap();
+        let page = image.expect("page");
         let off = vision::dist(page.corners[0], corner) / width as f32;
         assert!(
             off < 0.02,
@@ -198,7 +197,6 @@ fn pages_at_any_angle_come_out_upright() -> anyhow::Result<()> {
 #[test]
 fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
     let mut flow = vision::Flow::new()?;
-    flow.lab = true;
     // Two degrees per frame, resting for ten frames every 60 degrees.
     let mut step = 0;
     for stop in 1..=6 {
@@ -209,7 +207,7 @@ fn turning_a_page_keeps_its_corners() -> anyhow::Result<()> {
             let (_, _, image) = flow.analyze(&frame, 0.05 * step as f64, true)?;
             let image = image.expect("page");
             assert_eq!(image.turned, 0, "flipped at {angle} degrees");
-            let off = vision::dist(image.lab.unwrap().corners[0], corner) / 1920.;
+            let off = vision::dist(image.corners[0], corner) / 1920.;
             // The outline may trail a moving page, but never by a whole corner.
             let limit = if i == 40 { 0.02 } else { 0.1 };
             assert!(off < limit, "{angle} degrees, frame {i}: off by {off}");
@@ -445,6 +443,6 @@ fn open_palm_landmarks() -> anyhow::Result<()> {
     assert!(hands
         .skeletons
         .iter()
-        .any(|(points, _)| vision::dist(points[8], vision::pt(257., 120.)) < 24.));
+        .any(|points| vision::dist(points[8], vision::pt(257., 120.)) < 24.));
     Ok(())
 }

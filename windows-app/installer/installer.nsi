@@ -235,6 +235,7 @@ FunctionEnd
 ; Files of earlier versions that are not in the package any more. Add those that leave it.
 !macro DeleteOldFiles
   Delete "$INSTDIR\opencv_world4120.dll"
+  Delete "$INSTDIR\studypal_mac.dll"
   Delete "$INSTDIR\models\yolo_doc_v1.onnx"
 !macroend
 

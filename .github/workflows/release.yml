@@ -1,225 +1,176 @@
 name: Release
 
-# Tags build and publish the installer. Pushes to main build it too, without
-# publishing, which keeps the shared Rust cache warm for the next tag.
+# Builds and tests both apps and keeps their packages. Only a version tag publishes them.
 on:
   push:
     tags: ["v*.*.*"]
-    branches: [main]
+    branches: [dev, main]
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
   workflow_dispatch:
     inputs:
       test_signing:
-        description: Sign and verify the Actions artifact
+        description: Sign the packages and check the signatures, without publishing
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}-${{ inputs.test_signing || false }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
-  MACOS_SDK_SHA256: 653f4cc3c6234c00a7d51e3e5d8e7dafbfb940df63eed833f1318396451a8d41
   SIGN_UPDATE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing) }}
-  # Built by opencv-sdk.yml. Leave the hash empty to compile OpenCV here instead (slow).
-  OPENCV_SDK_TAG: deps-opencv-4.12.0
-  OPENCV_SDK_ASSET: opencv-sdk-4.12.0-win-x64.zip
-  OPENCV_SDK_SHA256: a35fbdfd2442c2e3d62550816e4670446678644260ee60c2bc5ece8f4dc2eeb4
+  # Only signs the update packages.
+  SIGNER: "@tauri-apps/cli@2.13.0"
 
 jobs:
+  versions:
+    name: Versions agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/check-version.sh ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+
   windows:
-    name: Windows x64 installer
-    runs-on: windows-2022
+    name: Windows x64
+    needs: versions
+    runs-on: windows-2025-vs2026
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Check version matches tag
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$version" -ne "${{ github.ref_name }}") { throw "Cargo.toml version $version does not match tag ${{ github.ref_name }}" }
-
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-
-      - uses: KyleMayes/install-llvm-action@v2
+      - uses: actions/setup-dotnet@v6
         with:
-          version: "19.1.7"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Test R2 retention with a simulated bucket
-        run: node --test tests/r2-retention.mjs
-
-      - name: Install pnpm
-        run: npm install --global pnpm@9
-
-      - name: Download prebuilt OpenCV SDK
-        if: env.OPENCV_SDK_SHA256 != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download $env:OPENCV_SDK_TAG --pattern $env:OPENCV_SDK_ASSET --dir $env:RUNNER_TEMP
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download the OpenCV SDK' }
-          $zip = Join-Path $env:RUNNER_TEMP $env:OPENCV_SDK_ASSET
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $env:OPENCV_SDK_SHA256) { throw 'OpenCV SDK checksum mismatch' }
-          New-Item -ItemType Directory -Force local-data/native-build | Out-Null
-          Expand-Archive -Path $zip -DestinationPath local-data/native-build -Force
-
-      - name: Cache models
-        id: models
-        uses: actions/cache@v4
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v6
         with:
           path: |
             local-data/models
+            local-data/native-build/opencv-static
             local-data/native-build/sherpa-onnx-*-lib
-          key: models-${{ runner.os }}-${{ hashFiles('setup.ps1') }}
-
-      - name: Prepare models on a cache miss
-        if: steps.models.outputs.cache-hit != 'true'
-        timeout-minutes: 4
-        shell: pwsh
-        run: .\setup.ps1 -ModelsOnly
-
+          key: native-windows-${{ hashFiles('setup.ps1', 'models/*') }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release
-          # Tag runs can read caches from main but not share theirs, so only main saves.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build installer
+          workspaces: |
+            .
+            windows-app/richtext
+          # Other branches and tags can read what main and dev saved.
+          save-if: ${{ github.ref_type == 'branch' }}
+      - name: Models and native libraries
+        shell: pwsh
+        run: .\setup.ps1
+      - name: Tests
+        shell: pwsh
+        run: .\windows-app\build.ps1 test
+      - name: Get NSIS
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nsis.zip'
+          Invoke-WebRequest https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-FileHash $zip).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS checksum mismatch' }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          "MAKENSIS=$env:RUNNER_TEMP\nsis-3.13\makensis.exe" >> $env:GITHUB_ENV
+      - name: Build the setup program
+        shell: pwsh
+        run: |
+          .\windows-app\build.ps1 installer dist -Official
+          $setup = Get-Item dist/*-setup.exe
+          "$((Get-FileHash $setup).Hash.ToLower())  $($setup.Name)" | Out-File -Encoding ascii "$setup.sha256"
+      - name: Install, start and remove it
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/*-setup.exe
+          $app = "$env:ProgramFiles\StudyPal"
+          if ((Start-Process $setup '/S' -Wait -PassThru).ExitCode) { throw 'The setup program failed' }
+          $run = Start-Process "$app\studypal.exe" -PassThru
+          Start-Sleep 15
+          if ($run.HasExited) { throw "StudyPal ended by itself ($($run.ExitCode))" }
+          Stop-Process -Id $run.Id -Force
+          Start-Process "$app\uninstall.exe" '/S' -Wait
+          foreach ($wait in 1..30) { if (!(Test-Path "$app\studypal.exe")) { exit 0 }; Start-Sleep 1 }
+          throw 'The uninstaller left the app behind'
+      - name: Sign the update
+        if: env.SIGN_UPDATE == 'true'
         shell: pwsh
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if ($env:SIGN_UPDATE -eq 'true' -and !$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing updater signing key' }
-          $env:LIBCLANG_PATH = Join-Path $env:LLVM_PATH 'bin'
-          .\setup.ps1 -Package
-
-      - name: Collect installer
-        id: collect
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          if (-not $installer) { throw 'Installer not found' }
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $installer.FullName dist/
-          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
-          "$hash  $($installer.Name)" | Out-File -Encoding ascii "dist/$($installer.Name).sha256"
-          if ($env:SIGN_UPDATE -eq 'true') {
-            Copy-Item "$($installer.FullName).sig" dist/
-          }
-          "name=$($installer.Name)" >> $env:GITHUB_OUTPUT
-          "sha256=$hash" >> $env:GITHUB_OUTPUT
-
-      - uses: actions/upload-artifact@v4
+          $setup = Get-Item dist/*-setup.exe
+          npx --yes $env:SIGNER signer sign --app-version ($setup.Name -split '_')[1] $setup.FullName | Out-Null
+          if ($LASTEXITCODE -or !(Test-Path "$setup.sig")) { throw 'Could not sign the update' }
+      - uses: actions/upload-artifact@v7
         with:
           name: StudyPal-windows-x64
           path: dist/*
+          if-no-files-found: error
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
   macos:
-    name: Apple Silicon DMG
-    runs-on: macos-15
-    timeout-minutes: 75
-    permissions:
-      contents: read
+    name: macOS arm64
+    needs: versions
+    runs-on: macos-26
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
-          targets: aarch64-apple-darwin
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --global pnpm@9
-      - uses: actions/cache/restore@v4
-        id: sdk
-        with:
-          path: local-data/native-build/opencv-arm64
-          key: opencv-arm64-4.12.0-${{ env.MACOS_SDK_SHA256 }}-${{ hashFiles('setup.sh') }}
-      - name: Download verified OpenCV SDK
-        if: steps.sdk.outputs.cache-hit != 'true' && env.MACOS_SDK_SHA256 != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download deps-opencv-4.12.0-macos-arm64 --pattern opencv-sdk-4.12.0-macos-arm64.tar.gz --dir "$RUNNER_TEMP"
-          file="$RUNNER_TEMP/opencv-sdk-4.12.0-macos-arm64.tar.gz"
-          echo "$MACOS_SDK_SHA256  $file" | shasum -a 256 -c
-          mkdir -p local-data/native-build
-          tar -xzf "$file" -C local-data/native-build
-      - name: Prepare native SDK
-        if: steps.sdk.outputs.cache-hit != 'true'
-        run: bash setup.sh --opencv-only
-      - uses: actions/cache/save@v4
-        if: steps.sdk.outputs.cache-hit != 'true'
-        with:
-          path: local-data/native-build/opencv-arm64
-          key: ${{ steps.sdk.outputs.cache-primary-key }}
-      - uses: actions/cache@v4
+          components: clippy
+      - uses: actions/cache@v6
         with:
           path: |
             local-data/models
-            local-data/native-build/sherpa-*.tar.bz2
-          key: mac-models-${{ hashFiles('setup.sh') }}
+            local-data/native-build/opencv-static
+            local-data/native-build/sherpa-onnx-*-shared-lib*
+          key: native-macos-${{ hashFiles('setup.sh', 'models/*') }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: macos-arm64-release
-          cache-on-failure: true
-      - name: Check architecture, formatting, Clippy and Rust tests
-        run: |
-          test "$(uname -m)" = arm64
-          bash setup.sh --test
-      - name: Build DMG
+          # The folder of macos-app/build.sh and of the Xcode project, seen from the checkout.
+          workspaces: . -> ../../../Library/Caches/StudyPal-build/cargo
+          save-if: ${{ github.ref_type == 'branch' }}
+      - name: Models and native libraries
+        run: bash setup.sh
+      - name: Lint
+        run: bash macos-app/build.sh cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: bash macos-app/build.sh test
+      - name: Build and check the disk image
+        run: bash macos-app/build.sh package dist official
+      - name: Sign the update
+        if: env.SIGN_UPDATE == 'true'
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.SIGN_UPDATE == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [[ $SIGN_UPDATE == true ]]; then test -n "$TAURI_SIGNING_PRIVATE_KEY"; fi
-          bash setup.sh --package
-      - name: Verify mounted app and collect packages
-        run: |
-          version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml | head -1)
-          mkdir -p dist
-          name="StudyPal_${version}_aarch64"
-          cp "target/release/bundle/dmg/$name.dmg" dist/
-          bash scripts/check-macos-bundle.sh "dist/$name.dmg" "$version"
-          (cd dist && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
-          if [[ $SIGN_UPDATE == true ]]; then
-            cp target/release/bundle/macos/StudyPal.app.tar.gz "dist/$name.app.tar.gz"
-            cp target/release/bundle/macos/StudyPal.app.tar.gz.sig "dist/$name.app.tar.gz.sig"
-          fi
-      - uses: actions/upload-artifact@v4
+          update=$(echo dist/*.app.tar.gz)
+          version=${update#*_}
+          npx --yes "$SIGNER" signer sign --app-version "${version%%_*}" "$update" >/dev/null
+          test -s "$update.sig"
+      - uses: actions/upload-artifact@v7
         with:
           name: StudyPal-macos-arm64
           path: dist/*
+          if-no-files-found: error
           retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
-      - name: Exercise disposable-key app replacement
-        if: github.event_name == 'workflow_dispatch' && inputs.test_signing
-        run: bash tests/macos-update.sh
 
   publish:
     needs: [windows, macos]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.test_signing)
+    permissions:
+      contents: write
     concurrency:
       group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'studypal-tag-publication' || format('studypal-verify-{0}', github.run_id) }}
       queue: max
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
+          node-version: 24
+      - uses: actions/download-artifact@v8
         with:
           pattern: StudyPal-*
           path: dist
@@ -229,7 +180,7 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           node scripts/update-manifests.mjs $version dist "dist/StudyPal_${version}_x64-setup.exe" "dist/StudyPal_${version}_aarch64.app.tar.gz"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: StudyPal-signed-release
           path: dist/*

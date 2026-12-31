@@ -29,4 +29,6 @@ https://github.com/dotnet/runtime
 https://github.com/microsoft/CsWinRT
 Its setup program is made with NSIS and parts of Tauri, see windows-installer.txt.
 
-Frontend distribution notices are included in frontend/vendor/LICENSES.txt and frontend/fonts/OFL-BricolageGrotesque.txt in the source repository.
+Mac app: web-libraries.txt lists the libraries that read Markdown and draw formulas, and their fonts
+(macos-app/richtext/dist/LICENSES.txt in the source repository). Its typeface is Bricolage Grotesque as well.
+Its updater and that of the Windows app are taken from tauri-plugin-updater, MIT or Apache-2.0, https://github.com/tauri-apps/plugins-workspace.

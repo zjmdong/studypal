@@ -988,7 +988,7 @@ async fn immediate_next_live_question_sees_only_the_captions_already_delivered()
         usage: Default::default(),
         messages: vec![],
     };
-    // Intentionally omit all frontend saves for both turns.
+    // Intentionally omit all saves of the interface for both turns.
     let first = handle.bind("live", "q1".into()).await.unwrap();
     first
         .record(

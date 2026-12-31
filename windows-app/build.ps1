@@ -1,8 +1,8 @@
-# Builds the native Windows app. Run setup.ps1 of the repository once before, for the models and libraries.
+# Builds the Windows app. Run setup.ps1 of the repository once before, for the models and libraries.
 #   build.ps1 [debug]          build the app for development and print its path
 #   build.ps1 run              the same, and start it
 #   build.ps1 release          the compiled program with everything beside it
-#   build.ps1 test             tests of the interface, of the formula library and of the texts
+#   build.ps1 test             tests of the backend, of the formula library, of the interface and of its texts
 #   build.ps1 tour <folder>    walk through the app on throwaway data and save pictures of it;
 #                              with -Configuration Release through the compiled one
 #   build.ps1 package <folder> release build as a zip file in that folder
@@ -28,8 +28,7 @@ $root = Split-Path $here
 $native = "$root\local-data\native-build"
 $models = "$root\local-data\models"
 $sherpa = "$native\sherpa-onnx-v2.0.3-win-x64-shared-MT-Release-lib\lib"
-$opencv = "$native\sdk-small"
-$static = "$native\opencv-static"
+$opencv = "$native\opencv-static"
 $framework = 'net10.0-windows10.0.26100.0'
 $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 
@@ -39,46 +38,58 @@ function Invoke-Tool([string]$Exe, [string[]]$Arguments) {
 }
 function Get-VisualStudio { & "$installer\vswhere.exe" -latest -prerelease -products '*' -property installationPath }
 
-# $Kind is a profile of cargo: "native" for what people get, "dev" for development.
-function Build-Rust([string]$Kind) {
-    $bin = if ($Kind -eq 'dev') { 'debug' } else { $Kind }
-    foreach ($file in "$opencv\x64\vc17\bin\opencv_world4120.dll","$sherpa\sherpa-onnx-c-api.lib","$models\studypal_page_v1.onnx") {
+# What cargo needs to find the libraries, and how this build is to behave.
+function Set-RustEnvironment {
+    foreach ($file in "$opencv\staticlib\opencv_core4120.lib","$sherpa\sherpa-onnx-c-api.lib","$models\studypal_page_v1.onnx") {
         if (!(Test-Path -LiteralPath $file)) { throw "Missing $file. Run setup.ps1 of the repository first." }
     }
     $env:SHERPA_ONNX_LIB_DIR = $sherpa
-    if ($Kind -eq 'native') {
-        if (!(Test-Path -LiteralPath "$static\staticlib\opencv_core4120.lib")) { & "$here\opencv.ps1" }
-        $env:OPENCV_INCLUDE_PATHS = "$static\include"
-        $env:OPENCV_LINK_PATHS = "$static\staticlib"
-        $env:OPENCV_LINK_LIBS = 'opencv_videoio4120,opencv_imgcodecs4120,opencv_imgproc4120,opencv_core4120,libjpeg-turbo,zlib'
-    } else {
-        # The same library as in setup.ps1, whose development build shares these files.
-        $env:OPENCV_INCLUDE_PATHS = "$opencv\include"
-        $env:OPENCV_LINK_PATHS = "$opencv\x64\vc17\lib"
-        $env:OPENCV_LINK_LIBS = 'opencv_world4120'
-    }
+    $env:OPENCV_INCLUDE_PATHS = "$opencv\include"
+    $env:OPENCV_LINK_PATHS = "$opencv\staticlib"
+    $env:OPENCV_LINK_LIBS = 'opencv_videoio4120,opencv_imgcodecs4120,opencv_imgproc4120,opencv_core4120,libjpeg-turbo,zlib'
     if (!$env:LIBCLANG_PATH) {
         $env:LIBCLANG_PATH = @("$native\llvm20\bin","$env:ProgramFiles\LLVM\bin","$(Get-VisualStudio)\VC\Tools\Llvm\x64\bin") |
             Where-Object { Test-Path -LiteralPath "$_\libclang.dll" } | Select-Object -First 1
         if (!$env:LIBCLANG_PATH) { throw 'libclang.dll not found. Install LLVM, or set LIBCLANG_PATH.' }
     }
-    if ($env:PATH -notlike "$env:LIBCLANG_PATH;*") { $env:PATH = "$env:LIBCLANG_PATH;$opencv\x64\vc17\bin;$env:PATH" }
+    if ($env:PATH -notlike "$env:LIBCLANG_PATH;*") { $env:PATH = "$env:LIBCLANG_PATH;$env:PATH" }
     # The headers of Visual Studio 2026 ask for a newer clang than the one that only reads them here.
     $env:OPENCV_CLANG_ARGS = '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
     # Credentials of a development build stay apart from those of the released app.
     if ($Official) { Remove-Item Env:STUDYPAL_KEYCHAIN -ErrorAction Ignore } else { $env:STUDYPAL_KEYCHAIN = if ($Trial) { 'StudyPal Trial' } else { 'StudyPal Development' } }
-    # Only such a backend listens to STUDYPAL_UPDATE_ENDPOINT.
-    if ($Trial) { $env:CARGO_PROFILE_NATIVE_DEBUG_ASSERTIONS = 'true' } else { Remove-Item Env:CARGO_PROFILE_NATIVE_DEBUG_ASSERTIONS -ErrorAction Ignore }
+    # Only such a backend listens to STUDYPAL_UPDATE_ENDPOINT and plays the recordings of the tour.
+    if ($Trial -or $Command -eq 'tour') { $env:CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS = 'true' } else { Remove-Item Env:CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -ErrorAction Ignore }
+}
+# $Kind is a profile of cargo: "release" or "dev".
+function Build-Rust([string]$Kind) {
+    Set-RustEnvironment
+    $bin = if ($Kind -eq 'dev') { 'debug' } else { $Kind }
     Push-Location -LiteralPath $root
     try {
-        Invoke-Tool cargo (@('rustc','--locked','-p','studypal-mac','--lib','--crate-type','cdylib','--profile',$Kind))
+        Invoke-Tool cargo @('rustc','--locked','--lib','--crate-type','cdylib','--profile',$Kind)
         Invoke-Tool cargo (@('build','--locked','--manifest-path',"$here\richtext\Cargo.toml") + @(if ($Kind -ne 'dev') { '--release' }))
     } finally { Pop-Location }
-    foreach ($file in @("$sherpa\onnxruntime.dll","$sherpa\sherpa-onnx-c-api.dll") + @(if ($Kind -eq 'dev') { "$opencv\x64\vc17\bin\opencv_world4120.dll" })) {
-        $copy = "$root\target\$bin\$(Split-Path $file -Leaf)"
+    Copy-Libraries "$root\target\$bin"
+}
+function Copy-Libraries([string]$Target) {
+    foreach ($file in 'onnxruntime.dll','sherpa-onnx-c-api.dll') {
+        ($file, $copy) = "$sherpa\$file","$Target\$file"
         # A running app keeps the libraries open. They hardly ever change.
         if (!(Test-Path -LiteralPath $copy) -or (Get-Item -LiteralPath $copy).Length -ne (Get-Item -LiteralPath $file).Length) { Copy-Item -Force -LiteralPath $file -Destination $copy }
     }
+}
+function Test-Rust {
+    Set-RustEnvironment
+    Push-Location -LiteralPath $root
+    try {
+        $messages = & cargo test --locked --no-run --message-format=json
+        if ($LASTEXITCODE -ne 0) { throw 'The backend tests do not build.' }
+        foreach ($test in $messages | ConvertFrom-Json | Where-Object { $_.profile.test -and $_.executable }) {
+            # Windows has an onnxruntime.dll of its own. Only one beside the program comes before it.
+            Copy-Libraries (Split-Path $test.executable)
+            Invoke-Tool $test.executable @()
+        }
+    } finally { Pop-Location }
 }
 function Build-Debug {
     Invoke-Tool dotnet @('build',"$here\StudyPal\StudyPal.csproj",'-c','Debug','-p:Platform=x64','-v','q','-nologo')
@@ -88,8 +99,8 @@ function Build-Release([switch]$Tour) {
     $out = "$here\out\$(if ($Tour) { 'Tour' } else { 'StudyPal' })"
     if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
     # The linker does not always notice another library by itself.
-    Remove-Item -Force -ErrorAction Ignore "$root\target\native\studypal_mac.dll"
-    Build-Rust native
+    Remove-Item -Force -ErrorAction Ignore "$root\target\release\studypal_core.dll"
+    Build-Rust release
     # The native linker is looked up with vswhere.
     $env:PATH += ";$installer"
     $options = @(if ($Tour) { '-p:StudyPalTour=true' } elseif ($Official) { '-p:StudyPalOfficial=true' } elseif ($Trial) { '-p:StudyPalTrial=true' }) + @(if ($Version) { "-p:Version=$Version" })
@@ -110,7 +121,7 @@ function Build-Release([switch]$Tour) {
         Invoke-Tool python @("$root\scripts\shrink-models.py","$models\$file.onnx","$out\models\$file.onnx") | Out-Null
     }
     Copy-Item -Recurse -LiteralPath "$root\licenses" -Destination $out
-    foreach ($file in 'studypal.pri','App.xbf','Views\MainWindow.xbf','Views\SidebarView.xbf','studypal_mac.dll','studypal_richtext.dll','onnxruntime.dll') {
+    foreach ($file in 'studypal.pri','App.xbf','Views\MainWindow.xbf','Views\SidebarView.xbf','studypal_core.dll','studypal_richtext.dll','onnxruntime.dll') {
         if (!(Test-Path -LiteralPath "$out\$file")) { throw "The build lacks $file" }
     }
     "$out\studypal.exe"
@@ -141,7 +152,7 @@ function Build-Installer([string]$App, [string]$Target) {
 }
 
 switch ($Command) {
-    'rust' { Build-Rust $(if ($Configuration -eq 'Release') { 'native' } else { 'dev' }) }
+    'rust' { Build-Rust $(if ($Configuration -eq 'Release') { 'release' } else { 'dev' }) }
     'debug' { Build-Debug }
     'run' {
         $app = Build-Debug | Select-Object -Last 1
@@ -149,9 +160,10 @@ switch ($Command) {
     }
     'release' { Build-Release }
     'test' {
-        Build-Rust dev
         # No test may find a real credential.
         Remove-Item Env:DEEPSEEK_API_KEY -ErrorAction Ignore
+        Test-Rust
+        Build-Rust dev
         Invoke-Tool cargo @('test','--locked','--manifest-path',"$here\richtext\Cargo.toml")
         Invoke-Tool dotnet @('test',"$here\Tests\StudyPal.Tests.csproj",'-nologo')
     }

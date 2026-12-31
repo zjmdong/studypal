@@ -158,7 +158,7 @@ impl Cloud {
         self.speech.clone()
     }
 
-    /// The chat service through the harness (H-06): the student's key, or the project's
+    /// The chat service through the harness: the student's key, or the project's
     /// DeepSeek key on DeepSeek's own address when theirs is empty, as 0.2.0 sent it.
     pub fn chat_provider(&self, wire: Wire) -> Result<ByokProvider, ConfigError> {
         let ep = &self.options.apis.chat;

@@ -246,7 +246,7 @@ impl Active {
                     )?;
                     return Ok(());
                 }
-                // The next live question can arrive before the WebView persists either
+                // The next live question can arrive before the interface persists either
                 // caption. Keep an existing user row intact (it may carry attachments).
                 tx.execute(
                     "INSERT INTO model_messages(id,turn_id,seq,role,content_json)
@@ -268,7 +268,7 @@ impl Active {
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn turn_reasoning(db: State<'_, Database>, turn_id: String) -> Cmd<Value> {
     db.db().await?.read(move|c|{
         Ok(c.query_row("SELECT json_extract(m.content_json,'$.reasoning_content'),thinking_ms,thinking_tokens
@@ -280,8 +280,7 @@ pub async fn turn_reasoning(db: State<'_, Database>, turn_id: String) -> Cmd<Val
     }).await
 }
 
-pub async fn warn(app: &tauri::AppHandle, chat: &str) -> Cmd<()> {
-    use tauri::Manager;
+pub async fn warn(app: &AppHandle, chat: &str) -> Cmd<()> {
     let db = app.state::<Database>().db().await?;
     let muted: bool = db
         .read(|c| {
@@ -306,7 +305,7 @@ pub async fn warn(app: &tauri::AppHandle, chat: &str) -> Cmd<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn mute_thinking_warning(db: State<'_, Database>, muted: bool) -> Cmd<()> {
     db.db()
         .await?
@@ -323,9 +322,9 @@ pub async fn mute_thinking_warning(db: State<'_, Database>, muted: bool) -> Cmd<
         .map_err(|_| STORAGE_ERROR.to_string())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn set_conversation_settings(
-    app: tauri::AppHandle,
+    app: AppHandle,
     db: State<'_, Database>,
     live: State<'_, crate::session::Sessions>,
     id: String,

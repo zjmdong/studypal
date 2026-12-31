@@ -1,4 +1,4 @@
-//! `#[tauri::command]` and `tauri::generate_handler!` for the native host.
+//! `#[host::command]` and `host::generate_handler!` for the native host.
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
@@ -32,7 +32,7 @@ fn camel(name: &str) -> String {
 }
 
 /// Keeps the function as it is and adds `__cmd_<name>`, which reads the arguments
-/// from JSON by the same names the web frontend uses.
+/// from JSON in camelCase.
 #[proc_macro_attribute]
 pub fn command(attr: TokenStream, item: TokenStream) -> TokenStream {
     let snake = attr.to_string().contains("snake_case");
@@ -51,8 +51,7 @@ pub fn command(attr: TokenStream, item: TokenStream) -> TokenStream {
         let key = if snake { raw.to_owned() } else { camel(raw) };
         match type_name(&arg.ty).as_str() {
             "AppHandle" => quote!(call.app.clone()),
-            "WebviewWindow" => quote!(::tauri::WebviewWindow::new(call.app.clone())),
-            "State" => quote!(::tauri::Manager::state(&call.app)),
+            "State" => quote!(call.app.state()),
             "Channel" => quote!(call.channel(#key)?),
             _ => quote!(call.arg(#key)?),
         }
@@ -65,14 +64,14 @@ pub fn command(attr: TokenStream, item: TokenStream) -> TokenStream {
     let fallible = matches!(&func.sig.output, ReturnType::Type(_, ty)
         if matches!(type_name(ty).as_str(), "Result" | "Cmd"));
     let reply = if fallible {
-        quote!(match #run { Ok(v) => ::tauri::reply(v), Err(e) => Err(::tauri::reply(e)?) })
+        quote!(match #run { Ok(v) => ::host::reply(v), Err(e) => Err(::host::reply(e)?) })
     } else {
-        quote!(::tauri::reply(#run))
+        quote!(::host::reply(#run))
     };
     quote! {
         #func
         #[doc(hidden)]
-        #vis fn #wrapper(call: ::tauri::Call) -> ::tauri::Pending {
+        #vis fn #wrapper(call: ::host::Call) -> ::host::Pending {
             Box::pin(async move { #reply })
         }
     }
@@ -102,7 +101,7 @@ pub fn generate_handler(input: TokenStream) -> TokenStream {
         last.ident = format_ident!("__cmd_{}", name);
         quote!(#(#attrs)* #name => Some(#wrapper(call)))
     });
-    quote!(|name: &str, call: ::tauri::Call| -> Option<::tauri::Pending> {
+    quote!(|name: &str, call: ::host::Call| -> Option<::host::Pending> {
         match name { #(#arms,)* _ => None }
     })
     .into()

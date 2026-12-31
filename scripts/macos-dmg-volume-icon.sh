@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gives the mounted DMG its own disk icon. Tauri always uses the app icon for the volume.
+# Gives the mounted DMG its own disk icon.
 set -euo pipefail
 dmg=$1
 icon=$2

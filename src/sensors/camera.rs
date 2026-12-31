@@ -200,7 +200,6 @@ impl Camera {
         whole: Option<usize>,
         (style, auto_exposure): (Style, bool),
         video: Option<PathBuf>,
-        rotation: Option<usize>,
         origin: Instant,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -214,7 +213,7 @@ impl Camera {
             if let Err(e) = capture(
                 (&name, size),
                 video,
-                (rotation, whole, auto_exposure),
+                (whole, auto_exposure),
                 origin,
                 (&end, &shown),
                 history,
@@ -440,7 +439,7 @@ struct Overlay {
 fn capture(
     (name, size): (&str, Option<(i32, i32)>),
     video: Option<PathBuf>,
-    (rotation, whole, auto_exposure): (Option<usize>, Option<usize>, bool),
+    (whole, auto_exposure): (Option<usize>, bool),
     origin: Instant,
     (stop, shown): (&Arc<AtomicBool>, &Arc<AtomicI32>),
     scenes: Arc<Mutex<Scenes>>,
@@ -467,7 +466,6 @@ fn capture(
     });
     let analysis = thread::spawn(move || -> Result<()> {
         let mut flow = vision::Flow::new()?;
-        flow.rotation = rotation;
         flow.whole = whole;
         let mut next_scene = 0.;
         let mut next_frame = 0.;

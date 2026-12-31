@@ -244,51 +244,16 @@ import XCTest
         XCTAssertNil(problem("", "", required: false))
     }
 
-    /// The web interface's own code reads the same old settings, and both must agree.
-    func testOldSettingsAreReadAsTheWebInterfaceReadThem() async throws {
-        let web = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../frontend")
-        let source = try ["wake-training.js", "settings.js"].map { try String(contentsOf: web.appendingPathComponent($0), encoding: .utf8) }.joined(separator: "\n")
-        let answer = try await Backend.shared.tutorProfiles()
-        let builtin: [TutorProfile] = try answer["profiles"].decoded(), legacy: [String] = try answer["legacy"].decoded()
-        let old = try XCTUnwrap(legacy.first)
-        // The old standard prompt, with an addition.
-        let extended = try JSONEncoder().encode(old + "\r\n再慢一点。")
-        // The stored text of "prefs".
-        let cases: [String?] = [
-            nil, "null", "{}",
-            #"""
-            {"zh": "小明", "customWake": "Hello Friend", "language": "en", "theme": "dark", "motion": "reduce", "camera": "HD Webcam", "viewMode": "whole",
-             "viewTurn": "270", "imageStyle": "mono", "autoExposure": false, "microphone": "USB", "nickname": "同学", "preferences": "先举例", "voice": "tide",
-             "emotion": "轻快", "rate": 1.3, "volume": 35, "speak": true, "followUp": true, "updateAutomatic": false, "updateSource": "github",
-             "tutorProfiles": 2, "configName": "我的", "configs": [{"name": "我的", "prompt": "只提问"}],
-             "resolutions": {"HD Webcam": "3840x2160", "坏": "4k", "数": 3},
-             "wakeProfiles": [{"phrase": "Hello Friend", "microphone": "USB", "level": 2}, {"phrase": "x", "microphone": "USB", "level": 3}, {"phrase": "y", "level": 1}, "z"],
-             "apis": {"chat": {"url": "https://opencode.ai/inference/go", "model": "m"}, "asr": {"url": "https://example.com/v1", "model": "a", "provider": "zhipu"},
-                      "tts": {"url": "https://example.com/v1", "model": "b", "provider": "unknown"}}}
-            """#,
-            // Values of the wrong type, and out of range.
-            #"{"zh": 3, "theme": null, "rate": 9, "volume": -4, "speak": "yes", "language": "fr", "resolutions": "x", "wakeProfiles": 1, "configs": "x", "nickname": ""}"#,
-            // Before profiles.
-            #"{"persona": "同桌学伴", "tone": "简洁直接", "systemPrompt": "多用图。"}"#,
-            #"{"persona": "自己的", "profiles": {"persona": {"自己的": "像朋友", "严谨教练": "改过"}, "tone": {"轻松活泼": "改过"}}}"#,
-            #"{"configs": [{"name": "小派老师", "prompt": "# + String(decoding: extended, as: UTF8.self)
-                + #"}, {"name": "我的", "prompt": "只提问"}, {"name": " ", "prompt": "x"}, {"name": "空", "prompt": " "}], "configName": "没有了"}"#,
-            #"{"apis": {"chat": {"url": "https://api.deepseek.com/v1"}, "asr": {"url": "https://api.deepseek.com/"}, "tts": {"url": "http://127.0.0.1:8000/v1", "model": "t"}}}"#,
-        ]
-        let view = WKWebView()
-        for (i, stored) in cases.enumerated() {
-            let items = stored.map { ["studypal.desktop.prefs": $0] } ?? [:]
-            let script = """
-            const page = {__TAURI__: {core: {}, event: {}}, builtinTutors: builtin, legacyTutorPrompts: legacy, defaultTutorPrompt: builtin[0].prompt};
-            const storage = {getItem: (key) => items[key] ?? null};
-            return JSON.stringify(new Function("window", "localStorage", "setTimeout", source + "; return readPrefs();")(page, storage, () => {}));
-            """
-            let text = try await view.callAsyncJavaScript(script, arguments: ["builtin": builtin.map { ["name": $0.name, "prompt": $0.prompt] }, "legacy": legacy, "items": items, "source": source],
-                                                          contentWorld: .page) as? String
-            let expected = try JSONDecoder().decode(JSON.self, from: Data(XCTUnwrap(text).utf8))
-            let carried = try OldWeb.values(items)["prefs"].map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) } ?? .null
-            let read = Preferences(stored: carried, builtin: builtin, legacyPrompts: legacy)
-            let actual = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(read))
+    /// The expected settings come from the code of the web interface.
+    func testOldSettingsAreReadAsTheWebInterfaceReadThem() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../tests/fixtures/old-web-prefs.json")
+        let all = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: file))
+        let builtin: [TutorProfile] = try all["builtin"].decoded(), legacy: [String] = try all["legacy"].decoded()
+        let cases = try XCTUnwrap(all["cases"].array)
+        XCTAssertEqual(cases.count, 9)
+        for (i, one) in cases.enumerated() {
+            let read = Preferences(stored: one["stored"], builtin: builtin, legacyPrompts: legacy)
+            let actual = try JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(read)), expected = one["read"]
             let keys = Set((expected.object ?? [:]).keys).union((actual.object ?? [:]).keys)
             for key in keys.sorted() { XCTAssertEqual(actual[key], expected[key], "case \(i), \(key)") }
         }

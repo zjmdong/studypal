@@ -6,7 +6,6 @@ mod enhance;
 pub mod enrollment;
 mod exposure;
 mod hands;
-pub mod lab;
 mod orientation;
 mod paper;
 #[cfg(test)]
@@ -126,7 +125,6 @@ pub fn run() -> Result<()> {
             whole.parse().ok(),
             (enhance::Style::parse(style), exposure != "off"),
             path("--video").map(Path::to_owned),
-            arg("--rotation").parse().ok(),
             origin,
         )
     };

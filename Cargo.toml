@@ -1,135 +1,119 @@
 [package]
 name = "studypal"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
-description = "A voice-first AI tutor that looks at the paper you are working on"
+description = "The backend of StudyPal, an AI tutor that looks at the paper you are working on"
 license = "Apache-2.0"
 repository = "https://github.com/zjmdong/studypal"
 publish = false
-default-run = "studypal"
 
-# The app is the root package. The harness is a separate crate with no native
-# dependencies, so its tests run on any machine. Commands run here still build
-# only the app unless they name a package (-p) or pass --workspace.
+# The harness is a separate crate with no native dependencies, so its tests run on any machine.
 [workspace]
-members = [".", "crates/harness", "crates/host", "crates/host-macros", "crates/mac", "crates/updater"]
+members = ["crates/harness", "crates/host", "crates/host-macros", "crates/updater"]
 
-[dev-dependencies]
-# The updater picks this TLS provider when it starts. A test with a client of its own has to do the same.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio = { version = "1", features = ["test-util"] }
-
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+# The Mac app links it. The Windows app builds it with --crate-type cdylib.
+[lib]
+name = "studypal_core"
+crate-type = ["staticlib"]
 
 [dependencies]
-image= {version="0.25",default-features=false,features= ["jpeg", "png", "webp"] }
-sha2="0.11"
-tokenizers= {version="0.22.2",default-features=false,features= ["fancy-regex"] }
-chrono = {version="0.4",default-features=false,features= ["std"] }
-studypal-harness = { path = "crates/harness" }
-rusqlite = "0.43"
-tauri = { version = "2", features = [] }
-tokio = { version = "1", features = ["macros", "sync", "process", "io-util", "fs", "time", "rt-multi-thread"] }
-tokio-util = { version = "0.7", features = ["rt"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "json", "multipart", "stream"] }
-base64 = "0.22"
-uuid = { version = "1", features = ["v4"] }
-futures-util = "0.3"
-eventsource-stream = "0.2"
 anyhow = "1"
 async-trait = "0.1"
-regex = "1"
-open = "5"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 cpal = "0.15"
+futures-util = "0.3"
+host = { package = "studypal-host", path = "crates/host" }
 hound = "3.5"
-tempfile = "3"
-png = "0.18"
-webrtc-vad = "0.4"
-pinyin = {version = "0.11", default-features = false, features = ["with_tone"] }
-sherpa-onnx = {version = "=2.0.3", default-features = false, features = ["shared"] }
-opencv = {version = "0.102", default-features = false, features = ["imgproc", "imgcodecs", "videoio", "clang-runtime"] }
-
-ort = {version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
-tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+open = "5"
+opencv = { version = "0.102", default-features = false, features = ["imgproc", "imgcodecs", "videoio", "clang-runtime"] }
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2", "json", "multipart", "stream"] }
+rusqlite = "0.43"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sherpa-onnx = { version = "=2.0.3", default-features = false, features = ["shared"] }
+studypal-harness = { path = "crates/harness" }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tempfile = "3"
+tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
+tokio = { version = "1", features = ["macros", "sync", "process", "io-util", "fs", "time", "rt-multi-thread"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+updater = { package = "studypal-updater", path = "crates/updater" }
+uuid = { version = "1", features = ["v4"] }
+webrtc-vad = "0.4"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-# The updater uses reqwest 0.13. Set its redirect policy for loopback-only debug fixtures.
-[dependencies.updater-http]
-package = "reqwest"
-version = "0.13"
-default-features = false
 
 [target.'cfg(windows)'.dependencies]
 zune-jpeg = "0.5"
-windows-sys = {version = "0.61", features = ["Win32_Security_Credentials"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Credentials"] }
 windows = { version = "0.62", features = ["Data_Pdf", "Graphics_Imaging", "Storage_Streams", "Win32_System_Com", "Win32_Media_MediaFoundation", "Win32_System_WinRT", "Win32_Media_DirectShow", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
-tauri-plugin-updater = { version = "2.14", default-features = false, features = ["zip"] }
+
+[dev-dependencies]
+png = "0.18"
+regex = "1"
+tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 cc = "1"
 
+# Most of the code runs rarely and is built for size. What works through a lot of data
+# keeps the full optimization.
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = true
 
-# The native apps. Most of the code runs rarely and is built for size; what works through a
-# lot of data keeps the full optimization.
-[profile.native]
-inherits = "release"
-lto = "fat"
-
-[profile.native.package."*"]
+[profile.release.package."*"]
 opt-level = "z"
 
-[profile.native.package.aho-corasick]
+[profile.release.package.aho-corasick]
 opt-level = 3
 
-[profile.native.package.base64]
+[profile.release.package.base64]
 opt-level = 3
 
-[profile.native.package.fdeflate]
+[profile.release.package.fdeflate]
 opt-level = 3
 
-[profile.native.package.hashbrown]
+[profile.release.package.hashbrown]
 opt-level = 3
 
-[profile.native.package.image]
+[profile.release.package.image]
 opt-level = 3
 
-[profile.native.package.image-webp]
+[profile.release.package.image-webp]
 opt-level = 3
 
-[profile.native.package.jieba-rs]
+[profile.release.package.jieba-rs]
 opt-level = 3
 
-[profile.native.package.libsqlite3-sys]
+[profile.release.package.libsqlite3-sys]
 opt-level = 3
 
-[profile.native.package.memchr]
+[profile.release.package.memchr]
 opt-level = 3
 
-[profile.native.package.png]
+[profile.release.package.png]
 opt-level = 3
 
-[profile.native.package.regex-automata]
+[profile.release.package.regex-automata]
 opt-level = 3
 
-[profile.native.package.sha2]
+[profile.release.package.sha2]
 opt-level = 3
 
-[profile.native.package.tokenizers]
+[profile.release.package.tokenizers]
 opt-level = 3
 
-[profile.native.package.webrtc-vad]
+[profile.release.package.webrtc-vad]
 opt-level = 3
 
-[profile.native.package.zune-jpeg]
+[profile.release.package.zune-jpeg]
 opt-level = 3

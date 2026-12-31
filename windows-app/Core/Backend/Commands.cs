@@ -115,7 +115,6 @@ public sealed partial class Backend
     public Task<bool> MemoryEnabled() => Fetch("memory_enabled", Shapes.Default.Boolean);
     public Task SetMemoryEnabled(bool enabled) => Call("set_memory_enabled", new() { ["enabled"] = enabled });
     public Task ClearMemory() => Call("memory_clear");
-    public Task<string> ExportMemory(string format) => Fetch("memory_export", Shapes.Default.String, new() { ["format"] = format });
     public Task<string> SaveMemory(string format) => Fetch("memory_save", Shapes.Default.String, new() { ["format"] = format });
     public Task<List<JsonNode>> MemorySources(string id) => List("memory_sources", new() { ["id"] = id });
     public Task<JsonNode?> MemoryStats() => Call("memory_stats");

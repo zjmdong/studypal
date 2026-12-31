@@ -3,11 +3,11 @@ use crate::{
     options::Options,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use host::{ipc::Channel, AppHandle, State};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 use studypal_harness::agent::events::TurnStatus;
-use tauri::{ipc::Channel, AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -31,7 +31,7 @@ pub fn root() -> &'static Path {
 #[derive(Default)]
 pub struct TextJobs(Mutex<Option<(u32, CancellationToken)>>);
 
-#[tauri::command]
+#[host::command]
 pub async fn cancel_text(state: State<'_, TextJobs>, id: u32) -> Result<(), String> {
     let mut lock = state.0.lock().await;
     if lock.as_ref().is_some_and(|(tag, _)| *tag == id) {
@@ -52,7 +52,7 @@ pub struct Question {
     pub attachments: Vec<Attachment>,
     pub options: Options,
 }
-#[tauri::command]
+#[host::command]
 pub async fn ask_text(
     app: AppHandle,
     state: State<'_, TextJobs>,
@@ -108,7 +108,7 @@ pub async fn ask_text(
     }
     result.map(drop)
 }
-#[tauri::command]
+#[host::command]
 pub async fn preview_voice(options: Options, language: Option<String>) -> Result<String, String> {
     let client = Cloud::new(options).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
@@ -123,7 +123,7 @@ pub async fn preview_voice(options: Options, language: Option<String>) -> Result
         .map_err(|e| format!("{e:#}"))?;
     Ok(STANDARD.encode(bytes))
 }
-#[tauri::command]
+#[host::command]
 pub async fn check_service(options: Options, service: String) -> Result<(), String> {
     Cloud::new(options)
         .map_err(|e| e.to_string())?
@@ -134,17 +134,17 @@ pub async fn check_service(options: Options, service: String) -> Result<(), Stri
 
 /// The built-in tutor profiles, the automatic one first, and earlier default prompts
 /// that settings replace with the automatic one.
-#[tauri::command]
+#[host::command]
 pub fn tutor_profiles() -> Value {
     studypal_harness::modules::tutor::profiles()
 }
 
-#[tauri::command]
+#[host::command]
 pub fn preview_instruction(options: Options) -> String {
     crate::tutor_turn::system_prompt(&options)
 }
 
-#[tauri::command]
+#[host::command]
 pub fn project_key(reveal: bool, service: String, url: String) -> Result<String, String> {
     let endpoint = crate::options::Endpoint {
         url,
@@ -169,7 +169,7 @@ pub fn project_key(reveal: bool, service: String, url: String) -> Result<String,
         .unwrap_or_default())
 }
 
-#[tauri::command]
+#[host::command]
 pub fn open_chat_link(href: String) -> Result<(), String> {
     let url = reqwest::Url::parse(&href).map_err(|_| "链接格式无效")?;
     if !matches!(url.scheme(), "https" | "http") || url.host().is_none() {

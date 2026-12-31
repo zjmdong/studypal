@@ -11,7 +11,7 @@ publish = false
 # Test tools (FakeProvider, overhead measurement) for this crate's and the app's tests.
 testing = []
 
-# Pure Rust only: no OpenCV, sherpa-onnx, ort or Tauri. Native pieces are traits that
+# Pure Rust only: no OpenCV, sherpa-onnx or ort. Native pieces are traits that
 # the app implements, so `cargo test -p studypal-harness` runs anywhere.
 #
 # serde_json must never get the `preserve_order` feature, from here or any other crate

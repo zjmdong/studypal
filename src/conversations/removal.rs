@@ -46,7 +46,7 @@ pub(super) fn model_text(message: &Value) -> Value {
     }
 }
 
-/// Old data only: until U-05 the notice was the last line of the displayed text. Call it
+/// Old data only: at first the notice was the last line of the displayed text. Call it
 /// for turns in `removed_attachments`, so that a question ending in these words is kept.
 pub(super) fn upgrade(message: &mut Value) {
     if message["role"] != "user" || message[DELETED] == true {
@@ -94,7 +94,8 @@ struct Selection {
     uploads: HashSet<i64>,
 }
 
-pub(super) fn remove_many(tx: &Transaction<'_>, ids: &[String]) -> DbResult<Vec<(String, String)>> {
+/// Returns the clients' ids of the attachments.
+pub(super) fn remove_many(tx: &Transaction<'_>, ids: &[String]) -> DbResult<Vec<String>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -105,7 +106,7 @@ pub(super) fn remove_many(tx: &Transaction<'_>, ids: &[String]) -> DbResult<Vec<
     let mut removed = Vec::with_capacity(unique.len());
     {
         let mut stmt = tx.prepare(
-            "SELECT c.id, c.client_id, t.id, t.seq, a.client_id, a.origin = 'upload'
+            "SELECT c.id, t.id, t.seq, a.client_id, a.origin = 'upload'
              FROM attachments a
              JOIN turns t ON t.id = a.turn_id
              JOIN conversations c ON c.id = t.conversation_id
@@ -115,19 +116,19 @@ pub(super) fn remove_many(tx: &Transaction<'_>, ids: &[String]) -> DbResult<Vec<
         let mut rows = stmt.query([&batch])?;
         while let Some(row) = rows.next()? {
             let selection = chats.entry(row.get(0)?).or_default();
-            let key: String = row.get(4)?;
+            let key: String = row.get(3)?;
             selection.keys.insert(key.clone());
             selection
                 .turns
-                .entry(row.get(2)?)
+                .entry(row.get(1)?)
                 .or_default()
                 .insert(key.clone());
-            let seq = row.get(3)?;
+            let seq = row.get(2)?;
             selection.sequences.insert(seq);
-            if row.get::<_, bool>(5)? {
+            if row.get::<_, bool>(4)? {
                 selection.uploads.insert(seq);
             }
-            removed.push((row.get(1)?, key));
+            removed.push(key);
         }
     }
     if removed.len() != unique.len() {
@@ -701,7 +702,7 @@ mod tests {
                 assert_eq!(first(tx)?, shown);
                 assert_eq!(model(tx)?, "question 1\n附件已删除");
 
-                // A row written before U-05 reads the same, also after another file goes.
+                // An old row reads the same, also after another file goes.
                 let old = "UPDATE display_messages
                            SET content_json = json_remove(json_set(content_json, '$.text', ?),
                                                           '$.attachment_deleted')

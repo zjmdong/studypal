@@ -13,7 +13,7 @@ pub struct Hands {
     palm: ort::session::Session,
     pose: ort::session::Session,
     anchors: Vec<P>,
-    pub skeletons: Vec<([P; 21], bool)>,
+    pub skeletons: Vec<[P; 21]>,
     tracks: Vec<JointTrack>,
 }
 struct JointTrack {
@@ -226,7 +226,7 @@ impl Hands {
                 joints: points,
                 time: now,
             });
-            self.skeletons.push((points, pointing));
+            self.skeletons.push(points);
             if pointing {
                 tips.push(points[8]);
             }

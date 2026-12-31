@@ -1,6 +1,6 @@
 //! Where the speech services live and how they are signed in to: the address and
 //! authentication rules of 0.2.0 (`src/options.rs`) for speech synthesis, and later
-//! transcription (H-70). The caller supplies the address, model and key.
+//! transcription. The caller supplies the address, model and key.
 
 use anyhow::{ensure, Context, Result};
 use reqwest::{RequestBuilder, Response, Url};

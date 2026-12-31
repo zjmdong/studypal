@@ -2,17 +2,17 @@
 // Copyright 2019-2023 Tauri Programme within The Commons Conservancy
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
-//! Updates the native apps the same way Tauri updates the earlier versions, under the same
-//! names, so `src/updates.rs` builds unchanged and both kinds of app read one release.
+//! Installs updates the way Tauri's updater did in versions before 0.4.0, so old and new
+//! versions read the same releases.
 
 use base64::Engine;
 use futures_util::StreamExt;
+use host::{AppHandle, Url};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::{header::ACCEPT, ClientBuilder, StatusCode};
 use semver::Version;
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
-use tauri::{Manager, Url};
 
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
@@ -61,9 +61,7 @@ pub enum Error {
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The part of `plugins.updater` in tauri.conf.json that applies here. A signed version is
-/// always required.
-#[derive(Clone, Deserialize)]
+/// A signed version is always required.
 pub struct Config {
     pub pubkey: String,
 }
@@ -97,21 +95,6 @@ impl RemoteRelease {
 
 type Configure = Arc<dyn Fn(ClientBuilder) -> ClientBuilder + Send + Sync>;
 
-pub trait UpdaterExt {
-    fn updater_builder(&self) -> UpdaterBuilder;
-}
-impl<T: Manager> UpdaterExt for T {
-    fn updater_builder(&self) -> UpdaterBuilder {
-        UpdaterBuilder {
-            current: self.app_handle().package_info().version.to_string(),
-            pubkey: self.state::<Config>().pubkey.clone(),
-            endpoints: Vec::new(),
-            timeout: None,
-            configure: None,
-        }
-    }
-}
-
 pub struct UpdaterBuilder {
     current: String,
     pubkey: String,
@@ -120,6 +103,15 @@ pub struct UpdaterBuilder {
     configure: Option<Configure>,
 }
 impl UpdaterBuilder {
+    pub fn new(app: &AppHandle) -> Self {
+        Self {
+            current: app.version().to_owned(),
+            pubkey: app.state::<Config>().pubkey.clone(),
+            endpoints: Vec::new(),
+            timeout: None,
+            configure: None,
+        }
+    }
     pub fn endpoints(mut self, endpoints: Vec<Url>) -> Result<Self> {
         self.endpoints = endpoints;
         Ok(self)

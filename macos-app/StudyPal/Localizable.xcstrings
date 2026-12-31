@@ -45,17 +45,6 @@
         }
       }
     },
-    "PDF 最大为 10 MB": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PDFs can be up to 10 MB."
-          }
-        }
-      }
-    },
     "PDF 最大为 20 MB": {
       "extractionState": "manual",
       "localizations": {
@@ -90,17 +79,6 @@
       }
     },
     "PDF 页面尺寸无效": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid PDF page size."
-          }
-        }
-      }
-    },
-    "PDF 页面尺寸无效。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -452,17 +430,6 @@
         }
       }
     },
-    "与小派对话": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chat with Pal"
-          }
-        }
-      }
-    },
     "中文唤醒词": {
       "extractionState": "manual",
       "localizations": {
@@ -474,17 +441,6 @@
         }
       }
     },
-    "中文唤醒词用 1–12 个汉字，英文用 1–5 个单词。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use 1–12 Chinese characters or 1–5 English words for a wake word."
-          }
-        }
-      }
-    },
     "中文唤醒词需要 1 至 12 个汉字": {
       "extractionState": "manual",
       "localizations": {
@@ -492,17 +448,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use 1–12 characters for the Chinese wake word."
-          }
-        }
-      }
-    },
-    "主要页面": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Main pages"
           }
         }
       }
@@ -1229,17 +1174,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Space used"
-          }
-        }
-      }
-    },
-    "历史对话": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous chats"
           }
         }
       }
@@ -1981,17 +1915,6 @@
         }
       }
     },
-    "对话历史导入失败，下次打开时将重试。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t import chat history. StudyPal will retry at the next launch."
-          }
-        }
-      }
-    },
     "对话存储失败，请重试。": {
       "extractionState": "manual",
       "localizations": {
@@ -2036,17 +1959,6 @@
         }
       }
     },
-    "对话记录": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chat history"
-          }
-        }
-      }
-    },
     "对话还在。可以开始新对话，或者减少附件。": {
       "extractionState": "manual",
       "localizations": {
@@ -2054,17 +1966,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Your chat is still here. Start a new one or attach fewer files."
-          }
-        }
-      }
-    },
-    "对话里的图片、PDF 和文本，都在这里。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Images, PDFs and text from your chats."
           }
         }
       }
@@ -3092,17 +2993,6 @@
         }
       }
     },
-    "找不到这条对话。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This chat is no longer available."
-          }
-        }
-      }
-    },
     "找什么": {
       "extractionState": "manual",
       "localizations": {
@@ -3132,17 +3022,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Which step are you stuck on?"
-          }
-        }
-      }
-    },
-    "拖到一个项目上": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drop on a project"
           }
         }
       }
@@ -3550,28 +3429,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Too big for the new limit. Clean up?"
-          }
-        }
-      }
-    },
-    "方便给别的软件用": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For use in other software"
-          }
-        }
-      }
-    },
-    "方便阅读和打印": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Easy to read and print"
           }
         }
       }
@@ -4027,17 +3884,6 @@
         }
       }
     },
-    "服务提供商的模型标识": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provider model ID"
-          }
-        }
-      }
-    },
     "服务的模型标识": {
       "extractionState": "manual",
       "localizations": {
@@ -4199,28 +4045,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The original PDF of this chat is not available"
-          }
-        }
-      }
-    },
-    "本机存储不可用，本次对话仍可查看。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local storage is unavailable. This chat is still open."
-          }
-        }
-      }
-    },
-    "本机存储不可用，设置在本次打开期间有效。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local storage is unavailable. Changes apply to this session."
           }
         }
       }
@@ -4474,17 +4298,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Model name"
-          }
-        }
-      }
-    },
-    "模型和思考强度": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model and thinking"
           }
         }
       }
@@ -4815,17 +4628,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This service doesn’t report usage, so there are no numbers here. Check the provider’s website instead."
-          }
-        }
-      }
-    },
-    "每份 PDF 支持 1–6 页，请选取需要讨论的页面。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a PDF with 1–6 pages."
           }
         }
       }
@@ -5215,17 +5017,6 @@
         }
       }
     },
-    "用户设置": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "User settings"
-          }
-        }
-      }
-    },
     "用时": {
       "extractionState": "manual",
       "localizations": {
@@ -5255,17 +5046,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Usage"
-          }
-        }
-      }
-    },
-    "由 DeepSeek 语音服务提供": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provided by DeepSeek"
           }
         }
       }
@@ -5387,17 +5167,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Can’t see images, so not in a live session"
-          }
-        }
-      }
-    },
-    "看题服务中断了本轮回答": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The tutor service interrupted this reply."
           }
         }
       }
@@ -5640,17 +5409,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Preview of page {page} of {total}"
-          }
-        }
-      }
-    },
-    "等待摄像头": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for camera"
           }
         }
       }
@@ -6124,17 +5882,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings saved"
-          }
-        }
-      }
-    },
-    "设置板块": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings sections"
           }
         }
       }
@@ -7349,28 +7096,6 @@
         }
       }
     },
-    "附件清理失败": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t remove the attachments."
-          }
-        }
-      }
-    },
-    "附件目前只保存在本次窗口内。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attachments are available in this window only."
-          }
-        }
-      }
-    },
     "隐藏密钥": {
       "extractionState": "manual",
       "localizations": {
@@ -7543,17 +7268,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mic on · {name}"
-          }
-        }
-      }
-    },
-    "麦克风未开启": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microphone off"
           }
         }
       }

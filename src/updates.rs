@@ -1,10 +1,10 @@
 use crate::session::Sessions;
+use host::{AppHandle, State, Url};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State, Url};
-use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio_util::sync::CancellationToken;
+use updater::{Update, UpdaterBuilder};
 
 #[derive(Clone, Deserialize)]
 struct Source {
@@ -46,8 +46,8 @@ fn ordered(mut list: Vec<Source>, preferred: &str) -> Vec<Source> {
     list
 }
 
-fn update_error(error: tauri_plugin_updater::Error) -> String {
-    use tauri_plugin_updater::Error;
+fn update_error(error: updater::Error) -> String {
+    use updater::Error;
     match error {
         Error::Minisign(_)
         | Error::Base64(_)
@@ -83,8 +83,7 @@ impl Source {
     }
 
     async fn check(&self, app: &AppHandle) -> Result<Option<Update>, String> {
-        let builder = app
-            .updater_builder()
+        let builder = UpdaterBuilder::new(app)
             .endpoints(vec![self.manifest.clone()])
             .map_err(|e| e.to_string())?
             .timeout(Duration::from_secs(8));
@@ -95,7 +94,7 @@ impl Source {
             builder.configure_client(|client| {
                 client
                     .no_proxy()
-                    .redirect(updater_http::redirect::Policy::none())
+                    .redirect(reqwest::redirect::Policy::none())
             })
         } else {
             builder
@@ -144,11 +143,11 @@ pub struct Updates {
     transfer: Mutex<Option<Transfer>>,
 }
 
-#[tauri::command]
+#[host::command]
 pub fn get_update_settings(state: State<'_, Updates>) -> UpdateSettings {
     state.settings.lock().unwrap().clone()
 }
-#[tauri::command]
+#[host::command]
 pub fn set_update_settings(
     state: State<'_, Updates>,
     settings: UpdateSettings,
@@ -160,7 +159,7 @@ pub fn set_update_settings(
     Ok(())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn skip_update_version(
     state: State<'_, Updates>,
     version: String,
@@ -182,7 +181,7 @@ pub struct Notice {
     skipped: bool,
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn check_update(
     app: AppHandle,
     state: State<'_, Updates>,
@@ -239,8 +238,7 @@ async fn download(app: &AppHandle, offer: &Offer) -> Result<(Update, Vec<u8>), S
         .enumerate()
     {
         let report = |received, total| {
-            let _ = app.emit_to(
-                "main",
+            let _ = app.emit(
                 "update-progress",
                 Progress {
                     source: &source.id,
@@ -288,7 +286,7 @@ async fn download(app: &AppHandle, offer: &Offer) -> Result<(Update, Vec<u8>), S
 }
 
 // Keep verified bytes in memory until the user explicitly confirms the UAC handoff.
-#[tauri::command]
+#[host::command]
 pub async fn download_and_install_update(
     app: AppHandle,
     state: State<'_, Updates>,
@@ -331,14 +329,14 @@ pub async fn download_and_install_update(
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub fn cancel_update(state: State<'_, Updates>) {
     if let Some(active) = state.transfer.lock().unwrap().take() {
         active.token.cancel();
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn install_verified_update(
     _app: AppHandle,
     state: State<'_, Updates>,
@@ -370,37 +368,10 @@ async fn install_pending(state: &Updates, sessions: &Sessions) -> Result<(), Str
         .await
 }
 
-// Used only by the disposable-key CI build, inside a temporary copy of the app.
-#[cfg(all(debug_assertions, target_os = "macos"))]
-pub async fn exercise_bundle_update(app: &AppHandle) -> Result<(), String> {
-    use tauri::Manager;
-    let temp = std::env::temp_dir()
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    let bundle = crate::native::contents().ok_or("Missing test bundle")?;
-    if !bundle
-        .canonicalize()
-        .map_err(|e| e.to_string())?
-        .starts_with(temp)
-        || app.package_info().version.to_string() != "0.1.11-test"
-        || std::env::var_os("STUDYPAL_UPDATE_ENDPOINT").is_none()
-    {
-        return Err("Disposable bundle and loopback sources required".into());
-    }
-    let offer = check_update(app.clone(), app.state(), None)
-        .await?
-        .ok_or("Missing test update")?;
-    if offer.version != "0.1.12-test" {
-        return Err("Unexpected test version".into());
-    }
-    download_and_install_update(app.clone(), app.state(), offer.version).await?;
-    install_pending(&app.state::<Updates>(), &app.state::<Sessions>()).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tauri_plugin_updater::RemoteRelease;
+    use updater::RemoteRelease;
 
     #[tokio::test]
     async fn a_lost_connection_is_explained() {
@@ -414,10 +385,7 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf")
                 .unwrap();
         });
-        // As the updater does. Another test may have been first.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = updater_http::Client::builder().no_proxy().build().unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let answer = client.get(url).send().await.unwrap();
         let error = answer.bytes().await.unwrap_err();
         half.join().unwrap();

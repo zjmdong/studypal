@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version>0.3.2</Version>
+    <Version>0.4.0</Version>
     <Company>StudyPal</Company>
     <Product>StudyPal</Product>
     <Nullable>enable</Nullable>
@@ -9,9 +9,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
     <Repo>$(MSBuildThisFileDirectory)..\</Repo>
-    <!-- The version of the backend's own crates: debug, or native for release builds. -->
     <Native>$(Repo)target\debug\</Native>
-    <Native Condition="'$(Configuration)' == 'Release'">$(Repo)target\native\</Native>
+    <Native Condition="'$(Configuration)' == 'Release'">$(Repo)target\release\</Native>
     <RichText>$(MSBuildThisFileDirectory)richtext\target\debug\</RichText>
     <RichText Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)richtext\target\release\</RichText>
     <DefineConstants Condition="'$(StudyPalOfficial)' == 'true'">$(DefineConstants);STUDYPAL_OFFICIAL</DefineConstants>

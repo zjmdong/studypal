@@ -52,7 +52,7 @@ pub fn get(service: &str, endpoint: &Endpoint) -> Result<Option<String>> {
     Ok(Some(String::from_utf8(bytes)?))
 }
 
-#[tauri::command]
+#[host::command]
 pub fn save_service_key(service: String, url: String, key: String) -> Result<(), String> {
     let name = name(
         &service,

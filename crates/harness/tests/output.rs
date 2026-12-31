@@ -1,4 +1,4 @@
-//! The output and speech text channels against 0.2.0 (H-72).
+//! The output and speech text channels against 0.2.0.
 //!
 //! `fixtures/output/replies-0.2.0.json` was recorded with the 0.2.0 code (`answer()` and
 //! `reply()` in src/cloud.rs) before it was removed: 50 streamed replies, 30 of them real

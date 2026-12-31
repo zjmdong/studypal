@@ -1,8 +1,9 @@
 name: Checks
 
 # Runs on every pull request and on pushes to dev and main:
-# - the harness crate's format, lint and tests on Linux. The app itself needs native
-#   SDKs (OpenCV, sherpa-onnx) and is built by release.yml, not here;
+# - the format of all Rust code, and the lint and tests of the parts without native libraries,
+#   on Linux. The apps are built and tested by release.yml;
+# - the scripts of a release;
 # - a scan of the whole git history for committed secrets.
 
 on:
@@ -19,11 +20,11 @@ concurrency:
 
 jobs:
   harness:
-    name: Harness (fmt, clippy, test)
+    name: Rust and scripts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -33,9 +34,11 @@ jobs:
       - name: Format (whole workspace)
         run: cargo fmt --all --check
       - name: Lint
-        run: cargo clippy --locked -p studypal-harness --all-targets -- -D warnings
+        run: cargo clippy --locked -p studypal-harness -p studypal-host-macros --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked -p studypal-harness
+      - name: Test R2 retention with a simulated bucket
+        run: node --test tests/r2-retention.mjs
 
   secrets:
     name: Secret scan (gitleaks)
@@ -45,7 +48,7 @@ jobs:
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Install gitleaks

@@ -10,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use studypal_harness::embedding::{normalize, Embedder, Input, Vector, DIM};
-use tauri::{Emitter, Manager};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -250,12 +249,12 @@ impl Default for Downloads {
     }
 }
 
-fn publish(app: &tauri::AppHandle, next: Progress) {
+fn publish(app: &host::AppHandle, next: Progress) {
     app.state::<Downloads>().status.send_replace(next);
     let _ = app.emit("memory_model", next);
 }
 
-async fn run(app: tauri::AppHandle, token: CancellationToken) {
+async fn run(app: host::AppHandle, token: CancellationToken) {
     let load = async {
         let root = crate::test_mode::data_dir()
             .or_else(|| app.path().app_data_dir().ok())
@@ -303,7 +302,7 @@ async fn run(app: tauri::AppHandle, token: CancellationToken) {
 }
 
 /// Startup, opening the board and an explicit retry all share a single transfer.
-pub async fn sync(app: &tauri::AppHandle, setting_changed: bool) -> Result<(), String> {
+pub async fn sync(app: &host::AppHandle, setting_changed: bool) -> Result<(), String> {
     let downloads = app.state::<Downloads>();
     let mut active = downloads.active.lock().await;
     let db = app.state::<crate::conversations::Database>();
@@ -329,17 +328,17 @@ pub async fn sync(app: &tauri::AppHandle, setting_changed: bool) -> Result<(), S
     let token = CancellationToken::new();
     *active = Some(token.clone());
     publish(app, Progress::new("downloading", 0));
-    tauri::async_runtime::spawn(run(app.clone(), token));
+    host::async_runtime::spawn(run(app.clone(), token));
     Ok(())
 }
 
-#[tauri::command]
-pub fn memory_model_state(downloads: tauri::State<'_, Downloads>) -> Progress {
+#[host::command]
+pub fn memory_model_state(downloads: host::State<'_, Downloads>) -> Progress {
     *downloads.status.borrow()
 }
 
-#[tauri::command]
-pub async fn prepare_memory_model(app: tauri::AppHandle) -> Result<String, String> {
+#[host::command]
+pub async fn prepare_memory_model(app: host::AppHandle) -> Result<String, String> {
     let mut rx = app.state::<Downloads>().status.subscribe();
     sync(&app, false).await?;
     let result = rx

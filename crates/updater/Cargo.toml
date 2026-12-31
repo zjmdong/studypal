@@ -2,7 +2,7 @@
 name = "studypal-updater"
 version = "0.1.0"
 edition = "2021"
-description = "Tauri's app updater for the native apps: same manifest, signatures and installation steps"
+description = "Tauri's app updater, reduced to what StudyPal uses"
 license = "Apache-2.0"
 publish = false
 
@@ -14,7 +14,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { package = "studypal-host", path = "../host" }
+host = { package = "studypal-host", path = "../host" }
 thiserror = "2"
 url = { version = "2", features = ["serde"] }
 

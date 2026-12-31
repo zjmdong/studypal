@@ -1,4 +1,4 @@
-//! The change log (harness.md §3): one row per insert, update or delete in a user
+//! The change log: one row per insert, update or delete in a user
 //! table, for cloud sync later. Triggers write it, so no code path can forget to.
 
 use rusqlite::{Connection, Row};
@@ -10,7 +10,7 @@ pub struct Logged {
     pub key: &'static str,
 }
 
-/// The tables of migration 0001 (§3.1).
+/// The tables of migration 0001.
 pub const CORE_TABLES: &[Logged] = &[
     Logged {
         table: "projects",

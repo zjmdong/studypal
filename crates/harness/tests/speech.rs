@@ -1,4 +1,4 @@
-//! Speech synthesis against a local mock server (H-72): each service's address, sign-in,
+//! Speech synthesis against a local mock server: each service's address, sign-in,
 //! request body and audio parsing, the errors, the queue and interruption.
 
 mod mock_http;

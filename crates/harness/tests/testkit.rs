@@ -1,4 +1,4 @@
-//! The test kit itself (H-17): FakeProvider and the overhead measurement.
+//! The test kit itself: FakeProvider and the overhead measurement.
 
 use futures_util::StreamExt;
 use std::time::{Duration, Instant};

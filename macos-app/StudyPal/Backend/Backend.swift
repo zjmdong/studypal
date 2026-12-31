@@ -73,7 +73,6 @@ struct BackendError: LocalizedError, Equatable {
 /// Everything the backend reports on its own.
 enum Event: String {
     case tutor
-    case conversationChanged = "conversation-changed"
     case memoryModel = "memory_model"
     case storageState = "storage_state"
     case backgroundUsage = "background_usage"

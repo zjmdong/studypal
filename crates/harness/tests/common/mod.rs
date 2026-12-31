@@ -13,7 +13,7 @@ pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// One recorded 0.2.0 request from tests/fixtures/baseline-0.2.0 (H-00), read only.
+/// One recorded 0.2.0 request from tests/fixtures/baseline-0.2.0, read only.
 pub struct Baseline {
     pub name: String,
     /// The exact bytes 0.2.0 sent.

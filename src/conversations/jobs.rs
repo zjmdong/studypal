@@ -146,7 +146,7 @@ pub fn completed(
     dispatch(&mut state, &turn.chat);
 }
 
-#[tauri::command]
+#[host::command]
 pub fn memory_finish(id: String) {
     update(&id, |slot| slot.finish = true);
 }
@@ -170,7 +170,7 @@ fn dispatch(state: &mut Pending, chat: &str) {
         Action::Finish(job) => schedule(job, true),
         Action::Wait(timer) => {
             let chat = chat.to_owned();
-            tauri::async_runtime::spawn(async move {
+            host::async_runtime::spawn(async move {
                 if idle(&timer, IDLE).await {
                     let mut state = PENDING.lock().unwrap_or_else(|p| p.into_inner());
                     if let Some(job) = claim(&mut state.chats, &chat, &timer) {
@@ -214,7 +214,7 @@ impl Drop for Worker {
 fn schedule(job: Job, end: bool) {
     RUNNING.send_modify(|n| *n += 1);
     let worker = Worker;
-    tauri::async_runtime::spawn(async move {
+    host::async_runtime::spawn(async move {
         let _worker = worker;
         let _guard = WRITER.lock().await;
         if CANCEL.is_cancelled() {

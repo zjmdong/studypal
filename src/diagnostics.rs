@@ -3,6 +3,7 @@
 //! It never records what was said, written, shown or typed: no questions, answers,
 //! transcripts, prompts, page images, file names, service addresses or keys. Callers
 //! pass events, timings, counts, device names and error categories only.
+use host::AppHandle;
 use std::{
     fmt::{Display, Write as _},
     fs,
@@ -11,7 +12,6 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
 
 const FILE: &str = "studypal.log";
 const PREVIOUS: &str = "studypal-previous.log";
@@ -105,7 +105,7 @@ macro_rules! diag {
 /// Opens this launch's log and keeps the previous launch's beside it.
 pub fn init(app: &AppHandle) {
     START.get_or_init(Instant::now);
-    // A smoke test logs into its own folder, leaving the installed app's log alone.
+    // A test run logs into its own folder, leaving the installed app's log alone.
     let dir = match crate::test_mode::data_dir() {
         Some(test) => test.join("logs"),
         None => match app.path().app_log_dir() {
@@ -127,7 +127,7 @@ pub fn init(app: &AppHandle) {
             }
         }
     }
-    let version = app.package_info().version.to_string();
+    let version = app.version().to_owned();
     record(
         "app",
         format_args!(
@@ -275,7 +275,7 @@ fn system_report(app: &AppHandle, settings: &str) -> String {
             .unwrap_or_default();
     let perf = PERF.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = String::new();
-    let _ = writeln!(out, "StudyPal {}", app.package_info().version);
+    let _ = writeln!(out, "StudyPal {}", app.version());
     let _ = writeln!(out, "Exported {}", utc(SystemTime::now()));
     let _ = writeln!(
         out,
@@ -340,7 +340,7 @@ fn reveal(path: &Path) -> std::io::Result<()> {
 }
 
 /// Lines from the interface, such as script errors. The interface sends fixed texts only.
-#[tauri::command]
+#[host::command]
 pub fn diag_log(module: String, message: String) {
     let module: String = module
         .chars()
@@ -351,7 +351,7 @@ pub fn diag_log(module: String, message: String) {
 }
 
 /// Packs the logs into a zip in Downloads and shows it. Returns the zip's path.
-#[tauri::command]
+#[host::command]
 pub async fn export_diagnostics(app: AppHandle, settings: String) -> Result<String, String> {
     record("app", "diagnostic log exported");
     let report = system_report(&app, &settings);
@@ -372,7 +372,7 @@ pub async fn export_diagnostics(app: AppHandle, settings: String) -> Result<Stri
         &stamp[8..]
     ));
     let target = path.clone();
-    tauri::async_runtime::spawn_blocking(move || write_zip(&target, dir.as_deref(), &report))
+    host::async_runtime::spawn_blocking(move || write_zip(&target, dir.as_deref(), &report))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("无法导出诊断日志：{e}"))?;

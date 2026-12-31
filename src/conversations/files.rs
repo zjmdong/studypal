@@ -81,7 +81,7 @@ fn list(c: &Connection, f: Filter) -> DbResult<Vec<Value>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[host::command(rename_all = "snake_case")]
 #[allow(clippy::too_many_arguments)] // Keep the existing flat IPC arguments.
 pub async fn list_files(
     db: State<'_, Database>,
@@ -152,7 +152,7 @@ fn sessions(c: &Connection, f: Filter) -> DbResult<Vec<Value>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-#[tauri::command(rename_all = "snake_case")]
+#[host::command(rename_all = "snake_case")]
 pub async fn camera_sessions(
     db: State<'_, Database>,
     project_id: Option<String>,
@@ -245,7 +245,7 @@ async fn read(db: HistoryDb, id: String, mode: ReadMode) -> Cmd<Value> {
     Ok(data)
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn open_file(db: State<'_, Database>, id: String, preview: Option<bool>) -> Cmd<Value> {
     let mode = if preview.unwrap_or(false) {
         ReadMode::Preview
@@ -255,7 +255,7 @@ pub async fn open_file(db: State<'_, Database>, id: String, preview: Option<bool
     read(db.db().await?, id, mode).await
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn file_thumbnail(db: State<'_, Database>, id: String) -> Cmd<Value> {
     read(db.db().await?, id, ReadMode::Thumbnail).await
 }
@@ -303,7 +303,7 @@ fn pdf_copy(c: &Connection, dir: &Path, id: &str) -> DbResult<TempPath> {
 // The launcher may return before the viewer has actually opened the PDF.
 // On Windows a viewer can keep the file locked until the student closes it.
 fn expire(copy: TempPath) {
-    tauri::async_runtime::spawn(async move {
+    host::async_runtime::spawn(async move {
         tokio::time::sleep(PREVIEW_LIFETIME).await;
         loop {
             let path = copy.to_path_buf();
@@ -339,7 +339,7 @@ pub(super) fn reap_preview(entry: &fs::DirEntry, name: &str) {
     }
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn open_in_system(db: State<'_, Database>, id: String) -> Cmd<()> {
     let db = db.db().await?;
     let dir = db.files.clone();
@@ -351,7 +351,7 @@ pub async fn open_in_system(db: State<'_, Database>, id: String) -> Cmd<()> {
     storage::touch(&db.store, id)
         .await
         .map_err(|_| STORAGE_ERROR)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    host::async_runtime::spawn_blocking(move || {
         open::that_detached(&*copy).map_err(|_| OPEN_ERROR)?;
         expire(copy);
         Ok(())
@@ -360,18 +360,14 @@ pub async fn open_in_system(db: State<'_, Database>, id: String) -> Cmd<()> {
     .map_err(|_| OPEN_ERROR)?
 }
 
-#[tauri::command]
-pub async fn delete_file(db: State<'_, Database>, window: WebviewWindow, id: String) -> Cmd<()> {
-    storage::delete(db.db().await?, window, vec![id]).await
+#[host::command]
+pub async fn delete_file(db: State<'_, Database>, app: AppHandle, id: String) -> Cmd<()> {
+    storage::delete(db.db().await?, app, vec![id]).await
 }
 
-#[tauri::command]
-pub async fn delete_files(
-    db: State<'_, Database>,
-    window: WebviewWindow,
-    ids: Vec<String>,
-) -> Cmd<()> {
-    storage::delete(db.db().await?, window, ids).await
+#[host::command]
+pub async fn delete_files(db: State<'_, Database>, app: AppHandle, ids: Vec<String>) -> Cmd<()> {
+    storage::delete(db.db().await?, app, ids).await
 }
 
 #[cfg(test)]

@@ -30,12 +30,10 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Assets\*" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(Repo)frontend\assets\examples\*.png" LinkBase="Assets\examples" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(Repo)assets\examples\*.png" LinkBase="Assets\examples" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(Repo)icons\icon.ico" Link="Assets\studypal.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="$(Native)studypal_mac.dll;$(RichText)studypal_richtext.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll"
+    <Content Include="$(Native)studypal_core.dll;$(RichText)studypal_richtext.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll"
              Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <!-- Release builds carry the parts of it that they use inside the backend. -->
-    <Content Include="$(Native)opencv_world4120.dll" Condition="'$(Configuration)' != 'Release'" Link="opencv_world4120.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The tour asks its questions there. -->

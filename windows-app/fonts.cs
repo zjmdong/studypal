@@ -16,7 +16,7 @@ using System.Windows.Media;
 var here = Folder();
 var assets = Path.Combine(here, "StudyPal", "Assets");
 File.WriteAllBytes(Path.Combine(assets, "StudyPalIcons.ttf"), Icons.Font(File.ReadAllLines(Path.Combine(here, "icons.txt")), File.ReadAllLines(Path.Combine(here, "..", "icons", "interface-outlines.txt"))));
-File.WriteAllBytes(Path.Combine(assets, "BricolageGrotesque.ttf"), Unpack.Run(File.ReadAllBytes(Path.Combine(here, "..", "frontend", "fonts", "BricolageGrotesque.woff2"))));
+File.WriteAllBytes(Path.Combine(assets, "BricolageGrotesque.ttf"), Unpack.Run(File.ReadAllBytes(Path.Combine(here, "..", "assets", "BricolageGrotesque.woff2"))));
 foreach (var name in new[] { "StudyPalIcons.ttf", "BricolageGrotesque.ttf" }) Console.WriteLine($"{name} {new FileInfo(Path.Combine(assets, name)).Length:N0} bytes");
 static string Folder([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 

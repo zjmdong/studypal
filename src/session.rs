@@ -4,14 +4,14 @@ use crate::options::Options;
 use crate::tutor_turn::{Notify, Voice};
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use host::{
+    ipc::{Channel, InvokeResponseBody},
+    AppHandle, State,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
 use std::sync::Arc;
-use tauri::{
-    ipc::{Channel, InvokeResponseBody},
-    AppHandle, Emitter, Manager, State,
-};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -83,8 +83,7 @@ fn turn_notify(app: &AppHandle, id: u32, turn: u32, anchor: String) -> Notify {
 }
 
 fn notify(app: &AppHandle, id: u32, turn: u32, kind: &str, data: Value) {
-    let _ = app.emit_to(
-        "main",
+    let _ = app.emit(
         "tutor",
         json!({"session":id,"turn":turn,"kind":kind,"data":data}),
     );
@@ -159,7 +158,7 @@ pub struct LiveOptions {
     conversation_id: String,
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn list_devices() -> Result<Value, String> {
     tokio::task::spawn_blocking(crate::sensors::devices)
         .await
@@ -167,7 +166,7 @@ pub async fn list_devices() -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn list_camera_modes(camera: String) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || crate::sensors::camera_modes(&camera))
         .await
@@ -175,7 +174,7 @@ pub async fn list_camera_modes(camera: String) -> Result<Value, String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn start_session(
     app: AppHandle,
     state: State<'_, Sessions>,
@@ -197,7 +196,7 @@ pub async fn start_session(
     #[cfg(target_os = "macos")]
     {
         let camera = !config.camera_off && std::env::var_os("STUDYPAL_TEST_VIDEO").is_none();
-        let mic = !config.mic_off && std::env::var_os("STUDYPAL_TEST_WAV").is_none();
+        let mic = !config.mic_off && crate::test_mode::path("STUDYPAL_TEST_WAV").is_none();
         tokio::task::spawn_blocking(move || {
             // Request from the UI app. The sensor child reports denied devices independently.
             if camera {
@@ -272,9 +271,8 @@ pub async fn start_session(
         ("STUDYPAL_TEST_WAV", "--wav"),
         ("STUDYPAL_TEST_FOLLOW_WAV", "--follow-wav"),
         ("STUDYPAL_TEST_VIDEO", "--video"),
-        ("STUDYPAL_CAMERA_ROTATION", "--rotation"),
     ] {
-        if let Some(value) = std::env::var_os(env) {
+        if let Some(value) = crate::test_mode::path(env) {
             cmd.arg(flag).arg(value);
         }
     }
@@ -348,13 +346,13 @@ pub async fn start_session(
     Ok(json!({"save_camera":save_camera}))
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn stop_session(state: State<'_, Sessions>) -> Result<(), String> {
     state.close().await;
     Ok(())
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn sensor_command(
     state: State<'_, Sessions>,
     id: u32,
@@ -574,7 +572,7 @@ async fn run(
                             });
                         }
                         // Preview frames go to the page as raw JPEG bytes. As base64 text in
-                        // an event, each frame was copied several times inside the WebView,
+                        // an event, each frame was copied several times on its way,
                         // which at 4K left gigabytes of garbage between collections.
                         "preview" => {
                             let image = data["image"].as_str().and_then(|url| url.split_once(","));

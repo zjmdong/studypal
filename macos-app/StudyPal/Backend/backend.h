@@ -1,4 +1,4 @@
-// The backend's C interface, see src/native_host.rs.
+// The backend's C interface, see src/lib.rs.
 #include <stddef.h>
 #include <stdint.h>
 /// `kind`: 0 reply, 1 error, 2 event, 3 channel data, 4 channel bytes. Called from any

@@ -6,12 +6,9 @@
 .env.local
 /API_KEY.txt
 /target/
-/gen/
 
 /.venv/
 __pycache__/
-
-/richtext/node_modules/
 
 # Editors and OS
 .vscode/

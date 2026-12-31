@@ -76,7 +76,7 @@ fn child() -> Module {
 fn startup_resolves_dependencies_and_runs_each_migration_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.db");
-    // An existing 0.3 database already has the H-02 migrations.
+    // An existing 0.3 database already has the first migrations.
     drop(Store::open(&path).unwrap());
     for _ in 0..2 {
         let reg = open_at(&path, vec![child(), base()]).unwrap();

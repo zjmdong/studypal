@@ -12,8 +12,9 @@
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="$(Native)studypal_mac.dll;$(Repo)target\debug\opencv_world4120.dll;$(Repo)target\debug\onnxruntime.dll;$(Repo)target\debug\sherpa-onnx-c-api.dll;$(RichText)studypal_richtext.dll"
+    <None Include="$(Native)studypal_core.dll;$(Native)onnxruntime.dll;$(Native)sherpa-onnx-c-api.dll;$(RichText)studypal_richtext.dll"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OldWeb\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(Repo)tests\fixtures\old-web-prefs.json" Link="OldWeb\prefs.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

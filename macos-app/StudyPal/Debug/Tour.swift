@@ -972,7 +972,8 @@ import SwiftUI
         await pause(0.5)
         try await offer("good")
         await updates.check(automatic: true)
-        try check(updates.phase == .offer, "offered by itself")
+        // The app's own check, ten seconds after the start, may be under way instead of this one.
+        try await until("offered by itself") { updates.phase == .offer }
         app.tutor.study.pretend(1)
         try check(!updates.asks, "waits during a study session")
         app.tutor.study.pretend(0)

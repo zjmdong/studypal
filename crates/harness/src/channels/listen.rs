@@ -1,4 +1,4 @@
-//! The listen channel (harness.md §6.4): what the student said becomes the question.
+//! The listen channel: what the student said becomes the question.
 //!
 //! The recording is transcribed by the configured service, the wake word is taken off
 //! either end, and nothing is answered when there is nothing left or when the

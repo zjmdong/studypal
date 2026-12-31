@@ -74,7 +74,7 @@ fn turns(case: &Case) -> Result<(Kind, Vec<AnsweredTurn>)> {
     })
 }
 
-/// The request a question sends through the harness (H-14a text, H-14b live), from the
+/// The request a question sends through the harness (text or live), from the
 /// same input. With `speech`, the student's audio is on and `read_aloud` may be offered.
 pub(super) fn turn_wire(case: &Case, speech: Option<Arc<SpeechQueue>>) -> Result<Vec<u8>> {
     let selection = crate::tutor_turn::selection(&case.options).map_err(anyhow::Error::msg)?;

@@ -35,18 +35,8 @@ struct FollowUp {
     decoy_ask: Option<String>,
 }
 
-#[path = "agenda_grid.rs"]
-mod agenda_grid;
-#[path = "board_sample.rs"]
-mod board_sample;
-#[path = "crowded.rs"]
-mod crowded;
 #[path = "diagnostics.rs"]
 mod diagnostics;
-#[path = "replay_board.rs"]
-mod replay_board;
-#[path = "weekday.rs"]
-mod weekday;
 
 // Only for isolated, synthetic evaluation. Never record provider error bodies.
 struct Meter<'a> {

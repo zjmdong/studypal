@@ -1,4 +1,4 @@
-//! The `read_aloud` tool (H-15) against a local mock speech service: argument checks,
+//! The `read_aloud` tool against a local mock speech service: argument checks,
 //! its place in the speech queue behind the answer, cancelling, slow reading where the
 //! service cannot, and offering it only where JSON mode and tools work together.
 

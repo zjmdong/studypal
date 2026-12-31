@@ -2,7 +2,7 @@
 name = "studypal-host"
 version = "0.1.0"
 edition = "2021"
-description = "The part of Tauri's API the backend uses, for a native interface instead of a WebView"
+description = "Commands, events and paths between the backend and a native interface"
 license = "Apache-2.0"
 publish = false
 

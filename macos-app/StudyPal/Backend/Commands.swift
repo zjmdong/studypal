@@ -117,7 +117,6 @@ extension Backend {
     func memoryEnabled() async throws -> Bool { try await fetch("memory_enabled") }
     func setMemoryEnabled(_ enabled: Bool) async throws { try await call("set_memory_enabled", ["enabled": enabled]) }
     func clearMemory() async throws { try await call("memory_clear") }
-    func exportMemory(_ format: String) async throws -> String { try await fetch("memory_export", ["format": format]) }
     func saveMemory(_ format: String) async throws -> String { try await fetch("memory_save", ["format": format]) }
     func memorySources(_ id: String) async throws -> [JSON] { try await fetch("memory_sources", ["id": id]) }
     func memoryStats() async throws -> JSON { try await call("memory_stats") }

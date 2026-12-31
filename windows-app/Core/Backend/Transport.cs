@@ -16,10 +16,10 @@ public interface ITransport
     void Stop();
 }
 
-/// The Rust backend inside this process: src/native_host.rs, built as a library.
+/// The Rust backend inside this process: src/lib.rs, built as a library.
 public sealed unsafe partial class NativeTransport : ITransport
 {
-    private const string Library = "studypal_mac";
+    private const string Library = "studypal_core";
     private static Action<PacketKind, ulong, byte[]>? receiver;
 
     public void Start(string identifier, string version, Action<PacketKind, ulong, byte[]> receive)

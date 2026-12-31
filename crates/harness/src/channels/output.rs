@@ -1,4 +1,4 @@
-//! The output channel (harness.md §6.4): turns the model's streamed reply into whole
+//! The output channel: turns the model's streamed reply into whole
 //! sentences as soon as each one is complete, and lays the captions out.
 //!
 //! The reply format is the sentence JSON of 0.2.0:
@@ -53,13 +53,10 @@ pub struct ReplyEnd {
     pub cut: bool,
 }
 
-/// What the agent loop hands the model's reply text to, piece by piece (harness.md §8).
+/// What the agent loop hands the model's reply text to, piece by piece.
 ///
 /// Items found before an error are still appended to `out`: they were complete and
 /// shown before the reply failed, as in 0.2.0.
-///
-/// H-08 (the agent loop) is not merged yet; this is the smallest interface the output
-/// channel needs, to be aligned with the loop's when both are in.
 pub trait ReplyProcessor: Send {
     type Item;
     /// A new piece of reply text arrived.
@@ -257,10 +254,6 @@ impl Captions {
     /// The whole answer so far, as the student sees it.
     pub fn text(&self) -> &str {
         &self.answer
-    }
-
-    pub fn into_text(self) -> String {
-        self.answer
     }
 }
 

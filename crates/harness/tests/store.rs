@@ -1,4 +1,4 @@
-//! The SQLite store (H-02).
+//! The SQLite store.
 
 use rusqlite::{params, Transaction};
 use std::path::{Path, PathBuf};

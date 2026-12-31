@@ -445,6 +445,5 @@ public sealed partial class RichTextView : Grid
         return Selected();
     }
     internal RichTextBlock Block => text;
-    internal string Selection => Selected();
 #endif
 }

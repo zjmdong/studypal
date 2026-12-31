@@ -175,16 +175,9 @@ fn median(mut a: Vec<f32>) -> f32 {
 }
 /// Square, so a page that turns can still be compared with itself.
 pub const SIGNATURE: i32 = 64;
-pub struct LabPage {
-    pub plain: Mat,
-    pub crop: Option<Mat>,
-    pub marked: Mat,
-    pub point: Option<Point>,
-    pub matrix: Mat,
-    pub corners: Quad,
-}
 pub struct Snapshot {
-    pub lab: Option<LabPage>,
+    #[cfg(test)]
+    pub corners: Quad,
     pub shot: Shot,
     pub meter: Meter,
     pub signature: Vec<u8>,
@@ -257,13 +250,7 @@ pub(super) fn dwell_point(quad: Option<Quad>, tip: Option<Point2f>) -> Result<Op
     Ok(Some(Point::new(p.x.round() as i32, p.y.round() as i32)))
 }
 
-fn snapshot(
-    frame: &Mat,
-    quad: Quad,
-    tip: Option<Point2f>,
-    limit: i32,
-    lab: bool,
-) -> Result<Snapshot> {
+fn snapshot(frame: &Mat, quad: Quad, tip: Option<Point2f>, limit: i32) -> Result<Snapshot> {
     let w = 1 + dist(quad[0], quad[1]).max(dist(quad[2], quad[3])).round() as i32;
     let h = 1 + dist(quad[1], quad[2]).max(dist(quad[3], quad[0])).round() as i32;
     ensure!(w > 1 && h > 1, "无效纸面");
@@ -303,13 +290,6 @@ fn snapshot(
         0.,
         imgproc::INTER_AREA,
     )?;
-    let plain = if lab {
-        page.try_clone()?
-    } else {
-        Mat::default()
-    };
-    let mut mapped_point = None;
-    let mut full_crop = None;
     let mut roi = None;
     let mut spot = None;
     let stored = encode(&page, limit, 95)?;
@@ -334,19 +314,14 @@ fn snapshot(
         let shrink = (limit as f32 / w.max(h) as f32).min(1.);
         let scaled = |v: i32| (v as f32 * shrink).round() as i32;
         spot = Some((Point::new(scaled(pos.x), scaled(pos.y)), scaled(side)));
-        if lab {
-            mapped_point = Some(pos);
-            full_crop = Some(crop);
-        }
-        if lab {
-            mark(&mut page, pos, side)?;
-        }
     }
     let mut ripple = Mat::default();
     imgproc::laplacian_def(&page_gray, &mut ripple, core::CV_16S)?;
     let (mut mean, mut spread) = (Scalar::default(), Scalar::default());
     core::mean_std_dev_def(&ripple, &mut mean, &mut spread)?;
     Ok(Snapshot {
+        #[cfg(test)]
+        corners: quad,
         shot: Shot {
             page: stored,
             roi,
@@ -363,14 +338,6 @@ fn snapshot(
                 .count() as f32
                 / page_gray.total() as f32,
         },
-        lab: lab.then(|| LabPage {
-            plain,
-            crop: full_crop,
-            marked: page,
-            point: mapped_point,
-            matrix,
-            corners: quad,
-        }),
         signature,
         edges: edge_thumb.data_bytes()?.to_vec(),
         hand_visible: tip.is_some(),
@@ -380,9 +347,6 @@ fn snapshot(
 pub struct Flow {
     paper: Paper,
     pub hands: hands::Hands,
-    pub lab: bool,
-    /// A fixed rotation in degrees for development. Pages turn upright by themselves otherwise.
-    pub rotation: Option<usize>,
     /// Skips page detection and uses the whole picture, turned clockwise by this many degrees.
     pub whole: Option<usize>,
     /// Quarter turns clockwise that show the camera picture with the page upright.
@@ -399,8 +363,6 @@ impl Flow {
         Ok(Self {
             paper: Paper::new()?,
             hands: hands::Hands::new()?,
-            lab: false,
-            rotation: None,
             whole: None,
             view: 0,
             reader: orientation::Reader::new()?,
@@ -420,7 +382,7 @@ impl Flow {
         let (small, scale) = resize(frame, 1920)?;
         let (seen, q, tip) = self.track(&small, now)?;
         let full = |p: Point2f| p * (1. / scale);
-        for (joints, _) in &mut self.hands.skeletons {
+        for joints in &mut self.hands.skeletons {
             *joints = joints.map(full);
         }
         self.finish(
@@ -442,7 +404,7 @@ impl Flow {
         };
         if let Some(degrees) = self.whole {
             self.view = degrees / 90 % 4;
-        } else if self.rotation.is_none() {
+        } else {
             self.orient(frame, quad, now, save)?;
         }
         let mut image = save.then(|| self.snapshot(frame, quad, tip)).transpose()?;
@@ -463,7 +425,7 @@ impl Flow {
                 .hands
                 .skeletons
                 .iter()
-                .map(|(joints, _)| joints[9] - joints[0])
+                .map(|joints| joints[9] - joints[0])
                 .fold(pt(0., 0.), |a, v| {
                     a + v * (1. / dist(v, pt(0., 0.)).max(1.))
                 });
@@ -483,14 +445,10 @@ impl Flow {
     }
     pub fn snapshot(&mut self, frame: &Mat, quad: Quad, tip: Option<Point2f>) -> Result<Snapshot> {
         if let Some(degrees) = self.whole {
-            return snapshot(frame, turned(quad, degrees / 90), tip, 2000, self.lab);
-        }
-        if let Some(degrees) = self.rotation {
-            let quad = turned(sort_quad(quad), degrees / 90);
-            return snapshot(frame, quad, tip, 1400, self.lab);
+            return snapshot(frame, turned(quad, degrees / 90), tip, 2000);
         }
         let turn = self.decision.turn();
-        let mut image = snapshot(frame, turned(quad, turn), tip, 1400, self.lab)?;
+        let mut image = snapshot(frame, turned(quad, turn), tip, 1400)?;
         image.turned = (turn + 4 - self.saved_turn.unwrap_or(turn)) % 4;
         self.saved_turn = Some(turn);
         Ok(image)

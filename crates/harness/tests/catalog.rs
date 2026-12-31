@@ -1,7 +1,8 @@
-//! Tests of the model catalog and selection rules (harness.md §4.3).
+//! Tests of the model catalog and selection rules.
 
 mod common;
 
+use std::collections::HashMap;
 use studypal_harness::llm::catalog::*;
 use studypal_harness::llm::*;
 
@@ -10,6 +11,14 @@ fn settings(url: &str, model: &str) -> ChatSettings {
         url: url.into(),
         model: model.into(),
     }
+}
+
+/// Every purpose's selection, with no special needs.
+fn selections(settings: &ChatSettings) -> Result<HashMap<Purpose, Selection>, LlmError> {
+    PURPOSES
+        .iter()
+        .map(|p| Ok((*p, select_for_settings(settings, *p, ModelNeed::default())?)))
+        .collect()
 }
 
 const VISION: ModelNeed = ModelNeed {
@@ -71,9 +80,6 @@ fn every_purpose_uses_the_typed_model_as_is() {
         assert_eq!(pick.model.id, typed);
         assert_eq!(pick.provider, Some(ProviderId::Zhipu));
     }
-    let catalog = catalog_for(&settings("https://api.deepseek.com", typed));
-    assert!(catalog.models.is_empty(), "presets list no models");
-    assert!(catalog.defaults.values().all(|m| m == typed));
 }
 
 #[test]

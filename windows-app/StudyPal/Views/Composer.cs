@@ -243,6 +243,5 @@ sealed partial class Composer : UserControl
 #if TOUR
     internal TextBox Field => entry;
     internal Button Attach => attach;
-    internal Button SendButton => send;
 #endif
 }

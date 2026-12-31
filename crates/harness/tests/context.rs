@@ -175,27 +175,14 @@ async fn all_30_golden_cases_match_without_budget_trimming() {
 }
 
 #[test]
-fn estimates_and_response_usage_calibration() {
-    let mut est = TokenEstimator::new(100);
+fn estimates_text_and_pictures() {
+    let est = TokenEstimator::new(100);
     assert_eq!(
         (est.text(""), est.text("hello"), est.text("学生abcd")),
         (0, 2, 3)
     );
     let img = Part::Image("synthetic".repeat(500));
     assert_eq!(est.part(&img), 100);
-    est.calibrate(
-        100,
-        Usage {
-            input_tokens: 200,
-            reasoning: 0,
-            cache_miss: None,
-            cached_tokens: 50,
-            output_tokens: 10,
-        },
-    );
-    assert_eq!((est.text("学生abcd"), est.part(&img)), (6, 200));
-    est.calibrate(0, Usage::default());
-    assert_eq!(est.part(&img), 200);
 }
 
 #[test]

@@ -15,7 +15,7 @@ struct StagedPdf {
     pages: Vec<String>,
 }
 
-#[tauri::command]
+#[host::command]
 pub async fn prepare_pdf(
     db: State<'_, Database>,
     chat: String,
@@ -148,7 +148,7 @@ pub(super) fn for_history(
     mut file: FileData,
 ) -> DbResult<FileData> {
     if IndexedPdf::find(c, chat, key)?.is_some() {
-        // Discard H-83's cached provider-specific description and page images.
+        // An earlier version stored a description for one provider and page images.
         file.images.clear();
         file.text = marker(key);
     }

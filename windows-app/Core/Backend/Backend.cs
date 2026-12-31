@@ -14,7 +14,7 @@ public sealed class BackendException(JsonNode? value)
 /// Everything the backend reports on its own.
 public enum BackendEvent
 {
-    Tutor, ConversationChanged, MemoryModel, StorageState, BackgroundUsage, Compaction, ThinkingWarning, DeveloperTurn, UpdateProgress, Restart,
+    Tutor, MemoryModel, StorageState, BackgroundUsage, Compaction, ThinkingWarning, DeveloperTurn, UpdateProgress, Restart,
 }
 
 /// One message of a channel: JSON, or the bytes of a picture.
@@ -26,7 +26,7 @@ public sealed partial class Backend(ITransport transport)
 {
     private static readonly Dictionary<string, BackendEvent> Names = new()
     {
-        ["tutor"] = BackendEvent.Tutor, ["conversation-changed"] = BackendEvent.ConversationChanged, ["memory_model"] = BackendEvent.MemoryModel,
+        ["tutor"] = BackendEvent.Tutor, ["memory_model"] = BackendEvent.MemoryModel,
         ["storage_state"] = BackendEvent.StorageState, ["background_usage"] = BackendEvent.BackgroundUsage, ["compaction"] = BackendEvent.Compaction,
         ["thinking_warning"] = BackendEvent.ThinkingWarning, ["developer-turn"] = BackendEvent.DeveloperTurn,
         ["update-progress"] = BackendEvent.UpdateProgress, ["restart"] = BackendEvent.Restart,

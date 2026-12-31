@@ -1,4 +1,4 @@
-//! Transcription against a local mock server (H-70): each service's address, sign-in,
+//! Transcription against a local mock server: each service's address, sign-in,
 //! request format and result parsing, and the errors.
 
 mod mock_http;

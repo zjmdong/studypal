@@ -1,8 +1,8 @@
-//! The scene channel (harness.md §6.4): what the student is looking at this turn, and the
+//! The scene channel: what the student is looking at this turn, and the
 //! user message that shows it to the model.
 //!
 //! The camera pipeline (the app's `sensors/`) keeps running as it is; the app hands each
-//! turn's scene to the harness through [`SceneSource`]. Attachments (photos, PDF pages the
+//! turn's scene to the harness. Attachments (photos, PDF pages the
 //! page turned into pictures and text) arrive inside the scene, so every picture the model
 //! sees goes through here.
 //!
@@ -36,13 +36,6 @@ pub struct Scene {
     /// The in-app example problem is showing instead of the camera.
     #[serde(default)]
     pub example: bool,
-}
-
-/// Gives the harness the latest scene for a turn. The app implements it with what the
-/// capture process and the page sent; the harness never touches the camera.
-pub trait SceneSource: Send + Sync {
-    /// The scene for the turn starting now, if there is one.
-    fn current(&self) -> Option<Scene>;
 }
 
 /// Attachments that may not be sent. The messages are shown to the student.

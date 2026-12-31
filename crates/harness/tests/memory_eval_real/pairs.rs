@@ -288,7 +288,7 @@ async fn memory_pairs_deepseek() -> Result<()> {
         .await
 }
 
-// Same writer and controls as the H-95 pairs, without a change request.
+// Same writer and controls as the pairs above, without a change request.
 #[tokio::test]
 #[ignore = "real requests, use a new external STUDYPAL_PARALLEL_RESULTS path"]
 async fn memory_parallel_deepseek() -> Result<()> {

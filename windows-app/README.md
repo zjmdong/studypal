@@ -1,17 +1,17 @@
 # StudyPal for Windows
 
-The native interface: WinUI 3 and C#, compiled ahead of time, without a web view. The backend is the same Rust code as on the Mac, called through the C functions in `src/native_host.rs`.
+WinUI 3 and C#, compiled ahead of time, without a web view. The backend is the same Rust code as on the Mac, called through the C functions in `src/lib.rs`.
 
 ## Building
 
-You need Visual Studio 2026 with the workloads *WinUI application development*, *.NET desktop development* and *Desktop development with C++*, plus Rust. Run `setup.ps1` in the repository once; it fetches the models and libraries. A release build also needs Python 3, and builds OpenCV once more the first time (`opencv.ps1`, a few minutes).
+You need Visual Studio 2026 with the workloads *WinUI application development*, *.NET desktop development* and *Desktop development with C++*, plus Rust. Run `setup.ps1` in the repository once; it fetches the models and libraries and builds OpenCV (a few minutes). A release build also needs Python 3.
 
 Open `StudyPal.sln`, choose `x64` and press F5. Or use the script:
 
 | Command | Result |
 | --- | --- |
 | `build.ps1 run` | builds and starts the development app |
-| `build.ps1 test` | all tests of the interface |
+| `build.ps1 test` | all tests of the backend and the interface |
 | `build.ps1 tour <folder>` | walks through the app on throwaway data and saves pictures; with `-Configuration Release` through the compiled one, where some casts fail that work in a debug build |
 | `build.ps1 release` | the compiled app in `out\StudyPal` |
 | `build.ps1 package <folder>` | the same as a zip file |
@@ -33,11 +33,11 @@ The code uses the Chinese text as the key: `Tr("新对话")`. `Core/Strings/en.j
 
 ## Icons and typeface
 
-`icons.txt` gives the icons of `../icons/interface.txt` the codes of Segoe Fluent Icons. `dotnet run fonts.cs` makes the icon font from it and `../icons/interface-outlines.txt`, and unpacks Bricolage Grotesque from `frontend/fonts`. Run it after a change and commit both fonts. Icons have the colour of the text. Bold is `FontWeights.Bold`: Microsoft YaHei has no semibold.
+`icons.txt` gives the icons of `../icons/interface.txt` the codes of Segoe Fluent Icons. `dotnet run fonts.cs` makes the icon font from it and `../icons/interface-outlines.txt`, and unpacks Bricolage Grotesque from `../assets`. Run it after a change and commit both fonts. Icons have the colour of the text. Bold is `FontWeights.Bold`: Microsoft YaHei has no semibold.
 
 ## Setup program and updates
 
-`build.ps1 installer <folder> -Official` makes `StudyPal_<version>_x64-setup.exe`. It keeps the name, the folder, the registry entries and the command line (`/S`, `/P`, `/UPDATE`, `/R`, `/ARGS`, `/NS`, `/D=`) of the earlier Tauri setup, so it replaces an installed StudyPal of either kind, and earlier versions can start it as an update. Without `-Official` it installs the development app for the present user only, under its own name. The package has to be signed with the update key and its version, as before: `cargo tauri signer sign --app-version <version>`.
+`build.ps1 installer <folder> -Official` makes `StudyPal_<version>_x64-setup.exe`. It keeps the name, the folder, the registry entries and the command line (`/S`, `/P`, `/UPDATE`, `/R`, `/ARGS`, `/NS`, `/D=`) of the setup of versions before 0.4.0, so it replaces an installed StudyPal of either kind, and earlier versions can start it as an update. Without `-Official` it installs the development app for the present user only, under its own name. The package has to be signed with the update key and its version, as before: `tauri signer sign --app-version <version>`.
 
 A file that leaves the package goes into `DeleteOldFiles` in `installer/installer.nsi`, or it stays on the computers of the people who update.
 

@@ -29,14 +29,14 @@ body:
     attributes:
       label: StudyPal version · 版本
       description: Settings → About · 设置 → 关于
-      placeholder: "0.1.10"
+      placeholder: "0.4.0"
     validations:
       required: true
   - type: input
-    id: windows
+    id: system
     attributes:
-      label: Windows version · Windows 版本
-      placeholder: Windows 11 23H2
+      label: System · 系统版本
+      placeholder: Windows 11 25H2, macOS 26.1
     validations:
       required: true
   - type: input

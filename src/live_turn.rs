@@ -1,4 +1,4 @@
-//! Live questions through the harness (H-14b): a spoken question goes through the listen
+//! Live questions through the harness: a spoken question goes through the listen
 //! channel, then like a typed one through the scene and the turn runner, with the events
 //! the live page has always received (see `tutor_turn`).
 //!

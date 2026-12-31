@@ -120,7 +120,7 @@ sealed partial class MessageView : UserControl
         const string prefix = "实时学习已结束 · ";
         return text.StartsWith(prefix, StringComparison.Ordinal) ? Tr("实时学习已结束 · {time}", ("time", text[prefix.Length..])) : text;
     }
-    /// frontend/assets/mark.svg, sharp at any scale.
+    /// assets/mark.svg, sharp at any scale.
     public static Viewbox Mark()
     {
         var loop = new Path
