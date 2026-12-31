@@ -35,11 +35,11 @@ public sealed class Settings
     }
     /// All of them, to look at. Change a copy and hand it to `Replace`.
     public Prefs All => new(values);
-    /// New settings, saved together.
+    /// New settings, saved together. The same ones again are another try when the file does not have them yet.
     public void Replace(Prefs next)
     {
         var keys = next.Json.Select(p => p.Key).Union(values.Select(p => p.Key)).Where(key => !Json.Same(values.At(key), next.Json.At(key))).ToList();
-        if (keys.Count == 0) return;
+        if (keys.Count == 0 && !Unsaved) return;
         values = next.Copy().Json;
         store["prefs"] = values;
         Current = Language;

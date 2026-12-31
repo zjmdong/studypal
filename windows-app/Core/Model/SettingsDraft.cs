@@ -520,7 +520,7 @@ public sealed class SettingsDraft
             problem ??= wrong;
         }
         next = next.Trimmed();
-        if (!Saving && typed.Count == 0 && next.Same(old))
+        if (!Saving && typed.Count == 0 && next.Same(old) && !settings.Unsaved)
         {
             Saved = problem is null;
             if (problem is not null) Say(problem, wrong: true);
@@ -574,7 +574,7 @@ public sealed class SettingsDraft
             }
             catch (BackendException error) { problem = UiError(error); }
         }
-        if (newKeys || !next.Same(before))
+        if (newKeys || !next.Same(before) || settings.Unsaved)
         {
             settings.Replace(next);
             Stored?.Invoke(before, newKeys);

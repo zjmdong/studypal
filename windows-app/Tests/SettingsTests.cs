@@ -66,6 +66,16 @@ public sealed class SettingsTests
         room.Draft.Set("theme", "dark");
         await Until(() => room.Draft.Wrong);
         StringAssert.Contains(room.Draft.Note, "无法读写设置文件");
+        // Closing tries once more, and says it where it can still be seen.
+        room.Draft.Close();
+        await Until(() => room.Unsaved.Count > 0);
+        StringAssert.Contains(room.Unsaved[^1], "无法读写设置文件");
+        // Nothing has to change again for the next try.
+        Directory.Delete(room.Blocked);
+        await room.Draft.Open();
+        room.Draft.Save();
+        await Until(() => room.Kept.At("theme").Text() == "dark");
+        Assert.IsFalse(room.Draft.Wrong);
     });
 
     [TestMethod]
