@@ -26,7 +26,7 @@ struct BoardFrame<Head: View, Content: View>: View {
         .navigationSubtitle("")
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button { library.board = nil } label: { Label(tr("回到对话"), systemImage: "chevron.left") }.help(tr("回到对话"))
+                Button { library.board = nil } label: { Label(tr("回到对话"), image: "back") }.help(tr("回到对话"))
             }
             ToolbarItem {
                 if study.live {
@@ -48,10 +48,10 @@ struct SearchBox: View {
     @Binding var text: String
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image("search").foregroundStyle(.secondary)
             TextField(tr(label), text: $text).textFieldStyle(.plain).accessibilityLabel(tr(label))
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                Button { text = "" } label: { Image("clear").foregroundStyle(.secondary) }
                     .buttonStyle(.plain).accessibilityLabel(tr("清除"))
             }
         }
@@ -71,7 +71,7 @@ struct ProjectFilter: View {
             }
             .pickerStyle(.inline).labelsHidden()
         } label: {
-            Label(library.project(project).map(library.name) ?? tr("全部项目"), systemImage: "folder").lineLimit(1)
+            Label(library.project(project).map(library.name) ?? tr("全部项目"), image: "folder").lineLimit(1)
         }
         .menuStyle(.button).glassButton().controlSize(.large)
         .frame(maxWidth: 220).fixedSize(horizontal: true, vertical: false)
@@ -83,9 +83,9 @@ struct EmptyBoard<More: View>: View {
     @ViewBuilder let more: () -> More
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 30, weight: .light)).foregroundStyle(Color.brandBlue)
+            Image(symbol).font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
                 .frame(width: 72, height: 72).background(Color(nsColor: .studyBubble), in: Circle())
-            Text(tr(title)).font(.title3.weight(.semibold))
+            Text(tr(title)).font(.brand(.title3, .semibold))
             Text(tr(note)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
             more()
         }
@@ -98,7 +98,7 @@ struct Notice<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "info.circle").foregroundStyle(Color(nsColor: .studyPoint))
+            Image("info").foregroundStyle(.secondary)
             Text(text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             actions()
@@ -116,7 +116,7 @@ struct ChatLink: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.turn.down.right").imageScale(.small)
+                Image("turn").imageScale(.small).foregroundStyle(.secondary)
                 Text(label).lineLimit(1)
             }
         }

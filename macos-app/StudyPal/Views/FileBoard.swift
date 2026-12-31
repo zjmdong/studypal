@@ -28,9 +28,9 @@ struct FileBoard: View {
                         if shelf.more { ProgressView().controlSize(.small).frame(height: 120).task(id: items.count) { await shelf.next() } }
                     }
                 } else if shelf.isNarrowed {
-                    EmptyBoard(symbol: "magnifyingglass", title: "没有找到文件", note: "换个名字试试，或者放宽筛选条件。") {}
+                    EmptyBoard(symbol: "search", title: "没有找到文件", note: "换个名字试试，或者放宽筛选条件。") {}
                 } else {
-                    EmptyBoard(symbol: "doc", title: "还没有文件", note: "在对话里点输入框左边的 ＋，添加图片、PDF 或文本，之后都能在这里找到。") {
+                    EmptyBoard(symbol: "file", title: "还没有文件", note: "在对话里点输入框左边的 ＋，添加图片、PDF 或文本，之后都能在这里找到。") {
                         Button(tr("去对话里添加")) { library.board = nil }.glassButton(prominent: true).controlSize(.large)
                     }
                 }
@@ -52,8 +52,8 @@ struct FileBoard: View {
                     }
                     .frame(width: 26, height: 26)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: "\(Int((space.ratio * 100).rounded()))%").fontWeight(.semibold)
-                        Text(verbatim: bytesText(stats.used) + " / " + bytesText(stats.limit)).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: "\(Int((space.ratio * 100).rounded()))%").font(.brand(.body, .semibold))
+                        Text(verbatim: bytesText(stats.used) + " / " + bytesText(stats.limit)).font(.brand(.caption1)).foregroundStyle(.secondary)
                     }
                     .monospacedDigit().fixedSize()
                 }
@@ -81,7 +81,7 @@ private struct FileCard: View {
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .studyDivider)))
                     .overlay(alignment: .bottomLeading) {
                         if let badge = item.kind == "pdf" ? "PDF" : item.isCamera ? tr("{n} 张", ["n": item.count]) : nil {
-                            Text(badge).font(.caption.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3)
+                            Text(badge).font(.brand(.caption1, .semibold)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3)
                                 .background(.black.opacity(0.6), in: Capsule()).padding(8)
                         }
                     }
@@ -89,22 +89,22 @@ private struct FileCard: View {
             }
             .buttonStyle(.plain).accessibilityLabel(tr("打开 {name}", ["name": item.title]))
             HStack(spacing: 4) {
-                Text(item.title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(item.title)
+                Text(item.title).font(.brand(.body, .semibold)).lineLimit(1).truncationMode(.middle).help(item.title)
                 Spacer(minLength: 0)
                 MoreMenu(label: tr("{name}的操作", ["name": item.title])) { actions(chat) }
             }
             Text([item.size.map(bytesText), item.pages.map { tr("{n} 页", ["n": $0]) }, dayText(item.at)].compactMap { $0 }.joined(separator: " · "))
-                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            if let chat { ChatLink(label: tr("来自「{name}」", ["name": library.title(chat)]), help: library.title(chat)) { shelf.visit(item) }.font(.callout) }
+                .font(.brand(.callout)).foregroundStyle(.secondary).lineLimit(1)
+            if let chat { ChatLink(label: tr("来自「{name}」", ["name": library.title(chat)]), help: library.title(chat)) { shelf.visit(item) }.font(.brand(.callout)) }
         }
         .contextMenu { actions(chat) }
         .task(id: item) { await load() }
     }
     @ViewBuilder private func actions(_ chat: ChatSummary?) -> some View {
-        Button { shelf.view(item) } label: { Label(tr("打开"), systemImage: "eye") }
-        Button { shelf.visit(item) } label: { Label(tr("跳到对话"), systemImage: "arrow.turn.down.right") }.disabled(chat == nil)
+        Button { shelf.view(item) } label: { Label(tr("打开"), image: "eye") }
+        Button { shelf.visit(item) } label: { Label(tr("跳到对话"), image: "turn") }.disabled(chat == nil)
         Divider()
-        Button(role: .destructive) { shelf.remove(item) } label: { Label(tr("删除"), systemImage: "trash") }
+        Button(role: .destructive) { shelf.remove(item) } label: { Label(tr("删除"), image: "trash") }
     }
     @ViewBuilder private var thumbnail: some View {
         if let picture {
@@ -113,7 +113,7 @@ private struct FileCard: View {
             Text(text).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(12)
         } else if failed {
-            Image(systemName: item.isCamera || item.kind == "image" ? "photo" : "doc.text").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
+            Image(item.isCamera || item.kind == "image" ? "image" : "note").font(.system(size: 28, weight: .light)).foregroundStyle(.secondary)
         } else { Color.clear }
     }
     private func load() async {
@@ -139,7 +139,7 @@ private struct PhotoSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(photos.title).font(.title3.weight(.semibold)).lineLimit(1)
+                Text(photos.title).font(.brand(.title3, .semibold)).lineLimit(1)
                 Spacer()
                 CloseButton(label: tr("关闭附件")) { dismiss() }
             }

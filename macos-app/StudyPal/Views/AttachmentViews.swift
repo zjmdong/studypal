@@ -11,10 +11,10 @@ struct FileChip: View {
                     Image(nsImage: picture).resizable().scaledToFill()
                 } else {
                     VStack(spacing: 3) {
-                        Image(systemName: "doc.text").font(.system(size: 20, weight: .light))
-                        Text(verbatim: ["pdf": "PDF", "txt": "TXT", "md": "MD", "csv": "CSV"][file.format] ?? "FILE").font(.system(size: 10, weight: .bold))
+                        Image("note").font(.system(size: 20, weight: .light))
+                        Text(verbatim: ["pdf": "PDF", "txt": "TXT", "md": "MD", "csv": "CSV"][file.format] ?? "FILE").font(.brand(10, .bold))
                     }
-                    .foregroundStyle(file.format == "pdf" ? Color(nsColor: .systemRed) : .brandBlue)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(nsColor: .studyTint))
                 }
@@ -41,7 +41,7 @@ struct DraftFiles: View {
                     FileChip(file: file) { viewed = file }
                         .overlay(alignment: .topTrailing) {
                             Button { draft.remove(file.id) } label: {
-                                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20).contentShape(Circle())
+                                Image("close").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20).contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .glass(in: Circle(), interactive: true)
@@ -71,7 +71,7 @@ struct MessageFiles: View {
                 let id = ref["id"].string ?? "", name = ref["name"].string ?? ""
                 if let file = files[id] { FileChip(file: file) { open(id) } } else {
                     RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(nsColor: .studyTint)).frame(width: 64, height: 64)
-                        .overlay { if missing.contains(id) { Image(systemName: "questionmark").foregroundStyle(.secondary) } }
+                        .overlay { if missing.contains(id) { Image("question").foregroundStyle(.secondary) } }
                         .help(missing.contains(id) ? tr("本机附件暂不可用") : name)
                         .accessibilityLabel(name)
                 }
@@ -101,7 +101,7 @@ struct FileSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(file.name).font(.title3.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Text(file.name).font(.brand(.title3, .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 CloseButton(label: tr("关闭附件")) { dismiss() }
             }
@@ -131,10 +131,10 @@ struct FileSheet: View {
 
 struct CloseButton: View {
     var label = tr("关闭")
-    var symbol = "xmark"
+    var symbol = "close"
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
+        Button(action: action) { Image(symbol).font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
             .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
             .keyboardShortcut(.cancelAction)

@@ -96,9 +96,11 @@ resources)
   cp -X "$root/frontend/vendor/reader."{js,css} "$here/web/"* "$contents/Resources/web/"
   cp -X "$root/frontend/vendor/fonts/"* "$contents/Resources/web/fonts/"
   cp -X "$root/frontend/assets/"{mark.svg,logo-primary.svg,logo-reverse.svg,ink-loop.webp} "$contents/Resources/brand/"
+  cp -X "$root/frontend/fonts/BricolageGrotesque.woff2" "$contents/Resources/brand/"
   cp -X "$root/frontend/assets/examples/"*.png "$contents/Resources/brand/examples/"
   rm -rf "$contents/Resources/licenses"
   cp -RX "$root/licenses" "$contents/Resources/"
+  cp -X "$root/frontend/fonts/OFL-BricolageGrotesque.txt" "$contents/Resources/licenses/"
   for language in en zh-Hans; do
     mkdir -p "$contents/Resources/$language.lproj"
     cp -X "$root/macos/$language.lproj/InfoPlist.strings" "$contents/Resources/$language.lproj/"

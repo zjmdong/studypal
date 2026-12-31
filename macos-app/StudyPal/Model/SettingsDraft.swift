@@ -7,8 +7,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         tr([.general: "通用", .chat: "对话", .voice: "语音和音色", .api: "API 配置", .storage: "存储", .updates: "软件更新", .about: "关于"][self]!)
     }
     var symbol: String {
-        [.general: "slider.horizontal.3", .chat: "bubble.left", .voice: "waveform", .api: "key", .storage: "externaldrive",
-         .updates: "arrow.triangle.2.circlepath", .about: "info.circle"][self]!
+        [.general: "sliders", .chat: "chat", .voice: "wave", .api: "key", .storage: "rows",
+         .updates: "refresh", .about: "info"][self]!
     }
 }
 

@@ -23,6 +23,9 @@ The live part needs a recorded desk in `STUDYPAL_TOUR_VIDEO`. The parts can run 
 - `StudyPal/Backend`: calls into Rust. `StudyPal/Model`: state. `StudyPal/Views`: windows.
 - `StudyPal/RichText`, `web/`: Markdown and formulas. The web interface's parser runs in a hidden
   page; the result is shown as native text.
+- `StudyPal/Icons.xcassets`: made from `../icons/interface.txt` by `xcrun swift scripts/interface-icons.swift`.
+  Icons have the one colour of the text around them. Latin letters and digits are set in Bricolage Grotesque
+  (`NSFont.brand`), Chinese in the font of the system.
 - `../crates/host`: stands in for the parts of Tauri the backend uses. `../crates/mac`: the backend
   as a library. `../crates/updater`: stands in for Tauri's updater plugin; same package format, key and checks.
 

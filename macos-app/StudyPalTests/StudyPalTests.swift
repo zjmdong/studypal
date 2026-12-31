@@ -17,6 +17,46 @@ import XCTest
         XCTAssertEqual(json["new"]["a"].string, "中")
     }
 
+    /// An icon that lacks a size is just empty on screen.
+    func testIconsHaveEverySize() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let names = try String(contentsOf: root.appendingPathComponent("icons/interface.txt"), encoding: .utf8)
+            .split(separator: "\n").filter { !$0.hasPrefix("#") }.map { String($0.prefix { $0 != ":" }) }
+        XCTAssertGreaterThan(names.count, 60)
+        for name in names {
+            let icon = try XCTUnwrap(NSImage(named: name), name)
+            for scale in [NSImage.SymbolScale.small, .medium, .large] {
+                let image = try XCTUnwrap(icon.withSymbolConfiguration(.init(pointSize: 16, weight: .regular, scale: scale)), name)
+                let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4,
+                                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+                image.draw(in: NSRect(x: 0, y: 0, width: 40, height: 40))
+                NSGraphicsContext.restoreGraphicsState()
+                let drawn = (0..<1600).contains { (bitmap.colorAt(x: $0 % 40, y: $0 / 40)?.alphaComponent ?? 0) > 0.5 }
+                XCTAssertTrue(drawn, "\(name) \(scale.rawValue)")
+            }
+        }
+    }
+
+    func testChineseTextNamesItsLanguage() async throws {
+        let source = "两边**开方**。\n\n- 再看右边。"
+        await RichText.shared.prepare([source])
+        let text = RichBuilder.text(try XCTUnwrap(RichText.shared.blocks(source)))
+        var range = NSRange()
+        XCTAssertEqual(text.attribute(.language, at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: text.length)) as? String, "zh-Hans")
+        XCTAssertEqual(range.length, text.length)
+    }
+
+    func testTheBrandFontIsUsedForLatinAndTheSystemForChinese() {
+        for weight in [NSFont.Weight.regular, .medium, .semibold, .bold] {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Study 12 中文。", attributes: [.font: NSFont.brand(13, weight)]))
+            let fonts = (CTLineGetGlyphRuns(line) as? [CTRun] ?? []).compactMap { (CTRunGetAttributes($0) as? [NSAttributedString.Key: Any])?[.font] as? NSFont }
+            XCTAssertEqual(fonts.first?.familyName?.contains("Bricolage"), true)
+            XCTAssertEqual(fonts.last?.familyName, "PingFang SC")
+        }
+    }
+
     func testDaysInTheSidebar() {
         let now = Date(), day: Int64 = 86_400_000, time = Int64(now.timeIntervalSince1970 * 1000)
         XCTAssertEqual(dayText(time, now: now), "今天")

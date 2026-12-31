@@ -221,7 +221,7 @@ struct SidebarView: View {
         .floatingBar { ProfileRow() }
         .toolbar {
             ToolbarItem {
-                Button { library.newChat() } label: { Label(tr("新对话"), systemImage: "square.and.pencil") }
+                Button { library.newChat() } label: { Label(tr("新对话"), image: "new") }
                     .help(tr("新对话"))
             }
         }
@@ -231,28 +231,28 @@ struct SidebarView: View {
     @ViewBuilder private var found: some View {
         let chats = library.search(query)
         Section(tr("找到的对话")) {
-            if chats.isEmpty { Text(tr("没有找到相符的对话。")).font(.callout).foregroundStyle(.secondary) }
+            if chats.isEmpty { Text(tr("没有找到相符的对话。")).font(.brand(.callout)).foregroundStyle(.secondary) }
             ForEach(chats) { ChatRow(chat: $0, naming: $naming, moving: $moving, showsProject: true).tag(Place.conversation($0.id)) }
         }
     }
     @ViewBuilder private var places: some View {
         Section {
-            Label(tr("记忆"), systemImage: "bookmark").tag(Place.memory)
-            Label(tr("文件"), systemImage: "doc").tag(Place.files)
+            SideLabel(tr("记忆"), "bookmark").listItemTint(.fixed(.secondary)).tag(Place.memory)
+            SideLabel(tr("文件"), "file").listItemTint(.fixed(.secondary)).tag(Place.files)
         }
         Section {
             // Not a section header: macOS folds a section away when its header is clicked.
             HStack {
-                Text(tr("项目")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                Text(tr("项目")).font(.brand(11, .semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { naming = .newProject(nil) } label: { Image(systemName: "plus").frame(width: 24, height: 20).contentShape(Rectangle()) }
+                Button { naming = .newProject(nil) } label: { Image("plus").frame(width: 24, height: 20).contentShape(Rectangle()) }
                     .buttonStyle(.borderless)
                     .help(tr("新建项目"))
                     .accessibilityLabel(tr("新建项目"))
             }
             .padding(.trailing, -4)
             if library.loaded, library.chats.isEmpty, library.projects.count < 2 {
-                Text(tr("开始对话后，会在这里找到记录。")).font(.callout).foregroundStyle(.secondary)
+                Text(tr("开始对话后，会在这里找到记录。")).font(.brand(.callout)).foregroundStyle(.secondary)
             } else {
                 ForEach(shown) { ProjectGroup(project: $0, naming: $naming, moving: $moving) }
             }
@@ -261,15 +261,25 @@ struct SidebarView: View {
             DisclosureGroup(isExpanded: $archiveOpen) {
                 ForEach(archived) { project in
                     HStack {
-                        Text(project.name).lineLimit(1)
+                        Text(project.name).font(.brand(.body)).lineLimit(1)
                         Spacer()
                         Button(tr("恢复")) { library.archive(project, false) }.buttonStyle(.borderless).tint(.brandBlue)
                     }
                 }
             } label: {
-                Label(tr("已归档的项目"), systemImage: "archivebox").badge(archived.count)
+                SideLabel(tr("已归档的项目"), "archive").badge(archived.count)
             }
+            .listItemTint(.fixed(.secondary))
         }
+    }
+}
+
+/// macOS sets the font of a whole label in a sidebar, so the text has its own.
+private struct SideLabel: View {
+    let text: String, icon: String
+    init(_ text: String, _ icon: String) { (self.text, self.icon) = (text, icon) }
+    var body: some View {
+        Label { Text(text).font(.brand(.body)) } icon: { Image(icon) }
     }
 }
 
@@ -286,13 +296,13 @@ private struct ProfileRow: View {
     private var row: some View {
         HStack(spacing: 10) {
             Text(settings.nickname.first.map(String.init) ?? tr("我"))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.brand(13, .semibold))
                 .foregroundStyle(Color.brandBlue)
                 .frame(width: 28, height: 28)
                 .background(Color.brandBlue.opacity(0.16), in: Circle())
-            Text(settings.nickname).fontWeight(.medium).lineLimit(1)
+            Text(settings.nickname).font(.brand(.body, .medium)).lineLimit(1)
             Spacer()
-            Image(systemName: "gearshape").foregroundStyle(.secondary)
+            Image("settings").foregroundStyle(.secondary)
         }
         .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 6)
         .contentShape(Capsule())
@@ -314,7 +324,7 @@ private struct ProjectGroup: View {
         DisclosureGroup(isExpanded: open) {
             Group {
                 if chats.isEmpty {
-                    Text(tr("还没有对话，可以把对话拖到这里。")).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(tr("还没有对话，可以把对话拖到这里。")).font(.brand(.callout)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         .modifier(RowMark(project: project.id, chat: ""))
                 }
                 ForEach(chats) { chat in
@@ -325,8 +335,8 @@ private struct ProjectGroup: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Label(library.name(of: project), systemImage: "folder").lineLimit(1)
-                Text(String(chats.count)).font(.caption).foregroundStyle(.secondary)
+                SideLabel(library.name(of: project), "folder").lineLimit(1)
+                Text(String(chats.count)).font(.brand(.caption1)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 MoreMenu(label: tr("{name}的操作", ["name": library.name(of: project)])) { actions }.opacity(hovering ? 1 : 0)
             }
@@ -335,12 +345,13 @@ private struct ProjectGroup: View {
             .contextMenu { actions }
             .modifier(RowMark(project: project.id))
         }
+        .listItemTint(.fixed(.secondary))
     }
     @ViewBuilder private var actions: some View {
-        Button { library.newChat(in: project.id) } label: { Label(tr("在这里新建对话"), systemImage: "square.and.pencil") }
+        Button { library.newChat(in: project.id) } label: { Label(tr("在这里新建对话"), image: "new") }
         if !project.is_default {
-            Button { naming = .project(project) } label: { Label(tr("重命名"), systemImage: "pencil") }
-            Button { library.archive(project, true) } label: { Label(tr("归档"), systemImage: "archivebox") }
+            Button { naming = .project(project) } label: { Label(tr("重命名"), image: "pen") }
+            Button { library.archive(project, true) } label: { Label(tr("归档"), image: "archive") }
         }
     }
 }
@@ -358,30 +369,30 @@ private struct ChatRow: View {
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(library.title(chat)).lineLimit(1).truncationMode(.tail).help(library.title(chat))
+                Text(library.title(chat)).font(.brand(.body)).lineLimit(1).truncationMode(.tail).help(library.title(chat))
                 if showsProject, let project = library.owner(of: chat) {
-                    Text(library.name(of: project)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(library.name(of: project)).font(.brand(.caption1)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             ZStack(alignment: .trailing) {
-                Text(dayText(chat.updated)).font(.caption).foregroundStyle(.secondary).opacity(hovering ? 0 : 1)
+                Text(dayText(chat.updated)).font(.brand(.caption1)).foregroundStyle(.secondary).opacity(hovering ? 0 : 1)
                 MoreMenu(label: tr("{name}的操作", ["name": library.title(chat)])) { actions }.opacity(hovering ? 1 : 0)
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu { actions }
-        .draggable(ChatDrag.shared.lift(chat.id)) { Label(library.title(chat), systemImage: "bubble.left").padding(8) }
+        .draggable(ChatDrag.shared.lift(chat.id)) { Label(library.title(chat), image: "chat").padding(8) }
     }
     @ViewBuilder private var actions: some View {
-        Button { naming = .chat(chat, library.title(chat)) } label: { Label(tr("重命名"), systemImage: "pencil") }
-        Button { moving = chat } label: { Label(tr("移到别的项目…"), systemImage: "folder") }
+        Button { naming = .chat(chat, library.title(chat)) } label: { Label(tr("重命名"), image: "pen") }
+        Button { moving = chat } label: { Label(tr("移到别的项目…"), image: "folder") }
         if let project = library.owner(of: chat), !project.is_default, let home = library.defaultProject {
-            Button { library.move(chat.id, to: home.id) } label: { Label(tr("移出项目"), systemImage: "arrow.uturn.backward") }
+            Button { library.move(chat.id, to: home.id) } label: { Label(tr("移出项目"), image: "undo") }
         }
         Divider()
-        Button(role: .destructive) { library.delete(chat.id) } label: { Label(tr("删除对话"), systemImage: "trash") }
+        Button(role: .destructive) { library.delete(chat.id) } label: { Label(tr("删除对话"), image: "trash") }
     }
 }
 
@@ -431,7 +442,7 @@ private struct NameSheet: View {
                 .onSubmit(save)
                 .onChange(of: name) { if $0.count > setup.limit { name = String($0.prefix(setup.limit)) } }
                 .accessibilityLabel(tr(setup.title))
-            if !problem.isEmpty { Text(uiError(problem)).font(.callout).foregroundStyle(.red) }
+            if !problem.isEmpty { Text(uiError(problem)).font(.brand(.callout)).foregroundStyle(.red) }
         } buttons: {
             Spacer()
             Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction).glassButton()

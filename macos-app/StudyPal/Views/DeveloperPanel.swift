@@ -60,7 +60,7 @@ struct DeveloperPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(tr("开发者面板")).font(.title3.weight(.semibold))
+                Text(tr("开发者面板")).font(.brand(.title3, .semibold))
                 Spacer()
                 if developer.hasDemo { Button(tr("运行演示回合")) { developer.demo() }.disabled(developer.playing).glassButton() }
                 CloseButton { developer.isOpen = false }
@@ -71,8 +71,8 @@ struct DeveloperPanel: View {
                 HStack(spacing: 0) {
                     List(developer.rows, id: \.self, selection: Binding { current } set: { developer.selected = $0?["turn_id"].string }) { row in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: row["capability"].string ?? "").fontWeight(.semibold)
-                            Text(verbatim: row["model"].string ?? "").font(.callout).foregroundStyle(.secondary)
+                            Text(verbatim: row["capability"].string ?? "").font(.brand(.body, .semibold))
+                            Text(verbatim: row["model"].string ?? "").font(.brand(.callout)).foregroundStyle(.secondary)
                             Text(verbatim: String((row["turn_id"].string ?? "").suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 3)
@@ -91,12 +91,12 @@ struct DeveloperPanel: View {
         let state = ["completed": "已完成", "cancelled": "已取消", "failed": "失败"][record["status"].string ?? ""] ?? "进行中"
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(verbatim: record["capability"].string ?? "").font(.headline)
+                Text(verbatim: record["capability"].string ?? "").font(.brand(.headline))
                 Text(verbatim: record["model"].string ?? "").foregroundStyle(.secondary)
                 Spacer()
                 Button(tr("导出本轮")) { developer.export(id) }.glassButton()
             }
-            Text(verbatim: tr(state) + " · " + id).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(verbatim: tr(state) + " · " + id).font(.brand(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
             HStack(spacing: 28) {
                 metric("首字", record["first_ms"].double.map { "\(Int($0)) ms" })
                 metric("总耗时", record["total_ms"].double.map { "\(Int($0)) ms" })
@@ -115,8 +115,8 @@ struct DeveloperPanel: View {
     }
     private func metric(_ name: String, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(tr(name)).font(.callout).foregroundStyle(.secondary)
-            Text(verbatim: value ?? "—").fontWeight(.semibold).monospacedDigit()
+            Text(tr(name)).font(.brand(.callout)).foregroundStyle(.secondary)
+            Text(verbatim: value ?? "—").font(.brand(.body, .semibold)).monospacedDigit()
         }
     }
     private struct Section_<Row: View>: View {
@@ -130,7 +130,7 @@ struct DeveloperPanel: View {
                     ForEach(Array(items.enumerated()), id: \.offset) { row($0.element) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-            } label: { Text(tr(title)).fontWeight(.semibold) }
+            } label: { Text(tr(title)).font(.brand(.body, .semibold)) }
         }
     }
     private struct Ledger: View {
@@ -147,7 +147,7 @@ struct DeveloperPanel: View {
                     }
                 }
             }
-            .font(.callout)
+            .font(.brand(.callout))
         }
     }
 }

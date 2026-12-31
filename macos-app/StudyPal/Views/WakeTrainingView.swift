@@ -7,8 +7,8 @@ struct WakeTrainingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                CloseButton(label: tr("返回语音设置"), symbol: "chevron.left") { draft.endTraining() }
-                Text(tr("录入唤醒词")).font(.title3.weight(.semibold))
+                CloseButton(label: tr("返回语音设置"), symbol: "back") { draft.endTraining() }
+                Text(tr("录入唤醒词")).font(.brand(.title3, .semibold))
                 Spacer()
                 Picker(tr("要训练的唤醒词"), selection: Binding { training.phrase } set: { training.start($0) }) {
                     ForEach(training.words, id: \.self) { Text(verbatim: $0).tag($0) }
@@ -19,14 +19,14 @@ struct WakeTrainingView: View {
             .padding(16)
             Spacer()
             VStack(spacing: 14) {
-                Text(training.guide).font(.title3).foregroundStyle(.secondary)
+                Text(training.guide).font(.brand(.title3)).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).frame(minHeight: 28)
                     .accessibilityAddTraits(.updatesFrequently)
-                Text(verbatim: training.phrase).font(.system(size: 44, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.4)
+                Text(verbatim: training.phrase).font(.brand(44, .semibold)).lineLimit(1).minimumScaleFactor(0.4)
                 // What is still to be said, fading out.
                 VStack(spacing: 8) {
                     ForEach(training.step..<5, id: \.self) { turn in
-                        Text(verbatim: training.phrase).font(.title2).lineLimit(1)
+                        Text(verbatim: training.phrase).font(.brand(.title2)).lineLimit(1)
                             .opacity(0.42 - Double(turn - training.step) * 0.1)
                     }
                 }

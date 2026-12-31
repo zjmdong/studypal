@@ -29,7 +29,7 @@ struct MeterRow: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 12))
+        .font(.brand(12))
         .foregroundStyle(.secondary)
         .frame(height: 24)
     }
@@ -46,7 +46,7 @@ struct UsagePanel: View {
     @EnvironmentObject private var usage: ChatUsage
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("用量")).font(.headline)
+            Text(tr("用量")).font(.brand(.headline))
             if let all = usage.all { table(all) } else {
                 Text(tr("此服务未提供用量，所以这里没有数字。想了解用了多少，请到服务商的网站查看。")).foregroundStyle(.secondary)
             }
@@ -65,7 +65,7 @@ struct UsagePanel: View {
                 if turn != nil { Text(tr("这一轮")) }
                 Text(tr("整个对话"))
             }
-            .font(.system(size: 12)).foregroundStyle(.secondary)
+            .font(.brand(12)).foregroundStyle(.secondary)
             line("小派读的", columns.map { Tokens.count($0.input) })
             line("其中读过的内容（更便宜）", columns.map { Tokens.count($0.cached) }, sub: true)
             line("小派写的", columns.map { Tokens.count($0.output) })
@@ -74,18 +74,18 @@ struct UsagePanel: View {
                 line(english ? "Q&A" : "问答", (turn.map { [$0.brief] } ?? []) + [usage.answer?.brief ?? "—"], sub: true)
                 line(english ? "Summaries and memory" : "自动整理和记忆", (turn == nil ? [] : ["—"]) + [background.brief], sub: true)
             }
-            if all.cost != nil { line("估算费用", columns.map { $0.cost?.text() ?? "—" }).fontWeight(.semibold) }
+            if all.cost != nil { line("估算费用", columns.map { $0.cost?.text() ?? "—" }, weight: .semibold) }
         }
         .monospacedDigit()
         Text(tr("数字的单位是 token，大约 1 个汉字算 1 个。") + (all.cost == nil ? "" : tr("费用是估算，以 DeepSeek 账单为准。")))
-            .font(.system(size: 12)).foregroundStyle(.secondary)
+            .font(.brand(12)).foregroundStyle(.secondary)
     }
-    private func line(_ name: String, _ values: [String], sub: Bool = false) -> some View {
+    private func line(_ name: String, _ values: [String], sub: Bool = false, weight: NSFont.Weight = .regular) -> some View {
         GridRow {
             Text(tr(name)).padding(.leading, sub ? 14 : 0).frame(maxWidth: .infinity, alignment: .leading).gridColumnAlignment(.leading)
             ForEach(values.indices, id: \.self) { Text(values[$0]) }
         }
-        .font(.system(size: sub ? 12 : 13)).foregroundStyle(sub ? .secondary : .primary)
+        .font(.brand(sub ? 12 : 13, weight)).foregroundStyle(sub ? .secondary : .primary)
     }
 }
 
@@ -94,7 +94,7 @@ struct ContextPanel: View {
     @EnvironmentObject private var models: ModelChoice
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("上下文")).font(.headline)
+            Text(tr("上下文")).font(.brand(.headline))
             if let context = usage.context { content(context) }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -104,9 +104,9 @@ struct ContextPanel: View {
     @ViewBuilder private func content(_ context: ContextUse) -> some View {
         let parts = ContextUse.names.compactMap { key, name in context.parts[key].flatMap { $0 > 0 ? (key: key, name: tr(name), tokens: $0) : nil } }
         let left = context.compactAt - context.used
-        Text(tr("小派每次回答，都会把这个对话从头看一遍。")).font(.system(size: 12)).foregroundStyle(.secondary)
+        Text(tr("小派每次回答，都会把这个对话从头看一遍。")).font(.brand(12)).foregroundStyle(.secondary)
         HStack(alignment: .firstTextBaseline) {
-            Text(tr("已用 {share}", ["share": context.share(context.used)])).font(.system(size: 20, weight: .semibold))
+            Text(tr("已用 {share}", ["share": context.share(context.used)])).font(.brand(20, .semibold))
             Spacer()
             Text(Tokens.count(context.used) + " / " + Tokens.count(context.limit)).foregroundStyle(.secondary)
         }
@@ -121,7 +121,7 @@ struct ContextPanel: View {
             .frame(height: 10).background(.quaternary).clipShape(Capsule())
             let at = context.compactAt / context.limit
             Rectangle().fill(.primary).frame(width: 2, height: 16).offset(x: box.size.width * at - 1, y: -3)
-            Text(tr("{n}% 自动整理", ["n": Int((at * 100).rounded())])).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+            Text(tr("{n}% 自动整理", ["n": Int((at * 100).rounded())])).font(.brand(11)).foregroundStyle(.secondary).fixedSize()
                 .position(x: box.size.width * at, y: 23)
         }
         .frame(height: 30)
@@ -132,7 +132,7 @@ struct ContextPanel: View {
         .monospacedDigit()
         if usage.summarizing || left > 0 {
             Text(usage.summarizing ? tr("正在自动整理，你可以继续提问。") : tr("再用 {n} 就会自动整理，对话可以一直继续。", ["n": Tokens.count(left)]))
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .font(.brand(12)).foregroundStyle(.secondary)
         }
         if context.window > 0, let model = models.model {
             HStack {
@@ -140,7 +140,7 @@ struct ContextPanel: View {
                 Spacer()
                 Text(Tokens.count(context.window))
             }
-            .font(.system(size: 12)).foregroundStyle(.secondary)
+            .font(.brand(12)).foregroundStyle(.secondary)
         }
     }
     private func colour(_ key: String) -> Color { Color(nsColor: NSColor.studyParts[key] ?? .gray) }
@@ -153,7 +153,7 @@ struct ContextPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(Tokens.count(tokens)).foregroundStyle(.secondary)
-            Text(context.share(tokens)).fontWeight(.semibold)
+            Text(context.share(tokens)).font(.brand(.body, .semibold))
         }
     }
 }
@@ -171,9 +171,9 @@ struct ModelButton: View {
                     if models.adjustable {
                         Text(models.effort == "none" ? level : tr(ModelChoice.names[models.effort] ?? "")).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    Image("down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
-                .font(.system(size: 13))
+                .font(.brand(13))
                 .padding(.horizontal, 12).frame(height: 32)
                 .contentShape(Capsule())
             }
@@ -196,18 +196,18 @@ struct ModelPanel: View {
         let at = min(moving ?? levels.firstIndex(of: models.effort) ?? 0, levels.count - 1), level = levels[at]
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(models.adjustable ? models.levelName(level) : tr("不能调节思考")).font(.headline)
+                Text(models.adjustable ? models.levelName(level) : tr("不能调节思考")).font(.brand(.headline))
                 Spacer()
                 if models.adjustable, level != "none" {
                     let reset = tr(models.model?.always == true ? "恢复默认：最少" : "恢复默认：关闭")
-                    Button { Task { await models.save(effort: "none") } } label: { Image(systemName: "arrow.counterclockwise") }
+                    Button { Task { await models.save(effort: "none") } } label: { Image("restore") }
                         .buttonStyle(.borderless).help(reset).accessibilityLabel(reset)
                 }
             }
             .frame(height: 20)
             LevelSlider(count: levels.count, value: at, name: models.levelName(level), moving: $moving) { await models.save(effort: levels[$0]) }
                 .disabled(!models.adjustable)
-            Text(models.hint(level)).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(models.hint(level)).font(.brand(12)).foregroundStyle(.secondary)
             Divider()
             PanelRow { listOpen.toggle() } label: {
                 HStack {
@@ -216,7 +216,7 @@ struct ModelPanel: View {
                         if let model = models.model { ModelTags(model: model) }
                     }
                     Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Image("chevron").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, -10).padding(.vertical, -5)
@@ -241,7 +241,7 @@ private struct ModelTags: View {
         }
     }
     private func tag(_ name: String, _ colour: NSColor) -> some View {
-        Text(verbatim: name).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color(nsColor: colour))
+        Text(verbatim: name).font(.brand(10, .semibold)).foregroundStyle(Color(nsColor: colour))
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Color(nsColor: colour).opacity(0.14), in: Capsule())
     }
@@ -265,7 +265,7 @@ private struct ModelList: View {
                 models.panelOpen = false
                 // A sheet cannot open while the popover is still closing.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dialog.open(.api) }
-            } label: { Label(tr("前往配置页"), systemImage: "gearshape") }
+            } label: { Label(tr("前往配置页"), image: "settings") }
         }
         .padding(8)
         .frame(width: 250)
@@ -280,10 +280,10 @@ private struct ModelList: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(model.label).lineLimit(1)
                     ModelTags(model: model)
-                    if blind { Text(tr("看不了图，实时学习时不能用")).font(.caption).foregroundStyle(.secondary) }
+                    if blind { Text(tr("看不了图，实时学习时不能用")).font(.brand(.caption1)).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)
-                if chosen { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.brandBlue) }
+                if chosen { Image("check").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary) }
             }
         }
         .disabled(blind)

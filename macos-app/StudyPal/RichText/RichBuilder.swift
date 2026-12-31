@@ -3,6 +3,8 @@ import AppKit
 extension NSAttributedString.Key {
     /// What copying a formula puts on the clipboard.
     static let formulaSource = NSAttributedString.Key("StudyPalFormula")
+    /// "zh-Hans". Without it the system guesses, and now and then sets full stops as traditional Chinese does, in the middle of the line.
+    static let language = NSAttributedString.Key(kCTLanguageAttributeName as String)
 }
 
 /// A formula inside native text. It shrinks when the line is too narrow for it.
@@ -51,6 +53,7 @@ final class FormulaCell: NSTextAttachmentCell {
            (text.attribute(.paragraphStyle, at: text.length - 1, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.isEmpty != false {
             text.deleteCharacters(in: NSRange(location: text.length - 1, length: 1))
         }
+        text.addAttribute(.language, value: "zh-Hans", range: NSRange(location: 0, length: text.length))
         return text
     }
 
@@ -144,7 +147,7 @@ final class FormulaCell: NSTextAttachmentCell {
     }
     private func append(_ text: NSAttributedString, _ style: NSParagraphStyle) {
         let line = NSMutableAttributedString(attributedString: text)
-        let end = line.length > 0 ? line.attributes(at: line.length - 1, effectiveRange: nil).filter { $0.key == .font } : [.font: NSFont.systemFont(ofSize: size)]
+        let end = line.length > 0 ? line.attributes(at: line.length - 1, effectiveRange: nil).filter { $0.key == .font } : [.font: NSFont.brand(size)]
         line.append(NSAttributedString(string: "\n", attributes: end))
         line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
         result.append(line)
@@ -153,7 +156,7 @@ final class FormulaCell: NSTextAttachmentCell {
         let style = style(place, before: before)
         let line = NSMutableAttributedString()
         if let marker = place.marker {
-            let font = NSFont.monospacedDigitSystemFont(ofSize: self.size, weight: .regular)
+            let font = NSFont.brand(self.size, digits: true)
             let width = (marker as NSString).size(withAttributes: [.font: font]).width
             style.firstLineHeadIndent = max(0, place.indent - width - self.size * 0.4)
             style.tabStops = [NSTextTab(textAlignment: .left, location: place.indent)]
@@ -169,12 +172,11 @@ final class FormulaCell: NSTextAttachmentCell {
                 line.append(formula(key, size, ink, display: false))
                 continue
             }
-            var font = run.c == true ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: bold || run.b == true ? .semibold : .regular)
-                : NSFont.systemFont(ofSize: size, weight: bold || run.b == true ? .semibold : .regular)
-            if run.i == true { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            let font = run.c == true ? NSFont.monospacedSystemFont(ofSize: size - 1, weight: bold || run.b == true ? .semibold : .regular)
+                : NSFont.brand(size, bold || run.b == true ? .semibold : .regular)
             var look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
-            // Chinese faces have no italic, so slant what the font cannot.
-            if run.i == true, (run.t ?? "").unicodeScalars.contains(where: { $0.value > 0x2E80 }) { look[.obliqueness] = 0.18 }
+            // Neither the brand font nor Chinese faces have an italic.
+            if run.i == true { look[.obliqueness] = 0.18 }
             if run.c == true { look[.backgroundColor] = NSColor.studyTint }
             if run.m == true { look[.backgroundColor] = NSColor(red: 0.965, green: 0.769, blue: 0.271, alpha: 0.38) }
             if run.s == true { look[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -193,7 +195,7 @@ final class FormulaCell: NSTextAttachmentCell {
         attachment.attachmentCell = FormulaCell(formula, size: size, ink: ink)
         let text = NSMutableAttributedString(attachment: attachment)
         let mark = display ? "$$" : "$"
-        text.addAttributes([.formulaSource: mark + tex + mark, .font: NSFont.systemFont(ofSize: size), .foregroundColor: ink],
+        text.addAttributes([.formulaSource: mark + tex + mark, .font: NSFont.brand(size), .foregroundColor: ink],
                            range: NSRange(location: 0, length: text.length))
         return text
     }

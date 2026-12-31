@@ -20,13 +20,14 @@ struct MainView: View {
             .toolbar {
                 ToolbarItem {
                     if developer.enabled {
-                        Button { developer.isOpen = true } label: { Label(tr("开发者面板"), systemImage: "hammer") }.help(tr("开发者面板"))
+                        Button { developer.isOpen = true } label: { Label(tr("开发者面板"), image: "tool") }.help(tr("开发者面板"))
                     }
                 }
             }
         }
         .overlay(alignment: .top) { ToastView() }
         .background(PlainTitlebar())
+        .background(BrandedSearch())
     }
 }
 
@@ -44,6 +45,26 @@ private struct SteadySidebar: NSViewRepresentable {
     }
     func makeNSView(context: Context) -> Probe { Probe() }
     func updateNSView(_ view: Probe, context: Context) {}
+}
+
+/// The search field comes from the system. It gets our icon and font.
+private struct BrandedSearch: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.dress() }
+        }
+        func dress() {
+            guard let window else { return }
+            func fields(_ view: NSView) -> [NSSearchField] { (view as? NSSearchField).map { [$0] } ?? view.subviews.flatMap(fields) }
+            for field in window.contentView?.superview.map(fields) ?? [] {
+                field.font = .brand(field.font?.pointSize ?? 13)
+                (field.cell as? NSSearchFieldCell)?.searchButtonCell?.image = NSImage(named: "search")
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.dress() }
 }
 
 /// Content softens below the toolbar instead of ending at a line.

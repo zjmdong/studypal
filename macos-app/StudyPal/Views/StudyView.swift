@@ -70,32 +70,32 @@ struct StudyPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: small ? 6 : 12) {
             HStack(spacing: 10) {
-                Label(tr("纸面画面"), systemImage: "camera").font(.headline).lineLimit(1)
+                Label(tr("纸面画面"), image: "camera").font(.brand(.headline)).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(verbatim: study.cameraMode).lineLimit(1)
                 TimelineView(.periodic(from: study.started, by: 1)) { Text(verbatim: study.elapsed(at: $0.date)) }
             }
-            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            .font(.brand(.callout).monospacedDigit()).foregroundStyle(.secondary)
             Viewfinder(preview: study.preview, small: small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             HStack(spacing: 10) {
-                Label(microphone, systemImage: study.microphone.isOn ? "mic" : "mic.slash").lineLimit(1).truncationMode(.middle)
+                Label(microphone, image: study.microphone.isOn ? "mic" : "mic-off").lineLimit(1).truncationMode(.middle)
                     .help(uiError(study.microphone.error ?? microphone))
                 if study.microphone.isOn { LevelBar(meter: study.meter) }
             }
-            .font(.callout).foregroundStyle(.secondary)
+            .font(.brand(.callout)).foregroundStyle(.secondary)
             GlassGroup {
                 HStack(spacing: 8) {
-                    device(.camera, study.camera, "摄像头", "video")
+                    device(.camera, study.camera, "摄像头", "camera")
                     device(.microphone, study.microphone, "麦克风", "mic")
                     toggle(study.gestureWake, tr(study.gestureWake ? "关闭指尖停留唤醒" : "开启指尖停留唤醒（1.5 秒）"), tr("指尖停留唤醒"),
-                           "hand.point.up.left", nil) { study.toggleGesture() }
+                           "pointing", "pointing-off") { study.toggleGesture() }
                     toggle(study.readAloud, tr(study.readAloud ? "关闭回复朗读" : "开启回复朗读"), tr("朗读回复"),
-                           "speaker.wave.2", "speaker.slash") { study.toggleReadAloud() }
+                           "volume", "volume-off") { study.toggleReadAloud() }
                     Spacer(minLength: 4)
                     Button(role: .destructive) { study.end() } label: {
-                        Label(tr("结束学习"), systemImage: "phone.down.fill").lineLimit(1).fixedSize().foregroundStyle(.red)
+                        Label(tr("结束学习"), image: "end").lineLimit(1).fixedSize().foregroundStyle(.red)
                     }
                     .glassButton().help(tr("结束学习"))
                 }
@@ -117,14 +117,13 @@ struct StudyPanel: View {
     }
     private func device(_ device: Study.Device, _ slot: Study.Slot, _ name: String, _ symbol: String) -> some View {
         let label = tr(slot.isWaiting ? "正在切换" + name : (slot.isOn ? "关闭" : "开启") + name)
-        return toggle(slot.isOn, label, label, slot.isWaiting ? symbol : symbol, symbol + ".slash", lit: slot.isWaiting) { study.set(device, !slot.isOn) }
+        return toggle(slot.isOn, label, label, slot.isWaiting ? symbol : symbol, symbol + "-off", lit: slot.isWaiting) { study.set(device, !slot.isOn) }
             .disabled(slot.isWaiting)
     }
-    private func toggle(_ on: Bool, _ help: String, _ label: String, _ symbol: String, _ off: String?, lit: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func toggle(_ on: Bool, _ help: String, _ label: String, _ symbol: String, _ off: String, lit: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: on || lit ? symbol : off ?? symbol).font(.system(size: 15, weight: .medium)).frame(width: 38, height: 38)
-                .overlay { if !on, !lit, off == nil { Capsule().frame(width: 1.8, height: 24).rotationEffect(.degrees(-45)) } }
-                .foregroundStyle(on || lit ? Color.brandBlue : .secondary)
+            Image(on || lit ? symbol : off).font(.system(size: 15, weight: .medium)).frame(width: 38, height: 38)
+                .foregroundStyle(on || lit ? .primary : .secondary)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -163,9 +162,9 @@ private struct Viewfinder: View {
     private var empty: some View {
         let message = study.camera.error != nil ? "摄像头暂不可用" : study.camera == .off ? "摄像头已关闭" : "正在准备纸面画面…"
         return VStack(spacing: small ? 4 : 10) {
-            if !small { Image(systemName: "camera").font(.system(size: 22)).frame(width: 53, height: 53).background(.white.opacity(0.09), in: Circle()) }
-            Text(tr(message)).font(.title3.weight(.semibold))
-            Text(uiError(study.camera.error ?? "可以开启摄像头，或使用示例题面。")).font(.callout).foregroundStyle(.secondary)
+            if !small { Image("camera").font(.system(size: 22)).frame(width: 53, height: 53).background(.white.opacity(0.09), in: Circle()) }
+            Text(tr(message)).font(.brand(.title3, .semibold))
+            Text(uiError(study.camera.error ?? "可以开启摄像头，或使用示例题面。")).font(.brand(.callout)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).frame(maxWidth: 340)
             Button(tr("查看示例题面")) { study.showExample() }.glassButton()
         }
@@ -222,12 +221,12 @@ private struct PaperExample: View {
             let size = min(37, max(16, box.size.width * 0.055))
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(tr("数学练习")).fontWeight(.semibold)
+                    Text(tr("数学练习")).font(.brand(.body, .semibold))
                     Spacer()
-                    Text(tr("代数")).font(.caption).foregroundColor(.gray)
+                    Text(tr("代数")).font(.brand(.caption1)).foregroundColor(.gray)
                 }
                 Divider().padding(.vertical, 8)
-                Text(tr("解方程")).font(.caption).foregroundColor(.gray).padding(.bottom, 6)
+                Text(tr("解方程")).font(.brand(.caption1)).foregroundColor(.gray).padding(.bottom, 6)
                 formula(["3(", "x", " + 2) = 15"], size)
                 formula(["3", "x", " + 6 = 15"], size).padding(.leading, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -246,7 +245,7 @@ private struct PaperExample: View {
         .background(Color(red: 0.847, green: 0.859, blue: 0.867))
         .environment(\.colorScheme, .light)
         .overlay(alignment: .topLeading) {
-            Text(tr("示例题面")).font(.caption).foregroundColor(.white).padding(.horizontal, 10).padding(.vertical, 4)
+            Text(tr("示例题面")).font(.brand(.caption1)).foregroundColor(.white).padding(.horizontal, 10).padding(.vertical, 4)
                 .background(Color.black.opacity(0.75), in: Capsule()).padding(12)
         }
         .accessibilityElement(children: .combine)
@@ -264,7 +263,7 @@ struct ListenLayer: View {
         HStack(spacing: 18) {
             Waveform(meter: study.meter)
             Button { study.finishListening() } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).contentShape(Circle())
+                Image("close").font(.system(size: 13, weight: .semibold)).frame(width: 32, height: 32).contentShape(Circle())
             }
             .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
@@ -300,7 +299,7 @@ struct SlowNote: View {
     @State private var never = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(tr("开启思考后，实时学习的回答会明显变慢。"), systemImage: "clock").fixedSize(horizontal: false, vertical: true)
+            Label(tr("开启思考后，实时学习的回答会明显变慢。"), image: "time").fixedSize(horizontal: false, vertical: true)
             HStack {
                 Toggle(tr("不再提示"), isOn: $never).toggleStyle(.checkbox)
                 Spacer()
@@ -312,7 +311,7 @@ struct SlowNote: View {
                 .glassButton()
             }
         }
-        .font(.callout)
+        .font(.brand(.callout))
         .padding(14)
         .glass(cornerRadius: 20)
     }

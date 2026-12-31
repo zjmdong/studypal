@@ -79,7 +79,7 @@ struct ChatView: View {
                     ForEach(usage.rows(after: message, next: index + 1 < chat.messages.count ? chat.messages[index + 1] : nil)) { CompactionRow(compaction: $0) }
                 }
                 if tutor.pending, tutor.reply == nil {
-                    Text(tr("小派正在想…")).font(.system(size: 14)).foregroundStyle(.secondary).padding(.leading, 38)
+                    Text(tr("小派正在想…")).font(.brand(14)).foregroundStyle(.secondary).padding(.leading, 38)
                 }
             }
             .frame(maxWidth: 740)
@@ -119,8 +119,8 @@ private struct Welcome: View {
             Image(nsImage: Brand.loop).resizable().scaledToFit().frame(width: 125, height: 105)
                 .shadow(color: Color(red: 0.22, green: 0.55, blue: 1).opacity(0.13), radius: 13, y: 12)
                 .accessibilityHidden(true)
-            Text(tr("今天想一起弄懂什么？")).font(.system(size: 34, weight: .semibold)).multilineTextAlignment(.center)
-            Text(tr("我是小派。直接问我，或打开摄像头，一起看纸上的题。")).font(.system(size: 15)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(tr("今天想一起弄懂什么？")).font(.brand(34, .semibold)).multilineTextAlignment(.center)
+            Text(tr("我是小派。直接问我，或打开摄像头，一起看纸上的题。")).font(.brand(15)).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
     }
 }
@@ -132,15 +132,15 @@ private struct Suggestions: View {
         GlassGroup {
             HStack(spacing: 10) {
                 button("看一道例题", "book") { tutor.start(.algebra) }
-                button("理清解题思路", "point.topleft.down.to.point.bottomright.curvepath") { tutor.start(.motion) }
-                button("换一道练习", "pencil.line") { tutor.start(.practice, practice: true) }
+                button("理清解题思路", "path") { tutor.start(.motion) }
+                button("换一道练习", "pen") { tutor.start(.practice, practice: true) }
             }
         }
         .controlSize(.large)
         .disabled(!draft.isEmpty || draft.importing > 0)
     }
     private func button(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(tr(title), systemImage: symbol) }.glassButton()
+        Button(action: action) { Label(tr(title), image: symbol) }.glassButton()
     }
 }
 
@@ -153,7 +153,7 @@ private struct MessageView: View {
     var body: some View {
         switch message.role {
         case "event":
-            Text(eventText).font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            Text(eventText).font(.brand(13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         case "user":
             VStack(alignment: .trailing, spacing: 8) {
                 files
@@ -171,7 +171,7 @@ private struct MessageView: View {
                     if !message.steps.isEmpty { StepsView(message: message, current: current) }
                     if !message.shownText.isEmpty { RichTextView(text: message.shownText).padding(.top, 3) }
                     MoreMenu(label: tr("回复选项")) {
-                        Button { timing = true } label: { Label(tr("查看耗时"), systemImage: "clock") }
+                        Button { timing = true } label: { Label(tr("查看耗时"), image: "time") }
                     }
                     .opacity(current ? 0 : 1)
                 }
@@ -242,7 +242,7 @@ struct Composer: View {
             .disabled(study.listening)
             .accessibilityHidden(study.listening)
             .overlay {
-                if dropping { Label(tr("松开以添加附件"), systemImage: "plus").font(.system(size: 16, weight: .medium)).foregroundStyle(Color.brandBlue) }
+                if dropping { Label(tr("松开以添加附件"), image: "plus").font(.brand(16, .medium)).foregroundStyle(.primary) }
                 if study.listening { ListenLayer() }
             }
             .glass(cornerRadius: 28)
@@ -255,13 +255,13 @@ struct Composer: View {
         .padding(.horizontal, study.live ? 12 : 24)
     }
     private func round(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
+        Button(action: action) { Image(symbol).font(.system(size: 14, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
             .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
             .help(label).accessibilityLabel(label)
     }
     private var attach: some View {
-        Button { attaching.toggle() } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
+        Button { attaching.toggle() } label: { Image("plus").font(.system(size: 15, weight: .medium)).frame(width: 32, height: 32).contentShape(Circle()) }
             .buttonStyle(.plain)
             .glass(in: Circle(), interactive: true)
             .disabled(!draft.acceptsFiles)
@@ -281,14 +281,14 @@ struct Composer: View {
             attaching = false
             // The file dialog cannot open while the popover is still closing.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { draft.pick(images: images) }
-        } label: { Label { Text(tr(name)) } icon: { Image(systemName: symbol).frame(width: 20) } }
+        } label: { Label { Text(tr(name)) } icon: { Image(symbol).frame(width: 20) } }
     }
     private var sendButton: some View {
         // While StudyPal answers, or reads aloud with nothing new to send, this button stops it.
         let stopping = tutor.pending || tutor.speaking && draft.isEmpty
         let label = tr(stopping ? "停止回答" : "发送消息")
         return Button { stopping ? tutor.stop() : tutor.send() } label: {
-            Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.system(size: 14, weight: .bold)).frame(width: 20, height: 20)
+            Image(stopping ? "stop" : "up").font(.system(size: 14, weight: .bold)).frame(width: 20, height: 20)
         }
         .circular()
         .controlSize(.large)

@@ -27,6 +27,53 @@ extension Color {
     static let brandFill = Color(nsColor: .studyFill)
 }
 
+extension NSFont {
+    /// The brand font for Latin letters and digits. Chinese comes from the system in the matching weight.
+    @MainActor static func brand(_ size: CGFloat, _ weight: Weight = .regular, digits: Bool = false) -> NSFont {
+        let key = "\(size) \(weight.rawValue) \(digits)"
+        if let font = made[key] { return font }
+        let system = systemFont(ofSize: size, weight: weight)
+        guard let face else { return system }
+        // The axes "wght" and "opsz" of the variable font.
+        let axes: [NSNumber: NSNumber] = [0x77676874: strengths[weight] ?? 400, 0x6F70737A: NSNumber(value: min(96, max(12, Double(size))))]
+        // Named, because the language of the Mac may lead to the traditional forms.
+        let chinese = NSFontDescriptor(fontAttributes: [.name: "PingFangSC-" + (weight.rawValue < NSFont.Weight.medium.rawValue ? "Regular" : weight == .medium ? "Medium" : "Semibold")])
+        var look: [NSFontDescriptor.AttributeName: Any] = [.variation: axes, .cascadeList: [system.fontDescriptor, chinese]]
+        if digits { look[.featureSettings] = [[NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]] }
+        let font = NSFont(descriptor: face.addingAttributes(look), size: size) ?? system
+        made[key] = font
+        return font
+    }
+    @MainActor private static var made: [String: NSFont] = [:]
+    private static let strengths: [Weight: NSNumber] = [.light: 300, .regular: 400, .medium: 500, .semibold: 600, .bold: 700]
+    @MainActor private static let face: NSFontDescriptor? = Bundle.main.url(forResource: "BricolageGrotesque", withExtension: "woff2", subdirectory: "brand")
+        .flatMap {
+            // Without this the system finds no other weight of it and takes Helvetica.
+            CTFontManagerRegisterFontsForURL($0 as CFURL, .process, nil)
+            return (CTFontManagerCreateFontDescriptorsFromURL($0 as CFURL) as? [NSFontDescriptor])?.first
+        }
+}
+extension Font {
+    /// `fontWeight` has no effect on a font of our own, so the weight is given here.
+    @MainActor static func brand(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font { Font(NSFont.brand(size, weight) as CTFont) }
+    @MainActor static func brand(_ style: NSFont.TextStyle, _ weight: NSFont.Weight? = nil) -> Font {
+        brand(NSFont.preferredFont(forTextStyle: style).pointSize, weight ?? (style == .headline ? .bold : .regular))
+    }
+}
+
+/// The system's button with our font: its own styles replace a font that is set around the button.
+private struct GlassButton: PrimitiveButtonStyle {
+    let prominent: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        let button = Button(role: configuration.role, action: configuration.trigger) { configuration.label.font(.brand(.body)) }
+        if #available(macOS 26, *) {
+            if prominent { button.buttonStyle(.glassProminent).tint(.brandFill) } else { button.buttonStyle(.glass) }
+        } else {
+            if prominent { button.buttonStyle(.borderedProminent).tint(.brandFill) } else { button.buttonStyle(.bordered) }
+        }
+    }
+}
+
 /// Pictures that come with the app.
 enum Brand {
     static func image(_ name: String) -> NSImage {
@@ -43,11 +90,8 @@ extension View {
 
     /// `prominent` is for the one main action of a view.
     @ViewBuilder func glassButton(prominent: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            if prominent { buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(.brandFill) } else { buttonStyle(.glass).buttonBorderShape(.capsule) }
-        } else {
-            if prominent { buttonStyle(.borderedProminent).tint(.brandFill) } else { buttonStyle(.bordered) }
-        }
+        let button = buttonStyle(GlassButton(prominent: prominent))
+        if #available(macOS 26, *) { button.buttonBorderShape(.capsule) } else { button }
     }
     @ViewBuilder func circular() -> some View {
         if #available(macOS 14, *) { buttonBorderShape(.circle) } else { self }
@@ -104,7 +148,7 @@ struct MoreMenu<Items: View>: View {
     let label: String
     @ViewBuilder let items: () -> Items
     var body: some View {
-        Menu(content: items) { Image(systemName: "ellipsis").foregroundStyle(Color.primary.opacity(0.85)).frame(width: 22, height: 18).contentShape(Rectangle()) }
+        Menu(content: items) { Image("more").foregroundStyle(Color.primary.opacity(0.85)).frame(width: 22, height: 18).contentShape(Rectangle()) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help(label).accessibilityLabel(label)
     }
@@ -155,7 +199,7 @@ struct DialogBox<Content: View, Buttons: View>: View {
     @ViewBuilder let buttons: () -> Buttons
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.brand(.title3, .semibold))
             content()
             GlassGroup { HStack(spacing: 8) { buttons() } }.controlSize(.large).padding(.top, 4)
         }

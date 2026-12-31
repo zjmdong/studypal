@@ -13,9 +13,9 @@ struct StepsView: View {
         VStack(alignment: .leading, spacing: 4) {
             if steps.count <= 3 { list(steps) } else {
                 let folded = current ? steps.dropLast(2) : steps[...]
-                StepHead(open: openAll, thought: steps.contains(where: \.isThought), symbol: "slider.horizontal.3", label: summary(steps, folded.count)) {
+                StepHead(open: openAll, thought: steps.contains(where: \.isThought), symbol: "sliders", label: summary(steps, folded.count)) {
                     if steps.contains(where: { $0.record["state"].string == "fail" }) {
-                        Image(systemName: "xmark").foregroundStyle(.red).accessibilityLabel(tr("有工具没有成功"))
+                        Image("close").foregroundStyle(.red).accessibilityLabel(tr("有工具没有成功"))
                     }
                 } action: {
                     openAll.toggle()
@@ -54,12 +54,12 @@ struct StepHead<Meta: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Group { if thought { FlowDots(moving: running) } else { Image(systemName: symbol) } }.frame(width: 18)
+                Group { if thought { FlowDots(moving: running) } else { Image(symbol) } }.frame(width: 18)
                 Text(label).lineLimit(1)
-                meta().font(.system(size: 12))
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                meta().font(.brand(12))
+                Image("chevron").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
             }
-            .font(.system(size: 14))
+            .font(.brand(14))
             .foregroundStyle(hovering || open ? .primary : .secondary)
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -100,13 +100,13 @@ private struct StepView: View {
     let message: ChatMessage
     let current: Bool
     @EnvironmentObject private var follower: ScrollFollower
-    private static let symbols = ["read_pdf": "doc", "read_turns": "bubble.left", "read_aloud": "speaker.wave.2", "search_memory": "bookmark",
+    private static let symbols = ["read_pdf": "file", "read_turns": "chat", "read_aloud": "volume", "search_memory": "bookmark",
                                   "remember": "bookmark", "forget": "bookmark"]
 
     var body: some View {
         let state = step.state(current: current)
         VStack(alignment: .leading, spacing: 2) {
-            StepHead(open: step.isOpen, thought: step.isThought, running: step.isThought && state == .run, symbol: Self.symbols[step.name] ?? "slider.horizontal.3", label: step.label(current: current)) {
+            StepHead(open: step.isOpen, thought: step.isThought, running: step.isThought && state == .run, symbol: Self.symbols[step.name] ?? "sliders", label: step.label(current: current)) {
                 if step.isThought {
                     if state == .run {
                         TimelineView(.periodic(from: step.began, by: 1)) { time in
@@ -133,9 +133,9 @@ private struct StepView: View {
     @ViewBuilder private func mark(_ state: Step.State) -> some View {
         switch state {
         case .run: ProgressView().controlSize(.mini).accessibilityLabel(tr("进行中"))
-        case .done: Image(systemName: "checkmark").accessibilityLabel(tr("已完成"))
-        case .fail: Image(systemName: "xmark").foregroundStyle(.red).accessibilityLabel(tr("没有成功"))
-        case .stop: Image(systemName: "minus").accessibilityLabel(tr("已停止"))
+        case .done: Image("check").accessibilityLabel(tr("已完成"))
+        case .fail: Image("close").foregroundStyle(.red).accessibilityLabel(tr("没有成功"))
+        case .stop: Image("minus").accessibilityLabel(tr("已停止"))
         }
     }
     @ViewBuilder private func thought(_ state: Step.State) -> some View {
@@ -143,7 +143,7 @@ private struct StepView: View {
         if text.isEmpty {
             if state != .run {
                 Text(tr(step.live || step.loaded ? "这段思考没有保存下来。" : step.failed ? "暂时读不到。收起后再点开，会重新读取。" : "正在读取…"))
-                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .font(.brand(14)).foregroundStyle(.secondary)
             }
         } else { ThoughtText(text: text, running: state == .run) }
     }
@@ -169,7 +169,7 @@ struct FactRows: View {
                 }
             }
         }
-        .font(.system(size: 14))
+        .font(.brand(14))
     }
 }
 

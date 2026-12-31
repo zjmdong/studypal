@@ -145,6 +145,7 @@ struct Shared: ViewModifier {
     func body(content: Content) -> some View {
         content
             .id(settings.preferences.language)
+            .font(.brand(.body))
             .background(QuitsWhileOpen())
             .environmentObject(settings)
             .environmentObject(AppModel.shared.library)

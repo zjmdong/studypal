@@ -36,9 +36,9 @@ struct AboutPage: View {
             Section {
                 VStack(spacing: 6) {
                     Image(nsImage: Brand.loop).resizable().scaledToFit().frame(height: 84).accessibilityHidden(true)
-                    Text(verbatim: "StudyPal").font(.title2.weight(.semibold))
+                    Text(verbatim: "StudyPal").font(.brand(.title2, .semibold))
                     Text(tr("指着那一步，开口问，就讲这一步。"))
-                    Text(tr("会看纸面的无感多模态 AI 学习伙伴，陪你在纸上做题。")).font(.callout).foregroundStyle(.secondary)
+                    Text(tr("会看纸面的无感多模态 AI 学习伙伴，陪你在纸上做题。")).font(.brand(.callout)).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity).padding(.vertical, 8)

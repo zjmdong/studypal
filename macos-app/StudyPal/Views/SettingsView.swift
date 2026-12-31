@@ -19,13 +19,13 @@ struct SettingsView: View {
     private var settings: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(tr("设置")).font(.title2.weight(.semibold)).padding(.horizontal, 10).padding(.bottom, 10)
+                Text(tr("设置")).font(.brand(.title2, .semibold)).padding(.horizontal, 10).padding(.bottom, 10)
                 ForEach(SettingsPage.allCases.filter { $0 != .storage || space.stats != nil }) { page in
                     Button { draft.page = page } label: {
-                        Label { Text(page.title) } icon: { Image(systemName: page.symbol).frame(width: 18) }
+                        Label { Text(page.title) } icon: { Image(page.symbol).frame(width: 18) }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10).frame(height: 32)
-                            .foregroundStyle(page == draft.page ? Color.brandBlue : .primary)
+                            .foregroundStyle(.primary)
                             .background(page == draft.page ? Color.brandBlue.opacity(0.14) : .clear, in: Capsule())
                             .contentShape(Capsule())
                     }
@@ -40,11 +40,11 @@ struct SettingsView: View {
             .padding([.leading, .vertical], 12)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Text(draft.page?.title ?? "").font(.title3.weight(.semibold))
+                    Text(draft.page?.title ?? "").font(.brand(.title3, .semibold))
                     Spacer()
                     ZStack {
                         if !draft.note.isEmpty {
-                            Label(draft.note, systemImage: draft.isProblem ? "exclamationmark.circle" : "checkmark").font(.callout)
+                            Label(draft.note, image: draft.isProblem ? "alert" : "check").font(.brand(.callout))
                                 .foregroundStyle(draft.isProblem ? Color.red : .secondary).lineLimit(2)
                                 .transition(.opacity)
                         }
@@ -73,7 +73,7 @@ struct SettingsView: View {
 
 struct PageNote: View {
     let text: String
-    var body: some View { Text(tr(text)).font(.callout.weight(.regular)).foregroundStyle(.secondary) }
+    var body: some View { Text(tr(text)).font(.brand(.callout)).foregroundStyle(.secondary) }
 }
 
 private struct GeneralPage: View {
@@ -189,7 +189,7 @@ private struct VoicePage: View {
                 HStack {
                     Text(draft.voiceFeedback).foregroundStyle(.secondary)
                     Spacer()
-                    Button { draft.preview() } label: { Label(tr("试听音色"), systemImage: "speaker.wave.2") }.glassButton()
+                    Button { draft.preview() } label: { Label(tr("试听音色"), image: "volume") }.glassButton()
                 }
             }
         }
@@ -220,14 +220,14 @@ private struct ServicePage: View {
                     if draft.revealed { TextField(tr("API Key"), text: key, prompt: Text(tr("输入 API Key"))) }
                     else { SecureField(tr("API Key"), text: key, prompt: Text(tr("输入 API Key"))) }
                     let label = tr(draft.revealed ? "隐藏密钥" : "显示密钥")
-                    Button { draft.showKey(reveal: !draft.revealed) } label: { Image(systemName: draft.revealed ? "eye.slash" : "eye") }
+                    Button { draft.showKey(reveal: !draft.revealed) } label: { Image(draft.revealed ? "eye-off" : "eye") }
                         .buttonStyle(.borderless).help(label).accessibilityLabel(label)
                 }
             } header: { PageNote(text: "默认使用 DeepSeek。密钥按服务保存在 macOS 钥匙串中。") } footer: {
                 HStack {
                     Text(draft.apiFeedback).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
-                    Button { draft.test() } label: { Label(tr("测试连接"), systemImage: "checkmark") }.glassButton()
+                    Button { draft.test() } label: { Label(tr("测试连接"), image: "check") }.glassButton()
                 }
             }
         }
@@ -242,10 +242,10 @@ private struct ServicePage: View {
                     if !draft.goModels.contains(where: { $0.id == api.model }) { Text(tr("{name}（已选）", ["name": api.model])).tag(api.model) }
                     ForEach(draft.goModels) { Text($0.image ? $0.name : $0.name + " · " + tr("只能看文字")).tag($0.id) }
                 }
-                Button { draft.loadGoModels(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                Button { draft.loadGoModels(force: true) } label: { Image("retry") }
                     .buttonStyle(.borderless).help(tr("刷新模型列表")).accessibilityLabel(tr("刷新模型列表"))
             }
-            Text(draft.goNote).font(.callout).foregroundStyle(.secondary)
+            Text(draft.goNote).font(.brand(.callout)).foregroundStyle(.secondary)
         } else if draft.builtIn {
             LabeledContent(tr("模型名称")) { Text(verbatim: "DeepSeek " + draft.service.rawValue.uppercased()) + Text(tr("（服务内置）")) }
         } else {

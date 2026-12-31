@@ -9,7 +9,7 @@ struct ComposerField: NSViewRepresentable {
     /// Files or a picture that were pasted.
     let paste: ([Draft.Source]) -> Void
     static let limit = 5000
-    private static let font = NSFont.systemFont(ofSize: 16)
+    private static let font = NSFont.brand(16)
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerField
@@ -19,6 +19,7 @@ struct ComposerField: NSViewRepresentable {
             view.needsDisplay = true
             // Unconfirmed input is not part of the question yet.
             guard !view.hasMarkedText() else { return }
+            view.nameLanguage()
             if view.string.count > ComposerField.limit { view.string = String(view.string.prefix(ComposerField.limit)) }
             parent.text = view.string
         }
@@ -43,11 +44,14 @@ struct ComposerField: NSViewRepresentable {
             let sources = Draft.sources(on: .general)
             if sources.isEmpty { pasteAsPlainText(sender) } else { takeFiles(sources) }
         }
+        func nameLanguage() {
+            if let textStorage { textStorage.addAttribute(.language, value: "zh-Hans", range: NSRange(location: 0, length: textStorage.length)) }
+        }
         override func draw(_ rect: NSRect) {
             super.draw(rect)
             guard string.isEmpty else { return }
             placeholder.draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height),
-                             withAttributes: [.font: ComposerField.font, .foregroundColor: NSColor.secondaryLabelColor])
+                             withAttributes: [.font: ComposerField.font, .language: "zh-Hans", .foregroundColor: NSColor.secondaryLabelColor])
         }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -84,7 +88,10 @@ struct ComposerField: NSViewRepresentable {
         field.placeholder = placeholder
         field.takeFiles = paste
         field.setAccessibilityLabel(tr("给小派发消息"))
-        if field.string != text, !field.hasMarkedText() { field.string = text }
+        if field.string != text, !field.hasMarkedText() {
+            field.string = text
+            field.nameLanguage()
+        }
         field.needsDisplay = true
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {

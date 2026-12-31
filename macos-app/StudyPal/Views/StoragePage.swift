@@ -16,12 +16,12 @@ struct StoragePage: View {
                             Circle().trim(from: 0, to: min(1, ratio))
                                 .stroke(ratio >= 0.9 ? Color(nsColor: .studyPoint) : .brandBlue, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                            Text(verbatim: "\(Int((ratio * 100).rounded()))%").font(.title3.weight(.semibold)).monospacedDigit()
+                            Text(verbatim: "\(Int((ratio * 100).rounded()))%").font(.brand(.title3, .semibold)).monospacedDigit()
                         }
                         .frame(width: 96, height: 96)
                         VStack(alignment: .leading, spacing: 7) {
-                            (Text(verbatim: bytesText(stats.used)).fontWeight(.semibold) + Text(verbatim: " / " + bytesText(limit)).foregroundColor(.secondary))
-                                .font(.title3)
+                            (Text(verbatim: bytesText(stats.used)).font(.brand(.title3, .semibold)) + Text(verbatim: " / " + bytesText(limit)).foregroundColor(.secondary))
+                                .font(.brand(.title3))
                             ForEach(Self.kinds, id: \.0) { kind, name, colour in
                                 HStack(spacing: 8) {
                                     Circle().fill(Color(nsColor: NSColor.studyParts[colour] ?? .gray)).frame(width: 8, height: 8)
@@ -65,8 +65,8 @@ struct CleanDialog: View {
                     let (name, note) = Self.names[group.reason] ?? (group.reason, "{n}")
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(tr(name)).fontWeight(.semibold)
-                            Text(tr(note, ["n": group.count.formatted()])).font(.callout).foregroundStyle(.secondary)
+                            Text(tr(name)).font(.brand(.body, .semibold))
+                            Text(tr(note, ["n": group.count.formatted()])).font(.brand(.callout)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text(bytesText(group.bytes))

@@ -22,15 +22,15 @@ struct TutorPage: View {
                 GlassGroup {
                     HStack(spacing: 8) {
                         Spacer()
-                        Button { draft.deleteProfile() } label: { Label(tr("删除配置"), systemImage: "trash") }.disabled(draft.values.configs.count < 2).glassButton()
-                        Button { naming = true } label: { Label(tr("新增配置"), systemImage: "plus") }.glassButton()
+                        Button { draft.deleteProfile() } label: { Label(tr("删除配置"), image: "trash") }.disabled(draft.values.configs.count < 2).glassButton()
+                        Button { naming = true } label: { Label(tr("新增配置"), image: "plus") }.glassButton()
                     }
                 }
             }
             Section {
                 DisclosureGroup(tr("查看发送给模型的完整提示词"), isExpanded: $showsAll) {
                     ScrollView {
-                        Text(verbatim: draft.fullPrompt).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(verbatim: draft.fullPrompt).font(.brand(.callout)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 150)
                 }
@@ -41,7 +41,7 @@ struct TutorPage: View {
     }
     private func editor(_ text: Binding<String>, _ label: String, limit: Int, height: CGFloat, prompt: String = "") -> some View {
         TextEditor(text: Binding { text.wrappedValue } set: { text.wrappedValue = $0.count > limit ? String($0.prefix(limit)) : $0 })
-            .font(.body).scrollContentBackground(.hidden)
+            .font(.brand(.body)).scrollContentBackground(.hidden)
             .frame(height: height)
             .overlay(alignment: .topLeading) {
                 if text.wrappedValue.isEmpty, !prompt.isEmpty { Text(tr(prompt)).foregroundStyle(.tertiary).padding(.leading, 5).allowsHitTesting(false) }
@@ -62,7 +62,7 @@ private struct ProfileNameDialog: View {
                 .textFieldStyle(.roundedBorder).focused($focused)
                 .onChange(of: name) { if $0.count > 48 { name = String($0.prefix(48)) } }
                 .accessibilityLabel(tr("新增辅导配置"))
-            if !problem.isEmpty { Text(tr(problem)).font(.callout).foregroundStyle(.red) }
+            if !problem.isEmpty { Text(tr(problem)).font(.brand(.callout)).foregroundStyle(.red) }
         } buttons: {
             Spacer()
             Button(tr("取消")) { dismiss() }.keyboardShortcut(.cancelAction).glassButton()

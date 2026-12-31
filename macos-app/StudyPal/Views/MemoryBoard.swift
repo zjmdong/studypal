@@ -38,25 +38,25 @@ struct MemoryBoard: View {
     }
     private var menu: some View {
         Menu {
-            Button { memories.export("markdown") } label: { Label(tr("导出为 Markdown"), systemImage: "square.and.arrow.down") }
-            Button { memories.export("json") } label: { Label(tr("导出为 JSON"), systemImage: "square.and.arrow.down") }
+            Button { memories.export("markdown") } label: { Label(tr("导出为 Markdown"), image: "download") }
+            Button { memories.export("json") } label: { Label(tr("导出为 JSON"), image: "download") }
             Divider()
-            Button(role: .destructive) { memories.clear() } label: { Label(tr("清空全部记忆…"), systemImage: "trash") }
-        } label: { Image(systemName: "ellipsis") }
+            Button(role: .destructive) { memories.clear() } label: { Label(tr("清空全部记忆…"), image: "trash") }
+        } label: { Image("more") }
             .menuStyle(.button).menuIndicator(.hidden).glassButton().circular().controlSize(.large).fixedSize()
             .disabled(memories.notes.isEmpty)
             .help(tr("更多")).accessibilityLabel(tr("更多"))
     }
     @ViewBuilder private var list: some View {
         if memories.found.isEmpty {
-            EmptyBoard(symbol: "magnifyingglass", title: "没有找到相关的记忆", note: "换个词试试，或者选「全部项目」。") {}
+            EmptyBoard(symbol: "search", title: "没有找到相关的记忆", note: "换个词试试，或者选「全部项目」。") {}
         } else {
             LazyVStack(alignment: .leading, spacing: 22) {
                 ForEach(memories.groups) { group in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(tr(group.name)).font(.headline).accessibilityAddTraits(.isHeader)
-                            if let note = group.note { Text(tr(note)).font(.callout).foregroundStyle(.secondary) }
+                            Text(tr(group.name)).font(.brand(.headline)).accessibilityAddTraits(.isHeader)
+                            if let note = group.note { Text(tr(note)).font(.brand(.callout)).foregroundStyle(.secondary) }
                         }
                         VStack(spacing: 0) {
                             ForEach(group.items) { note in
@@ -84,15 +84,15 @@ private struct MemoryRow: View {
                 Text(note.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
                     source
-                    if let project = library.project(note.project) { Label(library.name(of: project), systemImage: "folder").labelStyle(.titleAndIcon) }
+                    if let project = library.project(note.project) { Label(library.name(of: project), image: "folder").labelStyle(.titleAndIcon) }
                     if note.pinned == true, let name = Memories.types.first(where: { $0.0 == note.type })?.1 { Text(tr(name)) }
                     Text(dayText(note.created_at))
                 }
-                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                .font(.brand(.callout)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
-                button(note.pinned == true ? "pin.fill" : "pin", note.pinned == true ? "取消置顶" : "置顶", lit: note.pinned == true) { memories.pin(note) }
+                button(note.pinned == true ? "pinned" : "pin", note.pinned == true ? "取消置顶" : "置顶", lit: note.pinned == true) { memories.pin(note) }
                 button("pencil", "修改") { memories.editing = note.id }.opacity(hovering ? 1 : 0.45)
                 button("trash", "删除") { memories.remove(note) }.opacity(hovering ? 1 : 0.45)
             }
@@ -115,8 +115,8 @@ private struct MemoryRow: View {
         }
     }
     private func button(_ symbol: String, _ label: String, lit: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 28).contentShape(Rectangle()) }
-            .buttonStyle(.plain).foregroundStyle(lit ? Color.brandBlue : .secondary)
+        Button(action: action) { Image(symbol).frame(width: 28, height: 28).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(lit ? .primary : .secondary)
             .help(tr(label)).accessibilityLabel(tr(label))
     }
 }
@@ -137,7 +137,7 @@ private struct MemoryEditor: View {
                 .onChange(of: text) { if $0.count > Memories.limit { text = String($0.prefix(Memories.limit)) } }
                 .accessibilityLabel(tr("修改这条记忆"))
             HStack {
-                Text(verbatim: "\(text.count) / \(Memories.limit)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                Text(verbatim: "\(text.count) / \(Memories.limit)").font(.brand(.callout).monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
                 Button(tr("取消")) { memories.editing = nil }.glassButton()
                 Button(tr("保存"), action: save).glassButton(prominent: true)
@@ -170,15 +170,15 @@ private struct GrowthCard: View {
         let series = memories.growth, last = Memories.days - 1, shown = min(last, max(0, hovered ?? last))
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(tr("小派记住了")).font(.headline)
+                Text(tr("小派记住了")).font(.brand(.headline))
                 Spacer()
-                if memories.week > 0 { Text(tr("近 7 天 +{n}", ["n": memories.week])).font(.callout).foregroundStyle(Color.brandBlue) }
+                if memories.week > 0 { Text(tr("近 7 天 +{n}", ["n": memories.week])).font(.brand(.callout)).foregroundStyle(Color.brandBlue) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(memories.notes.count.formatted()).font(.system(size: 34, weight: .semibold)).monospacedDigit()
+                Text(memories.notes.count.formatted()).font(.brand(34, .semibold)).monospacedDigit()
                 Text(tr("条关于你的事"))
                 Spacer()
-                if let from = memories.stats?.conversations, from > 0 { Text(tr("来自 {n} 个对话", ["n": from])).font(.callout).foregroundStyle(.secondary) }
+                if let from = memories.stats?.conversations, from > 0 { Text(tr("来自 {n} 个对话", ["n": from])).font(.brand(.callout)).foregroundStyle(.secondary) }
             }
             Chart {
                 ForEach(Array(series.enumerated()), id: \.offset) { day, count in
@@ -208,7 +208,7 @@ private struct GrowthCard: View {
                 Spacer()
                 Text(tr("今天"))
             }
-            .font(.callout).foregroundStyle(.secondary)
+            .font(.brand(.callout)).foregroundStyle(.secondary)
         }
         .modifier(Card {})
         .accessibilityLabel(tr("小派记住了"))
@@ -224,7 +224,7 @@ private struct EngineCard: View {
         let stats = memories.stats
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(tr("记忆库")).font(.headline)
+                Text(tr("记忆库")).font(.brand(.headline))
                 Spacer()
                 if memories.on, let model = memories.model { progress(model) }
             }
@@ -245,19 +245,19 @@ private struct EngineCard: View {
     }
     private func cell(_ name: String, _ value: String?, lit: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(tr(name)).font(.callout).foregroundStyle(.secondary)
-            Text(value ?? "—").font(.title3.weight(.semibold)).monospacedDigit().foregroundStyle(lit ? Color(nsColor: .studyPoint) : .primary)
+            Text(tr(name)).font(.brand(.callout)).foregroundStyle(.secondary)
+            Text(value ?? "—").font(.brand(.title3, .semibold)).monospacedDigit().foregroundStyle(lit ? Color(nsColor: .studyPoint) : .primary)
         }
         .accessibilityElement(children: .combine)
     }
     /// Nothing is shown once the model is there.
     @ViewBuilder private func progress(_ model: ModelProgress) -> some View {
         if model.state == "downloading" {
-            Text(tr("正在准备 {n}%", ["n": model.total > 0 ? Int(Double(model.received) / Double(model.total) * 100) : 0])).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Text(tr("正在准备 {n}%", ["n": model.total > 0 ? Int(Double(model.received) / Double(model.total) * 100) : 0])).font(.brand(.callout).monospacedDigit()).foregroundStyle(.secondary)
                 .help(tr("正在下载记忆模型（{got} / {all}）。下好之前也能用，只是找得没那么准。", ["got": bytesText(Double(model.received)), "all": bytesText(Double(model.total))]))
         } else if model.state == "failed" {
-            Button { memories.retryModel() } label: { Label(tr("没有下载成功，重试"), systemImage: "exclamationmark.triangle") }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(Color(nsColor: .studyPoint))
+            Button { memories.retryModel() } label: { Label(tr("没有下载成功，重试"), image: "alert") }
+                .buttonStyle(.plain).font(.brand(.callout)).foregroundStyle(Color(nsColor: .studyPoint))
                 .help(tr("记忆模型未能下载或校验，请检查网络和磁盘空间后重试。"))
         }
     }
