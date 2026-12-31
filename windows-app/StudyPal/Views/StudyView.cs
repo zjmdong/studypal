@@ -30,6 +30,8 @@ sealed partial class StudyPanel : UserControl
     private readonly Grid sound = Parts.Columns(8, GridLength.Auto, GridLength.Auto, GridLength.Auto, Parts.Rest);
     private readonly Viewfinder finder = new();
     private readonly SwitchButton camera = new("\uE714", "\uEE06"), voice = new("\uE720", "\uEE05"), point = new("\uEE02", "\uEE08"), speaker = new("\uE767", "\uEE07");
+    private readonly Button end;
+    private readonly TextBlock farewell = Parts.Line(Tr("结束学习"), 14, Palette.Wrong);
     private readonly DispatcherQueueTimer clock;
     private bool small;
 
@@ -57,10 +59,10 @@ sealed partial class StudyPanel : UserControl
         point.Click += (_, _) => Study.TogglePointing();
         speaker.Click += (_, _) => Study.ToggleReadAloud();
         foreach (var (button, i) in new[] { camera, voice, point, speaker }.Select((button, i) => (button, i))) row.Children.Add(button.At(i));
-        var end = new Button
+        end = new Button
         {
             Height = 38, CornerRadius = new(19), Padding = new(12, 0, 13, 1),
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { Parts.Icon("\uEE03", 18, Palette.Wrong), Parts.Line(Tr("结束学习"), 14, Palette.Wrong) } },
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { Parts.Icon("\uEE03", 18, Palette.Wrong), farewell } },
         }.Named(Tr("结束学习"));
         end.Click += (_, _) => Study.End();
         row.Children.Add(end.At(5));
@@ -77,6 +79,7 @@ sealed partial class StudyPanel : UserControl
         clock.Tick += (_, _) => time.Text = Study.Elapsed;
         Shape();
         Show();
+        SizeChanged += (_, _) => Fit();
         this.Lives(() =>
         {
             Study.Changed += Show;
@@ -104,6 +107,16 @@ sealed partial class StudyPanel : UserControl
         page.RowSpacing = small ? 6 : 12;
         frame.Padding = new(small ? 10 : 16);
         finder.Small = small;
+        Fit();
+    }
+    /// Beside the four switches the word on the last button may not have enough room. The icon and the name of the button remain.
+    private void Fit()
+    {
+        if (ActualWidth <= 0) return;
+        farewell.Visibility = Visibility.Visible;
+        end.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        var room = ActualWidth - frame.Padding.Left - frame.Padding.Right - 2 - 4 * 38 - 5 * 8;
+        if (end.DesiredSize.Width > room) farewell.Visibility = Visibility.Collapsed;
     }
     private void Show()
     {

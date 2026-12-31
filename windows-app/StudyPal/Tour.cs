@@ -529,6 +529,13 @@ static partial class Tour
         }
         using var service = new FakeService();
         var (tutor, study) = (App.Tutor, App.Tutor.Study);
+        void EndFits(string where)
+        {
+            var panel = Find<StudyPanel>(root);
+            var end = Find<Button>(panel, button => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button) == Language.Tr("结束学习"));
+            var right = end.TransformToVisual(panel).TransformPoint(new(end.ActualWidth, 0)).X;
+            Check(right <= panel.ActualWidth - 8, $"the button that ends is whole {where}: {right:0} of {panel.ActualWidth:0}");
+        }
         async Task Long(Func<bool> done, string what)
         {
             for (var i = 0; i < 600 && !done(); i++) await Task.Delay(50);
@@ -683,6 +690,7 @@ static partial class Tour
         Window.AppWindow.Resize(new((int)(760 * scale), (int)(560 * scale)));
         await Task.Delay(900);
         await Picture("90-small");
+        EndFits("in a small window");
         study.Denied = _ => true;
         Happen("""
             "kind":"camera_error","data":{"message":"x"}
@@ -697,6 +705,7 @@ static partial class Tour
         Window.AppWindow.Resize(usual);
         await Task.Delay(700);
         await Picture("91c-english");
+        EndFits("in English");
         App.Settings.Language = "zh-CN";
         await Task.Delay(500);
         study.Set(Device.Camera, true);
