@@ -262,6 +262,7 @@ public sealed partial class CoreTests
     public void Tests_never_open_the_real_data()
     {
         Assert.AreEqual(Environment.GetEnvironmentVariable("STUDYPAL_TEST_DATA_DIR"), Identity.DataFolder);
-        Assert.AreEqual("0.3.2", Identity.Version);
+        var version = System.Xml.Linq.XDocument.Load(Path.Combine(Here(), "Directory.Build.props")).Descendants("Version").Single().Value;
+        Assert.AreEqual(version, Identity.Version);
     }
 }

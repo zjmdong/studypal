@@ -20,7 +20,7 @@ public sealed class BackendTests
     {
         Language.Current = "zh-CN";
         var backend = new Backend(new NativeTransport());
-        backend.Start("com.studypal.windows.test", "0.3.2");
+        backend.Start("com.studypal.windows.test", Identity.Version);
         try
         {
             var library = new Library(backend, new Store(Identity.DataFolder));
